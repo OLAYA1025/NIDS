@@ -1,0 +1,190 @@
+"""Tests del pipeline en vivo (alertas JSONL). Solo PCAP: nunca interfaces reales."""
+
+import json
+import time
+
+import numpy as np
+import pytest
+import torch
+
+from conftest import CLIENT, SCANNER, SCAN_PORTS
+from nids import live
+from nids.alerts import AlertWriter
+from nids.config import CLASSES, feature_columns
+from nids.features import extract_flows, to_feature_matrix
+from nids.live import classify_flow, classify_rows, run_live
+from nids.models import ResidualMLP, load_artifact, save_artifact, train_model
+
+ALERT_KEYS = {"ts", "src_ip", "src_port", "dst_ip", "dst_port", "protocol", "label", "confidence"}
+N_TINY_FLOWS = 22
+PORTSCAN = CLASSES.index("PortScan")
+BENIGNO = CLASSES.index("Benigno")
+
+
+@pytest.fixture(scope="module")
+def tiny_rows(tiny_pcap) -> list[dict]:
+    """Flujos del PCAP sintético como dicts (igual que los ve el pipeline)."""
+    return extract_flows(tiny_pcap).to_dict(orient="records")
+
+
+@pytest.fixture(scope="module")
+def artifact_path(tmp_path_factory, tiny_pcap) -> str:
+    """Artefacto real (ResidualMLP pequeña) que aprende: barrido SYN -> PortScan.
+
+    Se entrena con los propios flujos del PCAP: los del escáner como PortScan y
+    la conversación TCP y el ICMP como Benigno (repetidos para equilibrar).
+    """
+    df = extract_flows(tiny_pcap)
+    X = to_feature_matrix(df)
+    y = np.where(df["src_ip"] == SCANNER, PORTSCAN, BENIGNO).astype(np.int64)
+    benign = y == BENIGNO
+    X = np.vstack([X, np.repeat(X[benign], 10, axis=0)])
+    y = np.concatenate([y, np.repeat(y[benign], 10)])
+    torch.manual_seed(0)
+    model = ResidualMLP(X.shape[1], len(CLASSES), width=16, n_blocks=1, dropout=0.0)
+    out = train_model(model, X, y, X, y, epochs=40, lr=1e-2, batch_size=16, patience=40, seed=0)
+    path = tmp_path_factory.mktemp("art") / "m.pt"
+    save_artifact(str(path), model, out["scaler_mean"], out["scaler_std"], CLASSES,
+                  feature_columns(), "residual_mlp")
+    return str(path)
+
+
+@pytest.fixture(scope="module")
+def artifact(artifact_path):
+    return load_artifact(artifact_path)
+
+
+def _scan_row(rows):
+    return next(r for r in rows if r["src_ip"] == SCANNER)
+
+
+def _tcp_row(rows):
+    return next(r for r in rows if r["src_ip"] == CLIENT and r["protocol"] == 6)
+
+
+# --- classify ---------------------------------------------------------------------
+
+
+def test_classify_flow_benign_returns_none(artifact, tiny_rows):
+    assert classify_flow(artifact, _tcp_row(tiny_rows), 0.0) is None
+
+
+def test_classify_flow_below_threshold_returns_none(artifact, tiny_rows):
+    row = _scan_row(tiny_rows)
+    alert = classify_flow(artifact, row, 0.0)
+    assert alert is not None and alert["label"] == "PortScan"
+    assert classify_flow(artifact, row, alert["confidence"] + 0.01) is None
+
+
+def test_classify_rows_lowconf_goes_to_lowconf(artifact, tiny_rows):
+    row = _scan_row(tiny_rows)
+    alerts, lowconf = classify_rows(artifact, [row], 1.01)
+    assert alerts == []
+    assert len(lowconf) == 1 and lowconf[0]["label"] == "PortScan"
+    alerts, lowconf = classify_rows(artifact, [row, _tcp_row(tiny_rows)], 0.0)
+    assert len(alerts) == 1 and lowconf == []
+    assert classify_rows(artifact, [], 0.5) == ([], [])
+
+
+def test_alert_has_exact_keys_and_types(artifact, tiny_rows):
+    row = _scan_row(tiny_rows)
+    alert = classify_flow(artifact, row, 0.0)
+    assert set(alert) == ALERT_KEYS
+    assert alert["src_ip"] == SCANNER and alert["src_port"] == 55555
+    assert alert["dst_port"] in SCAN_PORTS
+    for k in ("src_port", "dst_port", "protocol"):
+        assert type(alert[k]) is int
+    assert alert["protocol"] == 6
+    assert type(alert["confidence"]) is float
+    assert alert["confidence"] == round(alert["confidence"], 4)
+    assert 0.0 <= alert["confidence"] <= 1.0
+    assert alert["ts"].endswith("Z")
+    assert alert["ts"].startswith("2023-11-14T22:13:")  # epoch 1_700_000_000 s en UTC
+    json.dumps(alert)  # serializable
+
+
+# --- AlertWriter ------------------------------------------------------------------
+
+
+def test_alert_writer_appends_valid_jsonl(tmp_path, capsys):
+    path = tmp_path / "sub" / "alerts.jsonl"
+    a1 = {"ts": "2023-11-14T22:13:20.000Z", "src_ip": "1.1.1.1", "src_port": 1,
+          "dst_ip": "2.2.2.2", "dst_port": 2, "protocol": 6, "label": "PortScan",
+          "confidence": 0.9}
+    a2 = dict(a1, label="DoS")
+    with AlertWriter(str(path)) as w:
+        w.write(a1)
+        # Se vuelca tras cada escritura: ya visible antes de cerrar.
+        assert json.loads(path.read_text().splitlines()[0]) == a1
+    with AlertWriter(str(path)) as w:  # reabrir añade, no sobrescribe
+        w.write(a2)
+    lines = path.read_text().splitlines()
+    assert [json.loads(line) for line in lines] == [a1, a2]
+    out = capsys.readouterr().out
+    assert "PortScan" in out and "DoS" in out and "1.1.1.1" in out
+
+
+# --- run_live ---------------------------------------------------------------------
+
+
+def test_run_live_on_pcap_replay_emits_alerts(tiny_pcap, artifact_path, tmp_path, capsys):
+    alerts_path = tmp_path / "alerts.jsonl"
+    lowconf_path = tmp_path / "alerts.lowconf.jsonl"
+    stats = run_live(tiny_pcap, artifact_path, str(alerts_path), 0.5,
+                     lowconf_path=str(lowconf_path))
+    alerts = [json.loads(line) for line in alerts_path.read_text().splitlines()]
+    assert stats["flows"] == N_TINY_FLOWS
+    assert stats["dropped"] == 0
+    assert stats["alerts"] == len(alerts) == len(SCAN_PORTS)
+    assert all(a["label"] == "PortScan" and a["src_ip"] == SCANNER for a in alerts)
+    assert all(set(a) == ALERT_KEYS for a in alerts)
+    assert sorted(a["dst_port"] for a in alerts) == SCAN_PORTS
+    assert stats["lowconf"] == 0
+    assert capsys.readouterr().out.count("PortScan") == len(SCAN_PORTS)
+
+
+def test_run_live_full_queue_drops_and_counts(tiny_pcap, artifact_path, tmp_path):
+    def slow_classify(*args, **kwargs):
+        time.sleep(0.2)
+        return classify_rows(*args, **kwargs)
+
+    stats = run_live(tiny_pcap, artifact_path, str(tmp_path / "a.jsonl"), 0.5,
+                     queue_size=1, batch_size=1, _classify=slow_classify)
+    assert stats["dropped"] > 0
+    assert stats["flows"] + stats["dropped"] == N_TINY_FLOWS
+
+
+def test_run_live_rejects_artifact_with_wrong_columns(tiny_pcap, artifact, tmp_path, monkeypatch):
+    cols = feature_columns()
+    bad = tmp_path / "bad.pt"
+    save_artifact(str(bad), artifact.model, artifact.scaler_mean, artifact.scaler_std,
+                  CLASSES, [cols[1], cols[0]] + cols[2:], "residual_mlp")
+
+    def no_capture(source):
+        raise AssertionError("la captura no debe empezar con un artefacto inválido")
+
+    monkeypatch.setattr(live, "iter_flows", no_capture)
+    alerts_path = tmp_path / "alerts.jsonl"
+    with pytest.raises(ValueError):
+        run_live(tiny_pcap, str(bad), str(alerts_path))
+    assert not alerts_path.exists()
+
+
+def test_run_live_propagates_producer_errors(artifact_path, tmp_path, monkeypatch):
+    def broken(source):
+        raise OSError("no se pudo abrir la fuente")
+        yield  # pragma: no cover
+
+    monkeypatch.setattr(live, "iter_flows", broken)
+    with pytest.raises(OSError, match="no se pudo abrir"):
+        run_live("x.pcap", artifact_path, str(tmp_path / "a.jsonl"))
+
+
+def test_cli_runs_on_pcap_and_prints_stats(tiny_pcap, artifact_path, tmp_path, capsys):
+    alerts_path = tmp_path / "alerts.jsonl"
+    live.main(["--source", tiny_pcap, "--model", artifact_path, "--alerts", str(alerts_path),
+               "--threshold", "0.5"])
+    assert (tmp_path / "alerts.lowconf.jsonl").exists()
+    last = capsys.readouterr().out.strip().splitlines()[-1]
+    stats = json.loads(last)
+    assert stats["flows"] == N_TINY_FLOWS and stats["alerts"] == len(SCAN_PORTS)
