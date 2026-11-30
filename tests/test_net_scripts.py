@@ -1,9 +1,11 @@
 """Tests de los scripts de red. Solo se ejecutan en --dry-run (sin root).
 
 El único test en modo real es el de la passphrase, que debe abortar antes de
-ejecutar ningún comando.
+ejecutar ningún comando. Los fallos de un paso se simulan con
+NIDS_TEST_FAIL_AT=<comando>, que solo funciona junto con --dry-run.
 """
 
+import os
 import shutil
 import subprocess
 from pathlib import Path
@@ -15,13 +17,59 @@ NET_UP = SCRIPTS / "net-up.sh"
 NET_DOWN = SCRIPTS / "net-down.sh"
 
 
-def run(script: Path, *args: str) -> subprocess.CompletedProcess:
+def run(script: Path, *args: str, env: dict | None = None) -> subprocess.CompletedProcess:
+    full_env = {**os.environ, **env} if env is not None else None
     return subprocess.run(
         ["bash", str(script), *args],
         capture_output=True,
         text=True,
         timeout=30,
+        env=full_env,
     )
+
+
+ROLLBACK_MARKER = "+ nft delete table inet nids"  # lo imprime net-down.sh --dry-run
+
+
+@pytest.mark.parametrize("step", ["hostapd", "nft", "ip", "dnsmasq"])
+def test_up_failed_step_runs_rollback(step: str):
+    r = run(NET_UP, "--dry-run", "--pass", "x12345678",
+            env={"NIDS_TEST_FAIL_AT": step})
+    assert r.returncode != 0
+    assert "revirtiendo" in r.stderr
+    assert ROLLBACK_MARKER in r.stdout
+    assert "Listo:" not in r.stdout
+
+
+def test_up_rollback_passes_ap_override():
+    r = run(NET_UP, "--dry-run", "--pass", "x12345678", "--ap", "wlan9",
+            env={"NIDS_TEST_FAIL_AT": "hostapd"})
+    assert r.returncode != 0
+    assert "nmcli device set wlan9 managed yes" in r.stdout
+
+
+def test_up_successful_dry_run_does_not_rollback():
+    r = run(NET_UP, "--dry-run", "--pass", "x12345678")
+    assert r.returncode == 0, r.stderr
+    assert "revirtiendo" not in r.stderr
+    assert ROLLBACK_MARKER not in r.stdout
+    assert "managed yes" not in r.stdout
+
+
+def test_up_validation_failure_does_not_rollback():
+    r = run(NET_UP, "--dry-run", "--pass", "corta",
+            env={"NIDS_TEST_FAIL_AT": "hostapd"})
+    assert r.returncode != 0
+    assert "revirtiendo" not in r.stderr
+    assert "+ " not in r.stdout
+
+
+def test_up_test_hook_refused_in_real_mode():
+    r = run(NET_UP, "--pass", "x12345678", env={"NIDS_TEST_FAIL_AT": "hostapd"})
+    assert r.returncode != 0
+    assert "NIDS_TEST_FAIL_AT" in r.stderr
+    assert "+ " not in r.stdout
+    assert "revirtiendo" not in r.stderr
 
 
 def test_up_dry_run_lists_expected_steps():

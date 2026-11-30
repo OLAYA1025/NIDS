@@ -26,6 +26,10 @@ LAN_SUBNET="192.168.50.0/24"
 DHCP_RANGE="192.168.50.50,192.168.50.150,12h"
 RUN_DIR="/run/nids"
 CHANGED=0
+DONE=0
+# Gancho de tests: simula que falla el comando cuyo nombre coincide (p. ej. hostapd).
+# Solo se acepta junto con --dry-run.
+FAIL_AT="${NIDS_TEST_FAIL_AT:-}"
 
 die() { echo "ERROR: $*" >&2; exit 1; }
 warn() { echo "AVISO: $*" >&2; }
@@ -38,6 +42,10 @@ usage() {
 run() {
     if (( DRY_RUN )); then
         echo "+ $*"
+        if [[ -n $FAIL_AT && $1 == "$FAIL_AT" ]]; then
+            echo "# NIDS_TEST_FAIL_AT: se simula que '$1' falla"
+            return 1
+        fi
         return 0
     fi
     echo "+ $*"
@@ -84,6 +92,10 @@ if [[ -n $PASSPHRASE || $DRY_RUN -eq 0 ]]; then
         || die "la passphrase WPA2 debe tener entre 8 y 63 caracteres imprimibles"
 fi
 
+if [[ -n $FAIL_AT ]] && (( ! DRY_RUN )); then
+    die "NIDS_TEST_FAIL_AT solo se permite con --dry-run"
+fi
+
 if (( ! DRY_RUN )); then
     [[ $EUID -eq 0 ]] || die "el modo real necesita root: sudo $0 ... (o prueba con --dry-run)"
     for bin in ip hostapd dnsmasq nft sysctl; do
@@ -94,15 +106,28 @@ if (( ! DRY_RUN )); then
     fi
 fi
 
+# Reversión: se arma aquí, tras la validación, así que un fallo de validación no
+# revierte nada. Se usa EXIT (y no ERR) porque bash no hereda la trampa ERR en
+# funciones ni subshells: con set -e el script saldría sin revertir.
+# En dry-run la reversión solo imprime los comandos de net-down.sh --dry-run.
 rollback() {
-    trap - ERR INT TERM
-    if (( ! DRY_RUN && CHANGED )); then
+    local rc=$?
+    trap - EXIT INT TERM
+    (( DONE )) && exit "$rc"
+    if (( CHANGED )); then
         warn "falló un paso; revirtiendo con net-down.sh"
-        bash "$SCRIPT_DIR/net-down.sh" --ap "$AP" || true
+        if (( DRY_RUN )); then
+            bash "$SCRIPT_DIR/net-down.sh" --dry-run --ap "$AP" || true
+        else
+            bash "$SCRIPT_DIR/net-down.sh" --ap "$AP" || true
+        fi
     fi
-    exit 1
+    (( rc != 0 )) || rc=1
+    exit "$rc"
 }
-trap rollback ERR INT TERM
+trap rollback EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM
 
 # --- Contenido de los archivos generados ---
 HOSTAPD_CONF="$RUN_DIR/hostapd.conf"
@@ -205,6 +230,7 @@ run sysctl -w net.ipv4.ip_forward=1
 write_file "$NFT_FILE" "$NFT_CONTENT"
 run nft -f "$NFT_FILE"
 
-trap - ERR INT TERM
+DONE=1
+trap - INT TERM
 echo "Listo: AP '$SSID' en $AP, LAN $LAN_ADDR en $BRIDGE, salida por $WAN."
 echo "Para deshacerlo: sudo $SCRIPT_DIR/net-down.sh"
