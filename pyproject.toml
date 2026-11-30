@@ -22,6 +22,13 @@ build-backend = "uv_build"
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
+# nfstream 6.6.0 lanza sus procesos medidores con multiprocessing "fork"
+# (fijo en Linux) y numpy/OpenBLAS ya tiene hilos nativos al importarse, así
+# que Python 3.12+ avisa de cada fork. Los hijos de nfstream no usan BLAS; se
+# filtra solo este aviso concreto.
+filterwarnings = [
+    "ignore:This process \\(pid=\\d+\\) is multi-threaded, use of fork\\(\\) may lead to deadlocks in the child:DeprecationWarning:multiprocessing.popen_fork",
+]
 
 # PyTorch solo CPU (sin GPU en este equipo): evita descargar las ruedas CUDA.
 [[tool.uv.index]]
