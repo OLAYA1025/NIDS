@@ -53,7 +53,7 @@ uv sync                                   # instalar dependencias
 uv run pytest -v                          # todos los tests
 uv run pytest tests/test_features.py -v   # un módulo
 uv run python -m nids.dataset build --day tuesday
-uv run python -m nids.live --source br-nids --model artifacts/best.pt --alerts alerts.jsonl
+sudo .venv/bin/python -m nids.live --source br-nids --model artifacts/best.pt --alerts alerts.jsonl   # (captura: necesita root)
 sudo scripts/net-up.sh --dry-run --pass <clave>   # solo lo ejecuta el usuario
 ```
 
