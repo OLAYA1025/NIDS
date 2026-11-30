@@ -25,6 +25,8 @@ Necesitas el fichero `artifacts/best.pt`. Se crea entrenando con el dataset CIC-
 uv run python -m nids.train --days monday tuesday wednesday friday
 ```
 
+Si se queda sin memoria (el PC va muy lento o el proceso muere con `Killed`), repite añadiendo `--max-rows-per-class 300000`, que limita a 300 000 los flujos de cada clase usados para entrenar. Más detalles en el apartado "Entrenar" de [docs/dataset-howto.md](dataset-howto.md).
+
 Comprueba que existe:
 
 ```bash
@@ -35,32 +37,43 @@ Resultado esperado: una línea con el fichero y su tamaño. Si dice `No such fil
 
 ### 2. Herramientas de ataque
 
-`nmap` y `hping3` ya están instalados. Comprueba `hydra` y `slowhttptest`:
+Comprueba que tienes todas las herramientas:
 
 ```bash
-command -v nmap hping3 hydra slowhttptest jq
+command -v nmap hping3 hydra slowhttptest jq sshd ethtool
 ```
 
-Resultado esperado: cinco rutas. Si falta alguna, instálala con el gestor de paquetes de tu distribución:
+Resultado esperado: siete rutas. Si falta alguna, instálala con el gestor de paquetes de tu distribución:
 
-- Debian o Ubuntu (`apt`): `sudo apt install hydra slowhttptest jq`
-- Fedora (`dnf`): `sudo dnf install hydra slowhttptest jq`
-- Arch (`pacman`): `sudo pacman -S hydra slowhttptest jq`
+- Debian o Ubuntu (`apt`): `sudo apt install nmap hping3 hydra slowhttptest jq openssh-server ethtool`
+- Fedora (`dnf`): `sudo dnf install nmap hping3 hydra slowhttptest jq openssh-server ethtool`
+- Arch (`pacman`), en dos pasos, porque `slowhttptest` no está en los repositorios oficiales sino en el AUR (los paquetes que mantiene la comunidad), y si un paquete no existe `pacman` cancela la instalación entera:
 
-Si `slowhttptest` no aparece en tu distribución, búscalo con `apt search`, `dnf search` o `pacman -Ss`. En Arch puede estar en el AUR. `jq` sirve para leer las alertas; si no lo quieres instalar, usa `grep` (ver el paso 7).
+  ```bash
+  sudo pacman -S --needed nmap hping hydra jq openssh ethtool
+  ```
+
+  En Arch el paquete de `hping3` se llama `hping` (instala el comando `hping3`). Si `pacman` no lo encuentra, búscalo con `pacman -Ss hping`. Después, `slowhttptest` desde el AUR, con `yay` si lo tienes:
+
+  ```bash
+  yay -S slowhttptest
+  ```
+
+  o, sin `yay`, a mano (no ejecutes `makepkg` con `sudo`; él mismo pide la contraseña para instalar):
+
+  ```bash
+  git clone https://aur.archlinux.org/slowhttptest.git && cd slowhttptest && makepkg -si
+  ```
+
+`jq` sirve para leer las alertas; si no lo quieres instalar, usa `grep` (ver el paso 7). `ethtool` lo usan los scripts de red para desactivar los offloads (ver el requisito 4); si falta, los scripts avisan y siguen.
 
 ### 3. Docker y el reenvío de paquetes
 
-Docker bloquea por defecto el reenvío de paquetes entre interfaces (cadena `FORWARD` en política `DROP`). Eso solo afecta a los clientes Wi-Fi que quieran salir a Internet a través del PC. **Esta guía no se ve afectada**, porque los ataques van contra el propio PC y el tráfico no necesita atravesar el router. Solo importa si quieres navegar desde el móvil con el NIDS levantado (paso 8). Elige una de estas dos opciones:
+Docker, al arrancar, pone la cadena `FORWARD` de iptables en política `DROP`: bloquea el reenvío de paquetes entre interfaces. Eso afecta a los clientes Wi-Fi que quieran salir a Internet a través del PC. Los ataques de los pasos 5 a 7 **no se ven afectados**, porque van contra el propio PC y no atraviesan el router. Pero el **paso 8** (navegar desde el móvil para medir falsas alarmas) y el criterio de éxito de la Fase 1 "un dispositivo se conecta y navega" **dependen de esto**: sin la solución de abajo, el móvil se conecta a `NIDS-LAB` pero no navega.
 
-**Opción A (la más sencilla): parar Docker mientras dure la práctica.** Los contenedores de Docker se detienen. Al terminar, vuelve a arrancarlo.
+Parar Docker (`systemctl stop docker`) **no sirve**: la política `DROP` se queda puesta hasta reiniciar o cambiarla a mano, y `docker.socket` puede volver a arrancar Docker en cuanto algo lo use.
 
-```bash
-sudo systemctl stop docker      # para Docker
-sudo systemctl start docker     # al terminar, lo vuelves a arrancar
-```
-
-**Opción B: dejar Docker activo y añadir dos reglas manuales.** Estas reglas solo permiten el tráfico entre la LAN y la WAN. Se añaden en la cadena `DOCKER-USER`, que Docker respeta:
+**Solución recomendada: añadir dos reglas en la cadena `DOCKER-USER`.** Docker deja esta cadena para reglas del usuario y la respeta. Estas dos reglas solo permiten el tráfico de la LAN del laboratorio hacia la WAN y sus respuestas:
 
 ```bash
 sudo iptables -I DOCKER-USER -i br-nids -o enp0s20f0u1u2c2 -j ACCEPT
@@ -74,7 +87,17 @@ sudo iptables -D DOCKER-USER -i br-nids -o enp0s20f0u1u2c2 -j ACCEPT
 sudo iptables -D DOCKER-USER -i enp0s20f0u1u2c2 -o br-nids -m conntrack --ctstate RELATED,ESTABLISHED -j ACCEPT
 ```
 
-Los agentes no ejecutan ninguno de estos comandos. Tú decides cuál usar.
+Quita las reglas siempre con estos comandos exactos (`-D` borra justo la regla escrita igual). Si las añadiste dos veces, repite el `-D` hasta que diga que la regla no existe.
+
+Alternativa, solo si no usas Docker para nada más: deshabilitarlo (`sudo systemctl disable --now docker.service docker.socket`) y **reiniciar** el PC. Tras el reinicio, como Docker no arranca, nadie pone la política `DROP`. Para volver a usarlo: `sudo systemctl enable --now docker.service docker.socket`. Afecta a todos tus contenedores.
+
+Tú decides qué opción usar. Los agentes nunca ejecutan ninguno de estos comandos.
+
+### 4. Offloads de la tarjeta de red
+
+Las tarjetas de red pueden juntar varios paquetes en uno grande al recibir, o dejar que la tarjeta trocee los grandes al enviar (*offloads*: GRO, LRO, GSO, TSO). Con eso activo, el detector vería "paquetes" de hasta 64 KB, mucho más grandes que los del dataset de entrenamiento, donde ningún paquete supera unos 1500 bytes. Las features de tamaño de paquete no se parecerían a las aprendidas.
+
+Por eso `net-up.sh` desactiva esos offloads en la WAN, en el AP y en `br-nids` (con `ethtool`), y `attacker-ns.sh up` hace lo mismo en el cable virtual del atacante. `net-down.sh` deja la WAN y el AP como estaban: el estado previo se guarda en `/run/nids/offloads`. Si tu tarjeta no permite cambiar alguno, el script avisa y sigue. Con los offloads desactivados la red puede ir un poco más lenta, sin otro efecto.
 
 ## Pasos
 
@@ -89,6 +112,8 @@ sudo scripts/net-up.sh --pass 'CLAVE_DEL_WIFI_DEL_LAB'
 ```
 
 Cambia `CLAVE_DEL_WIFI_DEL_LAB` por una contraseña propia de 8 a 63 caracteres. Resultado esperado: al final aparece `Listo: AP 'NIDS-LAB' en wlp0s20f3, LAN 192.168.50.1/24 en br-nids, salida por enp0s20f0u1u2c2.`
+
+Antes verás líneas `+ ethtool -K ... off`, que desactivan los offloads (requisito 4). Algún `AVISO: no se pudo desactivar el offload ...` es normal si la tarjeta no admite ese cambio.
 
 Aviso: mientras el AP esté activo, el PC **deja de conectarse a tu Wi-Fi habitual**. Sigue saliendo a Internet por el cable (WAN).
 
@@ -143,8 +168,11 @@ Terminal B2 (una pestaña nueva), servidor SSH temporal en el puerto 2222:
 
 ```bash
 sudo mkdir -p /run/sshd
-sudo /usr/bin/sshd -D -p 2222 -o ListenAddress=192.168.50.1 -o PasswordAuthentication=yes
+sudo "$(command -v sshd)" -D -p 2222 -o ListenAddress=192.168.50.1 -o PasswordAuthentication=yes \
+    -o PerSourcePenalties=no -o MaxStartups=100
 ```
+
+`ListenAddress=192.168.50.1` hace que solo escuche en la LAN del laboratorio. Las dos últimas opciones desactivan las protecciones de OpenSSH 9.8 o posterior (la versión de Arch) que bloquean a quien falla muchas contraseñas seguidas; sin ellas, el servidor cortaría a `hydra` a los pocos intentos y no habría ataque que detectar. Este servidor temporal no usa tu configuración normal de SSH y desaparece al pararlo. Si tu OpenSSH es anterior a 9.8 y dice que `PerSourcePenalties` es una opción desconocida, quita `-o PerSourcePenalties=no`. Si `command -v sshd` no imprime nada (en algunas distribuciones `sshd` está en `/usr/sbin`, fuera de la ruta de tu usuario), escribe la ruta a mano: `sudo /usr/sbin/sshd ...`.
 
 Resultado esperado: el programa se queda esperando sin salir. Si dice que faltan claves de servidor, crea las claves con `sudo ssh-keygen -A` y repite. Se detiene con `Ctrl+C`. No crea ninguna cuenta de usuario.
 
@@ -156,10 +184,10 @@ sudo ip netns exec atk curl -s -o /dev/null -w "%{http_code}\n" http://192.168.5
 
 Resultado esperado: `200`.
 
-Crea también la lista de contraseñas de prueba para el ataque de fuerza bruta. Es un fichero de cuatro líneas en `/tmp`, que se borra solo al reiniciar:
+Crea también la lista de contraseñas de prueba para el ataque de fuerza bruta. Es un fichero de 200 líneas (`pass1`, `pass2`, ..., `pass200`) en `/tmp`, que se borra solo al reiniciar. Hacen falta bastantes intentos para que el ataque se parezca a los del dataset:
 
 ```bash
-printf 'admin\n123456\npassword\nletmein\n' > /tmp/wordlist-lab.txt
+seq -f 'pass%g' 1 200 > /tmp/wordlist-lab.txt
 ```
 
 ### Paso 5. Lanzar los ataques
@@ -259,7 +287,7 @@ Una **falsa alarma** es una alerta de ataque cuando el tráfico era normal. Para
 4. Espera 30 segundos y vuelve a contar: `wc -l alerts.jsonl`.
 5. La diferencia son las falsas alarmas de ese rato. Mira también sus clases con el paso 7.
 
-Si el móvil no sale a Internet, revisa la opción de Docker del requisito 3.
+Si el móvil se conecta pero no sale a Internet, revisa el requisito 3 (Docker).
 
 Si hay muchas falsas alarmas, sube el umbral para que el detector solo avise con más seguridad. Para la práctica siguiente, para el detector (`Ctrl+C` en la terminal A) y arráncalo con un umbral mayor, por ejemplo 0,9:
 
@@ -269,7 +297,7 @@ sudo .venv/bin/python -m nids.live --source br-nids --model artifacts/best.pt --
 
 Subir el umbral reduce las falsas alarmas, pero también puede ocultar ataques reales. Anota el umbral que usaste.
 
-Registra los resultados en `artifacts/report_comparison.md` (lo crea el entrenamiento). Añade un apartado con la fecha, la duración, el número de alertas antes y después, las clases y el umbral usado.
+Registra los resultados en `artifacts/live_results.md` (créalo si no existe). Añade un apartado con la fecha, la duración, el número de alertas antes y después, las clases y el umbral usado. No los escribas en `artifacts/report_comparison.md`: cada entrenamiento sobrescribe ese fichero y se perderían.
 
 ### Paso 9. Apagar todo
 
@@ -284,7 +312,7 @@ sudo scripts/attacker-ns.sh down
 sudo scripts/net-down.sh
 ```
 
-Resultado esperado: `Namespace de atacante eliminado.` y `Red NIDS desmontada.`. Si usaste la opción B de Docker, quita las reglas con los comandos `-D` del requisito 3, o la opción A con `sudo systemctl start docker`.
+Resultado esperado: `Namespace de atacante eliminado.` y `Red NIDS desmontada.`. Si añadiste las reglas de Docker, quítalas con los comandos `-D` del requisito 3.
 
 Tras `net-down.sh` el PC vuelve a conectarse a tu Wi-Fi habitual. Si no vuelve, espera un momento o reconéctate desde el gestor de redes.
 
@@ -297,7 +325,7 @@ Tras `net-down.sh` el PC vuelve a conectarse a tu Wi-Fi habitual. Si no vuelve, 
 
 ## Tabla de resultados
 
-Rellena una fila por ataque. Copia la tabla en `artifacts/report_comparison.md` o en tus notas.
+Rellena una fila por ataque. Copia la tabla en `artifacts/live_results.md` (el mismo fichero del paso 8).
 
 | Ataque | Comando | Clase esperada | Clase observada | Nº de alertas | Notas |
 |---|---|---|---|---|---|
