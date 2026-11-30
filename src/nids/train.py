@@ -2,7 +2,8 @@
 
 Separación de datos (nunca aleatoria):
 - `load_splits` separa cada día por tiempo en train (70 %) y test (30 %).
-- El train se vuelve a separar por tiempo (85 % / 15 %) para sacar la
+- El train se vuelve a separar por tiempo (85 % / 15 %), también día a día,
+  para sacar la
   validación, que es la que elige la época de parada y el mejor modelo. El
   test solo se usa para el informe final.
 
@@ -50,6 +51,26 @@ def subsample_per_class(df: pd.DataFrame, max_rows: int | None, seed: int = 0) -
     return pd.concat(parts).sort_index()
 
 
+def split_train_val(df: pd.DataFrame, train_frac: float, gap_s: int) -> tuple[pd.DataFrame, pd.DataFrame]:
+    """Separa el train en (train, validación) por tiempo, día a día.
+
+    `temporal_split` corta cada etiqueta una sola vez. Si se aplicara sobre los
+    días ya concatenados, la validación de `Benigno` saldría entera del último
+    día. Por eso se corta cada día por separado (columna `day`) y se
+    concatenan los dos lados. Sin columna `day` se hace un único corte.
+    """
+    if "day" not in df.columns:
+        return temporal_split(df, train_frac=train_frac, gap_s=gap_s)
+    trains, vals = [], []
+    for _, group in df.groupby("day", sort=False):
+        tr, va = temporal_split(group, train_frac=train_frac, gap_s=gap_s)
+        trains.append(tr)
+        vals.append(va)
+    if not trains:
+        return df, df.iloc[0:0]
+    return pd.concat(trains), pd.concat(vals)
+
+
 def _label_indices(labels: pd.Series) -> np.ndarray:
     unknown = sorted(set(labels) - set(CLASSES))
     if unknown:
@@ -89,7 +110,8 @@ def main(argv: Sequence[str] | None = None) -> int:
     out.mkdir(parents=True, exist_ok=True)
 
     train_all, test = load_splits(str(processed), list(args.days), train_frac=0.7, gap_s=GAP_S)
-    train, val = temporal_split(train_all, train_frac=VAL_FRAC_OF_TRAIN, gap_s=GAP_S)
+    train, val = split_train_val(train_all, train_frac=VAL_FRAC_OF_TRAIN, gap_s=GAP_S)
+    del train_all
     train = subsample_per_class(train, args.max_rows_per_class, seed=args.seed)
     print(f"flujos: train={len(train)} val={len(val)} test={len(test)}")
 
