@@ -88,11 +88,33 @@ Si una clase sale con 0 flujos:
 2. Comprueba que el PCAP es del día correcto (la fecha del primer flujo debe coincidir con la de la tabla). Un archivo mal nombrado da 0 ataques.
 3. Si las dos cosas están bien, guarda la salida del resumen y avisa: puede que haya que revisar las IPs o las ventanas de `data/attack_schedule.yaml`.
 
+## 5. Entrenar
+
+Con los cuatro días construidos:
+
+```bash
+uv run python -m nids.train --days monday tuesday wednesday friday
+```
+
+Al empezar imprime una tabla con cuántos flujos de cada clase hay en train, validación y test. Revísala: cada clase de ataque debería tener flujos en las tres columnas. La **validación** es una parte del train, separada por tiempo dentro de cada día, que sirve para elegir el mejor modelo sin mirar el test.
+
+Si el entrenamiento se queda sin memoria (el PC se vuelve muy lento o el proceso muere con `Killed`), lo primero es limitar las filas por clase del train:
+
+```bash
+uv run python -m nids.train --days monday tuesday wednesday friday --max-rows-per-class 300000
+```
+
+Esto toma como mucho 300 000 flujos de cada clase para entrenar (elegidos al azar con semilla fija). El test no se recorta, así que las métricas siguen midiéndose sobre todos los datos de prueba.
+
+Los resultados quedan en `artifacts/` (`report_comparison.md`, un `report_<modelo>.json` por modelo y `best.pt`). Cada entrenamiento sobrescribe esos ficheros.
+
 ## Cómo se separan entrenamiento y prueba
 
 Más adelante el entrenamiento llama a `nids.dataset.load_splits`, que separa cada día en una parte de entrenamiento (train, con la que aprende el modelo) y otra de prueba (test, con la que se mide si generaliza). La separación es **por tiempo, nunca al azar**: dentro de cada clase de cada día, el primer 70 % de los flujos (por hora de inicio) va a train y el resto a test. Los flujos de los 2 minutos anteriores al corte se descartan, para que trozos de la misma conversación no queden a los dos lados. Separar al azar mezclaría flujos casi idénticos en train y test y daría resultados demasiado optimistas.
 
 El corte se hace por clase y no uno por día porque cada ataque ocupa una franja horaria concreta: con un solo corte, todo el DoS del miércoles podría quedar en train y nada en test. Una clase con menos de 2 flujos en un día va entera a train.
+
+Después, el entrenamiento separa la parte de train de cada día otra vez por tiempo (85 % para entrenar y 15 % para validación), también día a día. Así la validación tiene tráfico benigno de todos los días y no solo del último.
 
 ## Limitaciones conocidas de las etiquetas
 

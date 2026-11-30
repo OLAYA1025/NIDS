@@ -1,7 +1,7 @@
 import numpy as np
 import pandas as pd
 
-from nids.train import split_train_val
+from nids.train import class_count_table, split_train_val
 
 DAY_MS = 86_400_000
 
@@ -37,3 +37,17 @@ def test_validation_split_without_day_column_falls_back_to_single_split():
     train, val = split_train_val(df, train_frac=0.85, gap_s=120)
     assert len(train) > 0 and len(val) > 0
 
+
+def test_class_count_table_lists_every_class_and_split():
+    tr = pd.DataFrame({"label": ["Benigno", "Benigno", "DoS"]})
+    va = pd.DataFrame({"label": ["Benigno"]})
+    te = pd.DataFrame({"label": ["DoS", "PortScan"]})
+    text = class_count_table(tr, va, te)
+    lines = text.splitlines()
+    assert "train" in lines[0] and "val" in lines[0] and "test" in lines[0]
+    by_class = {ln.split()[0]: ln.split()[1:] for ln in lines[1:]}
+    assert by_class["Benigno"] == ["2", "1", "0"]
+    assert by_class["DoS"] == ["1", "0", "1"]
+    assert by_class["PortScan"] == ["0", "0", "1"]
+    assert by_class["FuerzaBruta"] == ["0", "0", "0"]
+    assert by_class["DDoS"] == ["0", "0", "0"]

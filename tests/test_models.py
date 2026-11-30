@@ -232,3 +232,20 @@ def test_cli_missing_processed_files_fails(tmp_path, capsys):
     rc = main(["--processed", str(tmp_path), "--days", "monday", "--out", str(tmp_path / "a")])
     assert rc != 0
     assert "monday" in capsys.readouterr().err
+
+
+def test_cli_prints_per_class_counts(tmp_path, capsys):
+    from nids.train import main
+
+    processed = tmp_path / "processed"
+    processed.mkdir()
+    _synthetic_day(0).to_parquet(processed / "monday.parquet", index=False)
+    rc = main([
+        "--processed", str(processed), "--days", "monday", "--out", str(tmp_path / "a"),
+        "--models", "rf", "--seed", "0",
+    ])
+    assert rc == 0
+    out = capsys.readouterr().out
+    assert "train" in out and "val" in out and "test" in out
+    for label in CLASSES:
+        assert label in out

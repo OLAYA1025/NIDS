@@ -70,6 +70,17 @@ def split_train_val(df: pd.DataFrame, train_frac: float, gap_s: int) -> tuple[pd
     return pd.concat(trains), pd.concat(vals)
 
 
+def class_count_table(train: pd.DataFrame, val: pd.DataFrame, test: pd.DataFrame) -> str:
+    """Tabla compacta de flujos por clase en train, validación y test."""
+    parts = {"train": train, "val": val, "test": test}
+    counts = {k: d["label"].value_counts() for k, d in parts.items()}
+    width = max(len(c) for c in CLASSES)
+    lines = [f"{'clase':<{width}} " + " ".join(f"{k:>9}" for k in parts)]
+    for c in CLASSES:
+        lines.append(f"{c:<{width}} " + " ".join(f"{int(counts[k].get(c, 0)):>9}" for k in parts))
+    return "\n".join(lines)
+
+
 def _label_indices(labels: pd.Series) -> np.ndarray:
     unknown = sorted(set(labels) - set(CLASSES))
     if unknown:
@@ -113,11 +124,13 @@ def main(argv: Sequence[str] | None = None) -> int:
     del train_all
     train = subsample_per_class(train, args.max_rows_per_class, seed=args.seed)
     print(f"flujos: train={len(train)} val={len(val)} test={len(test)}")
+    print(class_count_table(train, val, test))
 
     X_tr = to_feature_matrix(train, args.use_dst_port)
     X_va = to_feature_matrix(val, args.use_dst_port)
     X_te = to_feature_matrix(test, args.use_dst_port)
     y_tr, y_va, y_te = (_label_indices(d["label"]) for d in (train, val, test))
+    del train, val, test  # ya están en X_* / y_*: se libera memoria
     names = np.array(CLASSES)
     cols = feature_columns(args.use_dst_port)
 
