@@ -138,3 +138,77 @@ def test_syntax(script: Path):
     assert subprocess.run(["bash", "-n", str(script)]).returncode == 0
     if shutil.which("shellcheck"):
         assert subprocess.run(["shellcheck", str(script)]).returncode == 0
+
+
+# --- attacker-ns.sh: namespace atk conectado a br-nids (Tarea 9) ---
+
+ATTACKER_NS = SCRIPTS / "attacker-ns.sh"
+
+
+def test_attacker_ns_dry_run_lists_veth_and_namespace():
+    r = run(ATTACKER_NS, "up", "--dry-run")
+    assert r.returncode == 0, r.stderr
+    out = r.stdout
+    assert "+ ip netns add atk" in out
+    assert "veth-atk-h" in out and "veth-atk" in out
+    assert "master br-nids" in out
+    assert "192.168.50.200/24" in out
+    assert "default via 192.168.50.1" in out
+
+
+def test_attacker_ns_down_dry_run_idempotent():
+    for _ in range(2):
+        r = run(ATTACKER_NS, "down", "--dry-run")
+        assert r.returncode == 0, r.stderr
+        assert "+ ip netns del atk" in r.stdout
+        assert "+ ip link del veth-atk-h" in r.stdout
+
+
+def test_attacker_ns_up_refuses_without_root_before_changing_anything():
+    if os.geteuid() == 0:
+        pytest.skip("el proceso de test es root; no se puede probar el rechazo sin root")
+    r = run(ATTACKER_NS, "up")
+    assert r.returncode != 0
+    assert "root" in r.stderr
+    assert "+ " not in r.stdout  # no se ejecutó ni anunció ningún comando
+
+
+def test_attacker_ns_down_refuses_without_root_in_real_mode():
+    if os.geteuid() == 0:
+        pytest.skip("el proceso de test es root; no se puede probar el rechazo sin root")
+    r = run(ATTACKER_NS, "down")
+    assert r.returncode != 0
+    assert "root" in r.stderr
+    assert "+ " not in r.stdout
+
+
+def test_attacker_ns_failed_step_runs_rollback():
+    r = run(ATTACKER_NS, "up", "--dry-run", env={"NIDS_TEST_FAIL_AT": "ip"})
+    assert r.returncode != 0
+    assert "revirtiendo" in r.stderr
+    assert "+ ip netns del atk" in r.stdout
+    assert "+ ip link del veth-atk-h" in r.stdout
+
+
+def test_attacker_ns_test_hook_refused_in_real_mode():
+    if os.geteuid() == 0:
+        pytest.skip("el proceso de test es root")
+    r = run(ATTACKER_NS, "up", env={"NIDS_TEST_FAIL_AT": "ip"})
+    assert r.returncode != 0
+    assert "NIDS_TEST_FAIL_AT" in r.stderr
+    assert "+ " not in r.stdout
+
+
+def test_attacker_ns_rejects_bad_ip():
+    r = run(ATTACKER_NS, "up", "--dry-run", "--ip", "no-es-ip")
+    assert r.returncode != 0
+    assert "+ " not in r.stdout
+
+
+def test_attacker_ns_requires_action():
+    r = run(ATTACKER_NS, "--dry-run")
+    assert r.returncode != 0
+
+
+def test_attacker_ns_syntax():
+    assert subprocess.run(["bash", "-n", str(ATTACKER_NS)]).returncode == 0
