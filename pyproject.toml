@@ -1,0 +1,39 @@
+[project]
+name = "nids"
+version = "0.1.0"
+description = "NIDS de Fase 1: captura con nfstream, clasificación con PyTorch y alertas JSONL"
+readme = "README.md"
+authors = [
+    { name = "Jeronimo", email = "jeolayas@unal.edu.co" }
+]
+requires-python = ">=3.13"
+dependencies = [
+    "nfstream>=6.6.0",
+    "pandas>=2.3.3",
+    "pyarrow>=26.0.1",
+    "pyyaml>=6.0.4",
+    "scikit-learn>=1.9.1",
+    "torch>=2.15.0",
+]
+
+[build-system]
+requires = ["uv_build>=0.13.6,<0.14.0"]
+build-backend = "uv_build"
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+
+# PyTorch solo CPU (sin GPU en este equipo): evita descargar las ruedas CUDA.
+[[tool.uv.index]]
+name = "pytorch-cpu"
+url = "https://download.pytorch.org/whl/cpu"
+explicit = true
+
+[tool.uv.sources]
+torch = { index = "pytorch-cpu" }
+
+[dependency-groups]
+dev = [
+    "pytest>=9.2.0",
+    "scapy>=2.8.0",
+]
