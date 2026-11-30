@@ -33,16 +33,34 @@ def extract_flows(source: str) -> pd.DataFrame:
     `NFStreamer.to_pandas` porque escribe un CSV temporal en el directorio actual
     y reconvierte los tipos al releerlo. Un PCAP sin flujos devuelve un
     DataFrame vacío (sin columnas: nfstream solo las expone a través de un flujo).
+    Para PCAP grandes (días de CIC-IDS2017) usar `iter_flow_frames`, que no
+    carga todo en memoria.
     """
+    frames = list(iter_flow_frames(source))
+    if not frames:
+        return pd.DataFrame()
+    return pd.concat(frames, ignore_index=True)
+
+
+def iter_flow_frames(source: str, chunk_size: int = 100_000) -> Iterator[pd.DataFrame]:
+    """Flujos de `source` en DataFrames de como mucho `chunk_size` filas.
+
+    Es la única conversión flujo -> fila (la usa también `extract_flows`).
+    Sin flujos no produce ningún DataFrame.
+    """
+    if chunk_size < 1:
+        raise ValueError("chunk_size debe ser >= 1")
     columns: list[str] | None = None
     rows: list[list] = []
     for flow in iter_flows(source):
         if columns is None:
             columns = flow.keys()
         rows.append(flow.values())
-    if columns is None:
-        return pd.DataFrame()
-    return pd.DataFrame(rows, columns=columns)
+        if len(rows) >= chunk_size:
+            yield pd.DataFrame(rows, columns=columns)
+            rows = []
+    if rows:
+        yield pd.DataFrame(rows, columns=columns)
 
 
 def iter_flows(source: str) -> Iterator[NFlow]:

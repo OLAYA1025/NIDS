@@ -87,3 +87,20 @@ def test_iter_flows_matches_extract_flows(tiny_pcap, flows):
     X_batch = to_feature_matrix(flows)
     key = lambda X: X[np.lexsort(X.T[::-1])]  # noqa: E731 - orden independiente
     np.testing.assert_array_equal(key(X_live), key(X_batch))
+
+
+def test_iter_flow_frames_chunks_concat_to_extract_flows(tiny_pcap, flows):
+    from nids.features import iter_flow_frames
+
+    chunks = list(iter_flow_frames(tiny_pcap, chunk_size=5))
+    assert len(chunks) >= 5
+    assert all(0 < len(c) <= 5 for c in chunks)
+    joined = pd.concat(chunks, ignore_index=True)
+    assert list(joined.columns) == list(flows.columns)
+    pd.testing.assert_frame_equal(joined, flows)
+
+
+def test_iter_flow_frames_empty_pcap_yields_nothing(empty_pcap):
+    from nids.features import iter_flow_frames
+
+    assert list(iter_flow_frames(empty_pcap)) == []
