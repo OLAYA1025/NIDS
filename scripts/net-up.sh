@@ -8,6 +8,8 @@
 #       scripts/net-up.sh --dry-run [...]      # solo imprime los comandos, sin root
 #
 # Solo toca la tabla nft "inet nids". Nunca hace "flush ruleset" ni usa iptables.
+# Desactiva los offloads GRO/LRO (WAN, AP) y GRO/GSO/TSO (br-nids) con ethtool y
+# guarda su estado previo; net-down.sh lo restaura.
 # Reversión: scripts/net-down.sh (se ejecuta sola si un paso falla).
 set -euo pipefail
 
@@ -134,6 +136,75 @@ HOSTAPD_CONF="$RUN_DIR/hostapd.conf"
 DNSMASQ_CONF="$RUN_DIR/dnsmasq.conf"
 NFT_FILE="$RUN_DIR/nids.nft"
 STATE_FILE="$RUN_DIR/state"
+OFFLOAD_STATE="$RUN_DIR/offloads"
+
+# Offloads de la NIC que se desactivan (ver set_offloads).
+UPLINK_OFFLOADS=(gro lro)        # WAN y AP: agregación de paquetes al recibir
+BRIDGE_OFFLOADS=(gro gso tso)    # br-nids: agregación y segmentación por software
+
+# Nombre corto (ethtool -K) -> nombre largo (salida de ethtool -k).
+offload_long_name() {
+    case "$1" in
+        gro) echo generic-receive-offload ;;
+        lro) echo large-receive-offload ;;
+        gso) echo generic-segmentation-offload ;;
+        tso) echo tcp-segmentation-offload ;;
+        *) return 1 ;;
+    esac
+}
+
+# Guarda en OFFLOAD_STATE el valor actual (on/off) de las features indicadas,
+# una línea "<interfaz> <feature> <on|off>" por feature. Si la interfaz ya
+# tiene líneas guardadas se conservan (son el valor original). Las features
+# fijas ([fixed]) no se guardan porque no se pueden cambiar.
+# En dry-run solo se anuncia: no se lee ni se escribe estado.
+save_offloads() {
+    local iface="$1"; shift
+    if (( DRY_RUN )); then
+        echo "+ ethtool -k $iface   # se guardaría en $OFFLOAD_STATE el estado previo de: $*"
+        return 0
+    fi
+    command -v ethtool >/dev/null || return 0
+    if [[ -f $OFFLOAD_STATE ]] && awk -v i="$iface" '$1 == i {f = 1} END {exit !f}' "$OFFLOAD_STATE"; then
+        echo "# $OFFLOAD_STATE ya tiene el estado original de $iface; se conserva"
+        return 0
+    fi
+    local current feat long line value
+    if ! current="$(ethtool -k "$iface" 2>/dev/null)"; then
+        warn "no se pudo leer el estado de offloads de $iface; no se restaurará al desmontar"
+        return 0
+    fi
+    for feat in "$@"; do
+        long="$(offload_long_name "$feat")"
+        line="$(grep -m1 "^$long:" <<<"$current" || true)"
+        if [[ -z $line ]]; then
+            echo "# $iface: ethtool no muestra $long; no se guarda"
+        elif [[ $line == *"[fixed]"* ]]; then
+            echo "# $iface: $long es fijo; no se guarda"
+        else
+            value="$(awk '{print $2}' <<<"$line")"
+            [[ $value == on || $value == off ]] || continue
+            ( umask 077; echo "$iface $feat $value" >> "$OFFLOAD_STATE" )
+        fi
+    done
+}
+
+# Desactiva offloads de una interfaz, una feature cada vez. Un fallo (feature
+# no soportada o fija, o ethtool ausente) solo avisa: no revierte la red.
+set_offloads() {
+    local iface="$1"; shift
+    local feat
+    if (( ! DRY_RUN )) && ! command -v ethtool >/dev/null; then
+        warn "ethtool no está instalado; no se desactivan los offloads de $iface (la captura puede ver paquetes mayores que en el entrenamiento)"
+        return 0
+    fi
+    save_offloads "$iface" "$@"
+    for feat in "$@"; do
+        if ! run ethtool -K "$iface" "$feat" off; then
+            warn "no se pudo desactivar el offload $feat en $iface (quizá no está soportado); se continúa"
+        fi
+    done
+}
 
 hostapd_conf() {
     cat <<EOF
@@ -218,6 +289,14 @@ run ip link set "$BRIDGE" up
 # 4. hostapd (añade $AP al bridge por sí mismo gracias a bridge=).
 write_file "$HOSTAPD_CONF" "$(hostapd_conf "$PASSPHRASE")" "$(hostapd_conf '********')"
 run hostapd -B -P "$RUN_DIR/hostapd.pid" "$HOSTAPD_CONF"
+
+# 4b. Desactivar offloads de la NIC. Con GRO/LRO/GSO/TSO activos, la captura
+# (libpcap) en br-nids ve "superpaquetes" de hasta 64 KB, mientras que en
+# CIC-IDS2017 ningún paquete pasa de la MTU: las features de tamaño de paquete
+# no se parecerían a las del entrenamiento. net-down.sh restaura WAN y AP.
+set_offloads "$WAN" "${UPLINK_OFFLOADS[@]}"
+set_offloads "$AP" "${UPLINK_OFFLOADS[@]}"
+set_offloads "$BRIDGE" "${BRIDGE_OFFLOADS[@]}"
 
 # 5. dnsmasq: DHCP y DNS solo en el bridge.
 write_file "$DNSMASQ_CONF" "$DNSMASQ_CONTENT"

@@ -13,6 +13,7 @@ AP="wlp0s20f3"
 BRIDGE="br-nids"
 RUN_DIR="/run/nids"
 STATE_FILE="$RUN_DIR/state"
+OFFLOAD_STATE="$RUN_DIR/offloads"
 
 die() { echo "ERROR: $*" >&2; exit 1; }
 warn() { echo "AVISO: $*" >&2; }
@@ -102,6 +103,32 @@ else
     echo "# sin $STATE_FILE: ip_forward se deja como está"
 fi
 
+# 4b. Offloads de la NIC que desactivó net-up.sh (solo WAN y AP: br-nids ya
+# se ha borrado). Cada línea del archivo es "<interfaz> <feature> <on|off>".
+if (( DRY_RUN )); then
+    echo "+ ethtool -K <interfaz> <feature> <valor guardado en $OFFLOAD_STATE>   # si existe"
+elif [[ ! -f $OFFLOAD_STATE ]]; then
+    echo "# sin $OFFLOAD_STATE: no hay offloads que restaurar"
+elif ! command -v ethtool >/dev/null; then
+    warn "ethtool no está instalado; no se restauran los offloads guardados en $OFFLOAD_STATE"
+else
+    while read -r iface feat value _; do
+        if [[ $iface == "$BRIDGE" ]]; then
+            continue  # el bridge ya no existe: no hay nada que restaurar
+        fi
+        if [[ $iface =~ ^[A-Za-z0-9_.-]{1,15}$ \
+              && $feat =~ ^(gro|lro|gso|tso)$ && $value =~ ^(on|off)$ ]]; then
+            if ip link show "$iface" >/dev/null 2>&1; then
+                run ethtool -K "$iface" "$feat" "$value"
+            else
+                echo "# $iface: no existe; no se restaura $feat"
+            fi
+        elif [[ -n $iface ]]; then
+            warn "línea no válida en $OFFLOAD_STATE (se ignora): $iface $feat $value"
+        fi
+    done < "$OFFLOAD_STATE"
+fi
+
 # 5. Devolver la interfaz Wi-Fi a NetworkManager.
 if (( DRY_RUN )) || command -v nmcli >/dev/null; then
     run nmcli device set "$AP" managed yes
@@ -110,7 +137,7 @@ fi
 # 6. Archivos temporales (solo los nuestros).
 if (( DRY_RUN )) || [[ -d $RUN_DIR ]]; then
     run rm -f "$RUN_DIR/hostapd.conf" "$RUN_DIR/dnsmasq.conf" "$RUN_DIR/dnsmasq.leases" \
-        "$RUN_DIR/nids.nft" "$STATE_FILE"
+        "$RUN_DIR/nids.nft" "$STATE_FILE" "$OFFLOAD_STATE"
     run rmdir "$RUN_DIR"
 fi
 

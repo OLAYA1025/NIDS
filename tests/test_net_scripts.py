@@ -212,3 +212,67 @@ def test_attacker_ns_requires_action():
 
 def test_attacker_ns_syntax():
     assert subprocess.run(["bash", "-n", str(ATTACKER_NS)]).returncode == 0
+
+
+# --- Offloads de la NIC (GRO/GSO/TSO/LRO) ---
+# Con offloads activos libpcap ve "superpaquetes" de hasta 64 KB; en
+# CIC-IDS2017 los paquetes no superan la MTU. Los scripts los desactivan.
+
+
+def test_up_dry_run_disables_offloads_on_wan_ap_and_bridge():
+    r = run(NET_UP, "--dry-run", "--pass", "x12345678")
+    assert r.returncode == 0, r.stderr
+    out = r.stdout
+    for iface in ("enp0s20f0u1u2c2", "wlp0s20f3"):
+        for feat in ("gro", "lro"):
+            assert f"+ ethtool -K {iface} {feat} off" in out
+        assert f"+ ethtool -K {iface} tso off" not in out
+    for feat in ("gro", "gso", "tso"):
+        assert f"+ ethtool -K br-nids {feat} off" in out
+    # El estado previo se guardaría (en dry-run solo se anuncia).
+    assert "+ ethtool -k enp0s20f0u1u2c2" in out
+    assert "+ ethtool -k wlp0s20f3" in out
+    # Se hace después de crear el bridge.
+    assert out.index("+ ip link add name br-nids type bridge") < out.index("+ ethtool -K br-nids")
+
+
+def test_up_offload_failure_warns_and_does_not_rollback():
+    r = run(NET_UP, "--dry-run", "--pass", "x12345678", env={"NIDS_TEST_FAIL_AT": "ethtool"})
+    assert r.returncode == 0, r.stderr
+    assert "revirtiendo" not in r.stderr
+    assert ROLLBACK_MARKER not in r.stdout
+    assert "offload" in r.stderr
+    assert "Listo:" in r.stdout
+    # Sigue con las demás features aunque una falle.
+    assert "+ ethtool -K br-nids tso off" in r.stdout
+
+
+def test_up_dry_run_respects_wan_ap_overrides_for_offloads():
+    r = run(NET_UP, "--dry-run", "--pass", "x12345678", "--wan", "eth9", "--ap", "wlan9")
+    assert r.returncode == 0, r.stderr
+    assert "+ ethtool -K eth9 gro off" in r.stdout
+    assert "+ ethtool -K wlan9 lro off" in r.stdout
+
+
+def test_down_dry_run_mentions_offload_restore():
+    r = run(NET_DOWN, "--dry-run")
+    assert r.returncode == 0, r.stderr
+    assert "+ ethtool -K <interfaz> <feature> <valor guardado en /run/nids/offloads>" in r.stdout
+    assert "/run/nids/offloads" in r.stdout  # también se borra al limpiar
+
+
+def test_attacker_ns_dry_run_disables_offloads_on_both_veth_ends():
+    r = run(ATTACKER_NS, "up", "--dry-run")
+    assert r.returncode == 0, r.stderr
+    out = r.stdout
+    for feat in ("gro", "gso", "tso"):
+        assert f"+ ethtool -K veth-atk-h {feat} off" in out
+        assert f"+ ip netns exec atk ethtool -K veth-atk {feat} off" in out
+
+
+def test_attacker_ns_offload_failure_warns_and_does_not_rollback():
+    r = run(ATTACKER_NS, "up", "--dry-run", env={"NIDS_TEST_FAIL_AT": "ethtool"})
+    assert r.returncode == 0, r.stderr
+    assert "revirtiendo" not in r.stderr
+    assert "offload" in r.stderr
+    assert "Listo:" in r.stdout

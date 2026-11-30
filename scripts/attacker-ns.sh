@@ -156,6 +156,21 @@ run ip -n "$NS" link set "$NS_VETH" up
 run ip -n "$NS" link set lo up
 run ip -n "$NS" route add default via "$GW_IP"
 
+# Offloads de los dos extremos del veth: con GRO/GSO/TSO activos la captura en
+# br-nids vería paquetes de hasta 64 KB, más grandes que los del entrenamiento
+# (CIC-IDS2017, nunca más de la MTU). Un fallo solo avisa: no revierte nada.
+# No hace falta restaurarlos: el veth se borra en "down".
+if (( DRY_RUN )) || command -v ethtool >/dev/null; then
+    for feat in gro gso tso; do
+        run ethtool -K "$HOST_VETH" "$feat" off \
+            || warn "no se pudo desactivar el offload $feat en $HOST_VETH; se continúa"
+        run ip netns exec "$NS" ethtool -K "$NS_VETH" "$feat" off \
+            || warn "no se pudo desactivar el offload $feat en $NS_VETH (namespace $NS); se continúa"
+    done
+else
+    warn "ethtool no está instalado; no se desactivan los offloads del veth (la captura puede ver paquetes mayores que en el entrenamiento)"
+fi
+
 DONE=1
 trap - INT TERM
 echo "Listo: namespace $NS con $ATK_ADDR en $BRIDGE, puerta de enlace $GW_IP."
