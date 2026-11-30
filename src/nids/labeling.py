@@ -4,7 +4,11 @@ Un flujo recibe la etiqueta de una ventana de ataque si:
   - su par de IPs {src_ip, dst_ip} es {atacante, víctima} en cualquier
     dirección, y
   - su instante de inicio (`bidirectional_first_seen_ms`, epoch en ms, UTC)
-    cae en [start, end], ambos extremos incluidos.
+    cae en [start, end], ambos extremos incluidos. Las horas del YAML tienen
+    resolución de segundo, así que `end` cubre su segundo entero: un flujo que
+    empieza en `end + 999 ms` todavía es de la ventana y uno en `end + 1 s` ya
+    no. Sin esto quedarían huecos de menos de 1 s entre ventanas contiguas
+    (p. ej. 12:59:59 → 13:00:00).
 Si encajan varias ventanas, gana la primera en el orden de la lista (el orden
 del YAML). Si no encaja ninguna, el flujo es `Benigno`.
 
@@ -27,6 +31,8 @@ from nids.config import CLASSES
 
 EXCLUDE_LABEL = "Excluir"
 BENIGN_LABEL = CLASSES[0]
+# Milisegundos que se suman a `end` para cubrir el segundo entero.
+END_OF_SECOND_MS = 999
 VALID_LABELS = frozenset(CLASSES) | {EXCLUDE_LABEL}
 
 
@@ -98,7 +104,8 @@ def label_flows(df: pd.DataFrame, schedule: list[AttackWindow], tz: str) -> pd.S
     labels = np.full(len(df), BENIGN_LABEL, dtype=object)
     unassigned = np.ones(len(df), dtype=bool)
     for w in schedule:
-        lo, hi = _epoch_ms(w.start, zone), _epoch_ms(w.end, zone)
+        lo = _epoch_ms(w.start, zone)
+        hi = _epoch_ms(w.end, zone) + END_OF_SECOND_MS  # fin de ventana = final de su segundo
         pair = ((src == w.attacker_ip) & (dst == w.victim_ip)) | ((src == w.victim_ip) & (dst == w.attacker_ip))
         hit = unassigned & pair & (t >= lo) & (t <= hi)
         labels[hit] = w.label

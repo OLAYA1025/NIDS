@@ -58,6 +58,35 @@ def test_window_bounds_are_inclusive(schedule):
     assert labels.tolist() == ["FuerzaBruta", "FuerzaBruta"]
 
 
+def test_window_end_covers_the_whole_last_second(schedule):
+    # El fin de ventana tiene resolución de segundo: 10:30:00 cubre hasta 10:30:00.999.
+    end_ms = _ms(_local(10, 30))
+    df = pd.DataFrame(
+        {
+            "src_ip": [ATK, ATK],
+            "dst_ip": [VIC, VIC],
+            "bidirectional_first_seen_ms": [end_ms + 500, end_ms + 1000],
+        }
+    )
+    assert label_flows(df, schedule, TZ).tolist() == ["FuerzaBruta", "Benigno"]
+
+
+def test_real_schedule_portscan_ddos_boundary():
+    # Viernes: PortScan termina 15:40:00 y DDoS empieza 15:40:00. Con el fin
+    # "hasta el final del segundo" y la regla de que gana la primera ventana,
+    # todo el segundo 15:40:00 es PortScan y 15:40:01 ya es DDoS.
+    sched = load_schedule(str(REAL_SCHEDULE))
+    t0 = _ms(_local(15, 40, day=7))
+    df = pd.DataFrame(
+        {
+            "src_ip": [ATK] * 4,
+            "dst_ip": [VIC] * 4,
+            "bidirectional_first_seen_ms": [t0 - 1, t0, t0 + 999, t0 + 1000],
+        }
+    )
+    assert label_flows(df, sched, TZ).tolist() == ["PortScan", "PortScan", "PortScan", "DDoS"]
+
+
 def test_flow_in_window_wrong_ip_is_benign(schedule):
     df = _df([("10.0.0.1", VIC, _local(9, 30)), (ATK, "192.168.10.3", _local(9, 30))])
     assert label_flows(df, schedule, TZ).tolist() == ["Benigno", "Benigno"]
