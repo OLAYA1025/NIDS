@@ -85,7 +85,7 @@ def test_train_model_learns_separable_toy_data():
     assert set(out["history"][0]) == {"epoch", "train_loss", "val_macro_f1"}
     assert out["scaler_mean"].shape == (X_tr.shape[1],)
     assert out["scaler_std"].shape == (X_tr.shape[1],)
-    assert (out["scaler_std"] >= 1e-6).all()
+    assert (out["scaler_std"] >= 1e-2).all()
 
 
 def test_artifact_roundtrip_gives_same_predictions(tmp_path):
@@ -117,6 +117,33 @@ def test_preprocess_is_shared_by_training_and_predict(tmp_path):
         Z = preprocess(X, out["scaler_mean"], out["scaler_std"])
         manual = torch.softmax(model(torch.from_numpy(Z)), dim=1).numpy()
     np.testing.assert_allclose(art.predict_proba(X), manual, rtol=1e-5, atol=1e-6)
+
+
+def test_constant_train_column_does_not_blow_up_live_value(tmp_path):
+    # Una columna siempre 0 en train (desviación 0) y un valor 1 en vivo:
+    # sin suelo/recorte daría un z de ~7e5. Debe quedar acotado en [-10, 10].
+    from nids.models import fit_scaler
+
+    cols = feature_columns()
+    X, y = _toy(n_features=len(cols))
+    X[:, 0] = 0.0
+    mean, std = fit_scaler(X)
+    assert std[0] >= 1e-2
+    live = X[:5].copy()
+    live[:, 0] = 1.0
+    Z = preprocess(live, mean, std)
+    assert np.abs(Z).max() <= 10.0
+    huge = X[:5].copy() * 1e12
+    assert np.abs(preprocess(huge, mean, std)).max() <= 10.0
+
+    torch.manual_seed(0)
+    model = ResidualMLP(len(cols), N_CLASSES, width=16, n_blocks=1)
+    out = train_model(model, X, y, X, y, epochs=2, batch_size=64, seed=0)
+    path = tmp_path / "c.pt"
+    save_artifact(str(path), model, out["scaler_mean"], out["scaler_std"], CLASSES, cols, "residual_mlp")
+    p = load_artifact(str(path)).predict_proba(live)
+    assert np.isfinite(p).all()
+    np.testing.assert_allclose(p.sum(axis=1), 1.0, rtol=1e-5)
 
 
 def test_load_artifact_rejects_mismatched_feature_columns(tmp_path):

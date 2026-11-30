@@ -25,7 +25,13 @@ from nids import config
 from nids.evaluate import evaluate
 
 FORMAT_VERSION = 1
-STD_FLOOR = 1e-6
+# Suelo de la desviación, en la escala sign·log1p. Una feature casi constante
+# en train (p. ej. siempre 0) tendría desviación ~0, y cualquier valor distinto
+# en vivo daría un z-score enorme. 1e-2 en escala logarítmica es muy pequeño
+# frente a la variación real de las features, pero evita esa explosión.
+STD_FLOOR = 1e-2
+# Recorte del z-score: ningún valor estandarizado sale de [-Z_CLIP, Z_CLIP].
+Z_CLIP = 10.0
 MAX_CLASS_WEIGHT = 50.0
 PREDICT_BATCH = 65536
 
@@ -70,12 +76,15 @@ def preprocess(X: np.ndarray, mean: np.ndarray, std: np.ndarray) -> np.ndarray:
 
     Las features de red (bytes, duraciones) abarcan muchos órdenes de magnitud;
     el logaritmo las comprime y el z-score las deja con media 0 y desviación 1,
-    que es lo que mejor entrenan las redes. Es la ÚNICA transformación: la usan
+    que es lo que mejor entrenan las redes. Al final se recorta a
+    [-Z_CLIP, Z_CLIP], para que un valor en vivo muy alejado de lo visto en
+    train no dispare la salida de la red. Es la ÚNICA transformación: la usan
     `train_model` y `Artifact.predict_proba`.
     """
     mean = np.asarray(mean, dtype=np.float64)
     std = np.asarray(std, dtype=np.float64)
-    return ((_signed_log(X) - mean) / std).astype(np.float32)
+    Z = (_signed_log(X) - mean) / std
+    return np.clip(Z, -Z_CLIP, Z_CLIP).astype(np.float32)
 
 
 # --- Arquitecturas ------------------------------------------------------------

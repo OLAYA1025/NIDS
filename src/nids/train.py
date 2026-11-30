@@ -3,9 +3,8 @@
 Separación de datos (nunca aleatoria):
 - `load_splits` separa cada día por tiempo en train (70 %) y test (30 %).
 - El train se vuelve a separar por tiempo (85 % / 15 %), también día a día,
-  para sacar la
-  validación, que es la que elige la época de parada y el mejor modelo. El
-  test solo se usa para el informe final.
+  para sacar la validación, que es la que elige la época de parada y el mejor
+  modelo. El test solo se usa para el informe final.
 
 CLI:
     uv run python -m nids.train --processed data/processed \
