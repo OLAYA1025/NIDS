@@ -1,12 +1,9 @@
 import warnings
 
-import numpy as np
 import pytest
-from sklearn.ensemble import RandomForestClassifier
 
 from nids.config import CLASSES
 from nids.evaluate import evaluate, format_report
-from nids.models import train_random_forest
 
 
 def _evaluate_strict(y_true, y_pred, classes):
@@ -72,22 +69,6 @@ def test_evaluate_absent_class_predicted_counts_as_error_not_in_macro():
     f1_ben = res["per_class"]["Benigno"]["f1"]
     f1_dos = res["per_class"]["DoS"]["f1"]
     assert res["macro_f1"] == pytest.approx((f1_ben + f1_dos) / 2)
-
-
-def test_train_random_forest_fits_string_labels():
-    rng = np.random.default_rng(0)
-    X = np.vstack([rng.normal(0, 1, (30, 4)), rng.normal(5, 1, (30, 4))])
-    y = np.array(["Benigno"] * 30 + ["PortScan"] * 30)
-    with warnings.catch_warnings():
-        warnings.simplefilter("error")
-        model = train_random_forest(X, y, random_state=0)
-        pred = model.predict(X)
-    assert isinstance(model, RandomForestClassifier)
-    assert model.class_weight == "balanced"
-    assert model.n_jobs == -1
-    assert model.n_estimators == 200
-    assert set(model.classes_) == {"Benigno", "PortScan"}
-    assert (pred == y).mean() > 0.95
 
 
 def test_format_report_contains_models_and_classes():

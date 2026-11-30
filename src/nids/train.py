@@ -1,0 +1,151 @@
+"""Entrena y compara los modelos del NIDS (Random Forest y redes de PyTorch).
+
+Separación de datos (nunca aleatoria):
+- `load_splits` separa cada día por tiempo en train (70 %) y test (30 %).
+- El train se vuelve a separar por tiempo (85 % / 15 %) para sacar la
+  validación, que es la que elige la época de parada y el mejor modelo. El
+  test solo se usa para el informe final.
+
+CLI:
+    uv run python -m nids.train --processed data/processed \
+        --days monday tuesday wednesday friday --out artifacts
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import sys
+from collections.abc import Sequence
+from pathlib import Path
+
+import numpy as np
+import pandas as pd
+import torch
+
+from nids.config import CLASSES, feature_columns
+from nids.dataset import load_splits, temporal_split
+from nids.evaluate import evaluate, format_report
+from nids.features import to_feature_matrix
+from nids.models import ARCHS, Artifact, save_artifact, train_model, train_random_forest
+
+VAL_FRAC_OF_TRAIN = 0.85
+GAP_S = 120
+ALL_MODELS = ["rf", *ARCHS]
+
+
+def subsample_per_class(df: pd.DataFrame, max_rows: int | None, seed: int = 0) -> pd.DataFrame:
+    """Como mucho `max_rows` filas por etiqueta, al azar con semilla fija.
+
+    Solo para acelerar el entrenamiento; conserva el orden original.
+    """
+    if max_rows is None:
+        return df
+    parts = [
+        g if len(g) <= max_rows else g.sample(n=max_rows, random_state=seed)
+        for _, g in df.groupby("label", sort=True)
+    ]
+    if not parts:
+        return df
+    return pd.concat(parts).sort_index()
+
+
+def _label_indices(labels: pd.Series) -> np.ndarray:
+    unknown = sorted(set(labels) - set(CLASSES))
+    if unknown:
+        raise ValueError(f"etiquetas desconocidas en el dataset: {unknown}")
+    index = {c: i for i, c in enumerate(CLASSES)}
+    return labels.map(index).to_numpy(dtype=np.int64)
+
+
+def _parser() -> argparse.ArgumentParser:
+    p = argparse.ArgumentParser(prog="python -m nids.train", description="Entrena y compara modelos del NIDS")
+    p.add_argument("--processed", default="data/processed", help="carpeta con <día>.parquet")
+    p.add_argument("--days", nargs="+", default=["monday", "tuesday", "wednesday", "friday"])
+    p.add_argument("--out", default="artifacts", help="carpeta de salida")
+    p.add_argument("--use-dst-port", action="store_true", help="experimento: añadir dst_port como feature")
+    p.add_argument("--models", nargs="+", choices=ALL_MODELS, default=ALL_MODELS)
+    p.add_argument("--epochs", type=int, default=30)
+    p.add_argument("--max-rows-per-class", type=int, default=None, help="submuestreo del train (no del test)")
+    p.add_argument("--seed", type=int, default=0)
+    return p
+
+
+def main(argv: Sequence[str] | None = None) -> int:
+    args = _parser().parse_args(argv)
+    processed = Path(args.processed)
+    missing = [d for d in args.days if not (processed / f"{d}.parquet").is_file()]
+    if missing:
+        names = ", ".join(f"{processed / (d + '.parquet')}" for d in missing)
+        print(
+            f"Faltan los datos procesados de: {', '.join(missing)} ({names}). "
+            f"Ejecuta antes: uv run python -m nids.dataset build --day <día>",
+            file=sys.stderr,
+        )
+        return 1
+
+    suffix = "_dstport" if args.use_dst_port else ""
+    out = Path(args.out)
+    out.mkdir(parents=True, exist_ok=True)
+
+    train_all, test = load_splits(str(processed), list(args.days), train_frac=0.7, gap_s=GAP_S)
+    train, val = temporal_split(train_all, train_frac=VAL_FRAC_OF_TRAIN, gap_s=GAP_S)
+    train = subsample_per_class(train, args.max_rows_per_class, seed=args.seed)
+    print(f"flujos: train={len(train)} val={len(val)} test={len(test)}")
+
+    X_tr = to_feature_matrix(train, args.use_dst_port)
+    X_va = to_feature_matrix(val, args.use_dst_port)
+    X_te = to_feature_matrix(test, args.use_dst_port)
+    y_tr, y_va, y_te = (_label_indices(d["label"]) for d in (train, val, test))
+    names = np.array(CLASSES)
+    cols = feature_columns(args.use_dst_port)
+
+    results: dict[str, dict] = {}
+    val_f1: dict[str, float] = {}
+    best_name, best_val, best_payload = None, -1.0, None
+
+    for name in args.models:
+        print(f"entrenando {name}...")
+        extra: dict = {}
+        if name == "rf":
+            rf = train_random_forest(X_tr, names[y_tr], random_state=args.seed)
+            val_f1[name] = evaluate(names[y_va], rf.predict(X_va), CLASSES)["macro_f1"] if len(X_va) else 0.0
+            pred_te = rf.predict(X_te) if len(X_te) else np.array([], dtype=str)
+        else:
+            torch.manual_seed(args.seed)
+            model = ARCHS[name](X_tr.shape[1], len(CLASSES))
+            fit = train_model(model, X_tr, y_tr, X_va, y_va, epochs=args.epochs, seed=args.seed)
+            val_f1[name] = fit["best_macro_f1"]
+            extra = {"best_epoch": fit["best_epoch"], "history": fit["history"]}
+            art = Artifact(model, fit["scaler_mean"], fit["scaler_std"], list(CLASSES), cols, args.use_dst_port, name)
+            pred_te = names[art.predict_proba(X_te).argmax(axis=1)] if len(X_te) else np.array([], dtype=str)
+            if val_f1[name] > best_val:
+                best_name, best_val = name, val_f1[name]
+                best_payload = (model, fit["scaler_mean"], fit["scaler_std"])
+
+        res = evaluate(names[y_te], pred_te, CLASSES)
+        results[name] = res
+        report = {"model": name, "use_dst_port": args.use_dst_port, "val_macro_f1": val_f1[name], **extra, **res}
+        (out / f"report_{name}{suffix}.json").write_text(json.dumps(report, indent=2, ensure_ascii=False))
+        print(f"  {name}: val macro-F1={val_f1[name]:.3f} test macro-F1={res['macro_f1']:.3f}")
+
+    text = format_report(results)
+    text += "\n"
+    if best_name is not None:
+        model, mean, std = best_payload
+        best_path = out / f"best{suffix}.pt"
+        save_artifact(str(best_path), model, mean, std, CLASSES, cols, best_name, use_dst_port=args.use_dst_port)
+        text += (
+            f"Modelo seleccionado: **{best_name}** (macro-F1 de validación {best_val:.3f}; "
+            f"la selección usa validación, nunca test). use_dst_port={args.use_dst_port}. "
+            f"Guardado en `{best_path.name}`.\n"
+        )
+        print(f"mejor red: {best_name} -> {best_path}")
+    else:
+        text += f"Sin redes entrenadas: no se guarda artefacto. use_dst_port={args.use_dst_port}.\n"
+    (out / f"report_comparison{suffix}.md").write_text(text)
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
