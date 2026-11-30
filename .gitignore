@@ -1,0 +1,17 @@
+# Espacios de trabajo de agentes
+.worktrees/
+.superpowers/
+
+# Python
+.venv/
+__pycache__/
+*.pyc
+.pytest_cache/
+
+# Datos y artefactos (fuera de git)
+data/raw/
+data/processed/
+artifacts/
+*.pcap
+*.pcapng
+alerts.jsonl

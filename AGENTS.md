@@ -1,0 +1,84 @@
+# AGENTS.md
+
+Guía para los agentes que trabajan en este repositorio. Léela completa antes de actuar.
+
+## Proyecto
+
+NIDS (sistema de detección de intrusiones en red) para una asignatura de deep learning. El PC actúa de AP y router, captura el tráfico con nfstream, lo clasifica con modelos de PyTorch y escribe alertas en JSONL.
+
+Documentos que mandan, en este orden:
+
+1. `docs/superpowers/specs/2026-11-30-nids-capture-and-model-design.md` (diseño aprobado, autoridad final).
+2. `docs/superpowers/plans/2026-11-30-nids-phase1.md` (plan de implementación, nueve tareas).
+
+Si el plan y el diseño chocan, gana el diseño. Si ninguno responde, decide el orquestador y lo anota en el ledger como `Ruling: ...`.
+
+## Método de trabajo: subagent-driven
+
+Se ejecuta el plan con el skill `superpowers:subagent-driven-development`. Un subagente nuevo implementa cada tarea, otro la revisa antes de pasar a la siguiente y, al final, una revisión de toda la rama.
+
+Reglas del método:
+
+- Una tarea por subagente, sin paralelizar implementadores.
+- Cada tarea se entrega con su brief (extraído del plan), un archivo de informe y un paquete de revisión con el diff. Los artefactos se pasan como archivos, no pegados en el prompt.
+- El orquestador lleva un ledger en el espacio de trabajo del plan (`.superpowers/sdd/`, ignorado por git). Tras una compactación de contexto, manda el ledger y `git log`.
+- Los implementadores no lanzan otros subagentes.
+- Ninguna tarea se da por terminada con hallazgos Critical o Important sin resolver.
+- Solo se detiene la ejecución ante: una operación irreversible o destructiva, una acción de seguridad, un efecto fuera del repositorio (push, publicación) o un plan tan roto que todo camino es una suposición.
+
+## Roles y modelos
+
+| Rol | Modelo | Responsabilidad |
+|---|---|---|
+| Orquestador y revisor | `claude-opus-5.5` | Lee el plan, despacha tareas, lleva el ledger, resuelve ambigüedades, revisa cada tarea y hace la revisión final de la rama. |
+| Implementador | `claude-sonnet-5.5` | Implementa una tarea: tests, código, commits, informe. |
+| Lector de documentos | `claude-haiku` (fijar versión al configurarlo) | Lee y resume documentos largos (PDF, páginas de CIC-IDS2017, documentación de librerías) y devuelve extractos breves. No edita código. |
+
+Notas para quien configure la sesión:
+
+- El modelo del orquestador es el de la sesión. Hay que seleccionarlo con `/model` antes de empezar. Las sesiones previas de este proyecto corrieron con `claude-sonnet-5.5`.
+- El skill exige indicar el modelo de forma explícita en cada despacho de subagente, porque si se omite hereda el de la sesión. La herramienta de subagentes de esta sesión no tiene un parámetro `model`. Si el entorno tampoco permite fijar el modelo por subagente, la tabla es una política que no se puede hacer cumplir automáticamente, y el orquestador debe dejarlo escrito en el ledger al despachar cada tarea.
+- Los revisores deben ser al menos de nivel medio. Las revisiones de correcciones pequeñas pueden usar un nivel más barato. Si una corrección se atasca tras tres rondas, se escala un nivel por encima del implementador.
+
+## Entorno
+
+- Linux, zsh, Python gestionado con `uv` (3.13; si PyTorch no instala, 3.12), sin GPU. Entrenamiento en CPU.
+- Interfaces: WAN `enp0s20f0u1u2c2`, AP `wlp0s20f3`, bridge LAN `br-nids`, subred `192.168.50.0/24`.
+- El directorio no era un repositorio git al empezar. La Tarea 1 hace `git init`.
+
+## Comandos
+
+```bash
+uv sync                                   # instalar dependencias
+uv run pytest -v                          # todos los tests
+uv run pytest tests/test_features.py -v   # un módulo
+uv run python -m nids.dataset build --day tuesday
+uv run python -m nids.live --source br-nids --model artifacts/best.pt --alerts alerts.jsonl
+sudo scripts/net-up.sh --dry-run --pass <clave>   # solo lo ejecuta el usuario
+```
+
+## Reglas de seguridad (obligatorias)
+
+- Los agentes no ejecutan `hostapd`, `dnsmasq`, `nft` ni scripts de red en modo real. Escriben los scripts, los prueban con `--dry-run` y los ejecuta el usuario con `sudo`.
+- Las reglas `nft` van solo en la tabla `inet nids`. Nunca `flush ruleset`, `iptables` ni cambios en reglas de Docker, libvirt o Tailscale.
+- Los scripts de red tienen reversión completa y son idempotentes.
+- Los ataques de prueba (nmap, hping3, hydra) solo se lanzan desde el namespace `atk` contra equipos propios del usuario, nunca contra terceros.
+- No se descargan ni procesan datasets sin que el usuario haya confirmado la descarga. Los datos van a `data/raw/` y `data/processed/`, fuera de git.
+- No se hace push ni se publica nada sin permiso del usuario.
+
+## Reglas técnicas del proyecto
+
+- La extracción de *features* es una sola función (`nids.features.extract_flows` / `iter_flows`) usada igual para entrenar y en vivo. Los timeouts de nfstream viven solo en `nids/config.py`.
+- Las *features* no incluyen IPs, puertos de origen, MACs, ids de flujo ni marcas de tiempo. El puerto de destino es un experimento aparte.
+- Clases: `Benigno`, `PortScan`, `DoS`, `DDoS`, `FuerzaBruta`. No hay detección de anomalías ni autoencoder en la Fase 1.
+- Separación entrenamiento y prueba temporal por día, con hueco. Nunca aleatoria.
+- Se informa macro-F1 y recall por clase. La accuracy sola no vale.
+- El artefacto del modelo guarda sus columnas de *features* y falla al cargar si no coinciden con las del extractor.
+- La cola entre captura y clasificación es acotada.
+
+## Convenciones
+
+- Código en `src/nids/`, tests en `tests/` con un archivo por módulo, TDD: test que falla, código mínimo, test que pasa, commit.
+- Commits pequeños con prefijo `feat:`, `fix:`, `chore:` o `docs:`.
+- Respuestas al usuario en español, en lenguaje sencillo. El usuario no tiene experiencia en deep learning, así que se explican los términos técnicos de esa área al introducirlos. Las decisiones técnicas de deep learning las toma el asistente y las justifica.
+- Si hace falta algo que solo el usuario puede hacer (ejecutar con `sudo`, descargar datos, conectar un dispositivo), se pide con los pasos exactos y el resultado esperado.
