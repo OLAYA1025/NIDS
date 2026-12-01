@@ -345,14 +345,14 @@ jq -c . alerts.jsonl
 Cada alerta agregada tiene esta forma (el ejemplo no es un dato real):
 
 ```json
-{"ts": "2026-12-02T10:15:42.120Z", "type": "agregada", "label": "PortScan", "role": "origen", "ip": "192.168.50.200", "flows": 30, "confidence": 0.9712, "first_ts": "2026-12-02T10:15:20.004Z", "last_ts": "2026-12-02T10:15:42.120Z", "dst_ports": [1, 2, 3, 4, 5, 6, 7, 8, 9, 10], "peers": 1}
+{"ts": "2026-12-02T10:15:42.120Z", "type": "agregada", "label": "PortScan", "role": "origen", "ip": "192.168.50.200", "flows": 24, "confidence": 0.9712, "first_ts": "2026-12-02T10:15:20.004Z", "last_ts": "2026-12-02T10:15:42.120Z", "dst_ports": [1, 2, 3, 4, 5, 6, 7, 8, 9, 10], "peers": 1}
 ```
 
 Cómo leerla:
 
 - `label`: la clase de ataque detectada.
 - `role` e `ip`: si `role` es `origen`, `ip` es el equipo que ataca (aquí, el atacante `192.168.50.200`). Si es `destino`, `ip` es el equipo atacado por varios orígenes a la vez (típico de un DDoS).
-- `flows`: cuántos flujos de esa clase se juntaron para emitir la alerta (como mínimo 30).
+- `flows`: cuántos flujos de esa clase se juntaron para emitir la alerta (como mínimo 20, el valor por defecto de `--agg-min-flows`).
 - `confidence`: la confianza media del modelo en esos flujos.
 - `first_ts` y `last_ts`: cuándo empezó y acabó ese grupo de flujos (hora UTC). `ts` es el momento en que se emitió la alerta.
 - `dst_ports`: los puertos de destino que tocaron esos flujos (ordenados de menor a mayor; si hay más de 10, solo los 10 más bajos). En un escaneo verás muchos puertos distintos; en un ataque a un servicio, uno solo (8080 o 2222).
@@ -392,9 +392,11 @@ Si un ataque aparece solo aquí, el modelo lo ve sospechoso pero no lo confirma.
 
 El criterio de éxito de la práctica es que el escaneo dé una alerta agregada `PortScan` y la denegación lenta una `DoS`, y que el móvil no dé ninguna. Si alguna clase no aparece, no la des por buena. Anota qué se detectó y qué no en la tabla de resultados (ver al final).
 
+Un mismo ataque puede dar, además de la alerta esperada, una alerta agregada de otra clase desde el mismo origen. Pasa cuando 20 o más de sus flujos se clasifican mal; por ejemplo, las conexiones que el PC rechaza pueden parecer `DoS` durante un escaneo. Eso cuenta como un error de clasificación, no como un ataque sin detectar. Anótalo en la columna "Notas" de la tabla de resultados.
+
 ### Paso 9. Falsas alarmas con tráfico normal
 
-Una **falsa alarma** es una alerta de ataque cuando el tráfico era normal. Para medirlas:
+Una **falsa alarma** es una alerta de ataque cuando el tráfico era normal. Esta sesión nueva con el móvil es la comprobación independiente: el umbral de 20 flujos se eligió mirando `movil.pcap`, así que las 0 alertas de ese fichero son un resultado algo optimista. Para medirlas:
 
 1. Conecta el móvil a la Wi-Fi `NIDS-LAB` con la contraseña del paso 1.
 2. Anota cuántas líneas tienen los ficheros: `wc -l alerts.jsonl alerts.flows.jsonl`. Esos números son el punto de partida.

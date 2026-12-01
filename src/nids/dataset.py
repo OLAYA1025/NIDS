@@ -140,9 +140,9 @@ def temporal_split(
     `[corte - gap_s, corte)` se descartan, para que flujos casi simultáneos
     (la misma sesión partida por los timeouts) no queden a ambos lados.
 
-    El corte es por etiqueta, no uno por día: en CIC cada ataque ocupa una
-    franja horaria, y un corte único dejaría clases enteras solo en train o
-    solo en test. Por la misma razón conviene cortar por herramienta: dos
+    El corte es por grupo (`group_col`, por defecto la etiqueta), no uno
+    por día: en CIC cada ataque ocupa una franja horaria, y un corte único
+    dejaría clases enteras solo en train o solo en test. Por la misma razón conviene cortar por herramienta: dos
     herramientas de la misma clase (FTP-Patator y SSH-Patator) ocupan franjas
     distintas. Los grupos con menos de 2 flujos van enteros a train.
     Nunca es aleatorio. Se conservan las columnas y el orden original.
