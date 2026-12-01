@@ -131,3 +131,30 @@ No hay un segundo equipo, así que el atacante es local y virtual: una VM (libvi
 - Los PCAP seleccionados se convierten en un dataset etiquetado.
 - El clasificador supera al Random Forest, o se documenta con honestidad por qué no, y alcanza un macro-F1 razonable en el conjunto de prueba separado por día.
 - En vivo, un escaneo de puertos y un ataque DoS lanzados desde el atacante local virtual generan las alertas correspondientes en el JSONL.
+
+## Fase 1b (2026-12-01): correcciones tras la primera validación en vivo
+
+Aprobado por el usuario el 2026-12-01 ("impleméntalos").
+
+### Evidencia que motiva los cambios
+
+- **ufw** del PC (política de entrada DROP, sin reglas para `br-nids`) descartaba todo lo que el atacante enviaba a 192.168.50.1. Reproducido offline con el mismo modelo: un escaneo SYN sin respuesta se clasifica como Benigno, un SYN de hping3 sin respuesta como PortScan, y una conexión TCP bloqueada (SYN + reintentos) como DoS. Coincide con lo observado en vivo. Con respuesta (SYN → RST), el escaneo se detecta en el 100 % de los flujos.
+- **Separación por etiqueta**: FuerzaBruta tiene recall 0 en test porque FTP-Patator quedó entero en train y SSH-Patator entero en test. Macro-F1 de test 0,775.
+- **Falsos positivos** (captura `movil.pcap`, 23 min de uso normal del móvil): 64 de 1.788 flujos (3,6 %, 2,7/min) marcados con confianza alta. Son sobre todo fragmentos de conexión sin SYN (cierres FIN/RST tras partir una conexión por el idle timeout), mDNS, IGMP e ICMP. El máximo de flujos marcados del móvil en un minuto fue 7 (23 en la sesión con ufw activo); los ataques generan cientos o miles.
+- **Super-paquetes en CIC-IDS2017**: hay paquetes > 1.514 B (capturados con offloads activos) en el 85 % de los flujos DoS, el 99 % de los DDoS y el 12 % de los benignos. En vivo, con offloads apagados, no aparecen nunca.
+
+### Decisiones
+
+1. La separación temporal entrenamiento/prueba/validación se hace por **herramienta de ataque** (ventana del calendario), no por etiqueta: cada herramienta aparece en train y en test. El tráfico benigno se sigue separando por día.
+2. **Filtro de alcance** idéntico en entrenamiento y en vivo: no se clasifican flujos IGMP ni con destino multicast o broadcast (255.255.255.255). Ninguna clase objetivo usa ese tráfico.
+3. **Agregación de alertas**: una alerta es un conjunto de al menos `min_flows` flujos de la misma clase del mismo origen dentro de una ventana de `window_s` segundos (o hacia el mismo destino desde al menos 3 orígenes distintos). Las alertas por flujo se guardan aparte como detalle. `min_flows` se calibra para que `movil.pcap` dé 0 alertas agregadas y los ataques de test sigan detectándose.
+4. **Tope de tamaño de paquete** opcional (`--cap-packet-size`): las features de tamaño de paquete se limitan a 1.514 B (desviación a 757 B) antes del preprocesado, igual en train y en vivo, y se guarda en el artefacto. Se entrena con y sin tope y se elige con una métrica de paridad: recall en test sobre flujos sin super-paquetes.
+5. El runbook comprueba ufw y abre `br-nids` antes de atacar.
+
+`movil.pcap` es un conjunto de prueba de falsos positivos fijo; no se usa para entrenar.
+
+### Criterios de éxito adicionales
+
+- Recall de test mayor que 0 en todas las clases, informado también por herramienta de ataque.
+- Reproducir `movil.pcap` con `nids.live` produce 0 alertas agregadas.
+- En vivo, con ufw abierto: nmap produce una alerta agregada PortScan y slowhttptest una DoS.
