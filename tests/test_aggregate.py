@@ -1,5 +1,7 @@
 """Tests de la agregación de alertas por flujo en alertas de ataque."""
 
+import math
+import time
 from datetime import UTC, datetime
 
 import pytest
@@ -81,7 +83,7 @@ def test_out_of_order_flows_counted():
     assert len(out) == 1 and out[0]["flows"] == 4
     assert out[0]["first_ts"] == _flow(3)["ts"]
     assert out[0]["last_ts"] == _flow(12)["ts"]
-    assert out[0]["ts"] == _flow(11)["ts"]  # el flujo que hace disparar
+    assert out[0]["ts"] == _flow(12)["ts"]  # "ahora" (mayor ts visto), no el flujo atrasado
 
 
 def test_flow_older_than_window_is_ignored():
@@ -97,12 +99,15 @@ def test_destination_rule_needs_distinct_sources():
     # el destino tiene 6 flujos pero solo 2 orígenes.
     two = [_flow(i, src=f"10.0.1.{i % 2}", label="DDoS") for i in range(6)]
     assert _feed(agg, two) == []
-    # Un tercer origen: el destino ya tiene 7 flujos de 3 orígenes.
-    out = agg.add(_flow(7, src="10.0.1.9", label="DDoS"))
+    # Un tercer origen con un flujo: cada origen cuenta como mucho
+    # ceil(6 / 3) = 2 flujos, así que 2 + 2 + 1 = 5 < 6.
+    assert agg.add(_flow(7, src="10.0.1.9", label="DDoS")) == []
+    # Su segundo flujo completa 2 + 2 + 2 = 6 con 3 orígenes.
+    out = agg.add(_flow(8, src="10.0.1.9", label="DDoS"))
     assert len(out) == 1
     a = out[0]
     assert a["role"] == "destino" and a["ip"] == "10.0.0.2" and a["label"] == "DDoS"
-    assert a["flows"] == 7 and a["peers"] == 3
+    assert a["flows"] == 8 and a["peers"] == 3
 
 
 def test_single_source_attack_gives_one_alert():
@@ -110,14 +115,12 @@ def test_single_source_attack_gives_one_alert():
     agg = AlertAggregator(window_s=60, min_flows=5)
     out = _feed(agg, [_flow(i * 0.1, label="DoS") for i in range(40)])
     assert len(out) == 1 and out[0]["role"] == "origen"
-    # min_sources_dst=1 aísla la deduplicación: los 5 flujos de la alerta de
-    # origen salen de la ventana de destino, así que 4 más no llegan a 5.
+    # min_sources_dst=1 aísla la deduplicación: los flujos de la alerta de
+    # origen salen de la ventana de destino y, durante el enfriamiento del
+    # origen, sus flujos no entran en el destino.
     agg = AlertAggregator(window_s=60, min_flows=5, min_sources_dst=1)
-    out = _feed(agg, [_flow(i * 0.1, label="DoS") for i in range(9)])
+    out = _feed(agg, [_flow(i * 0.1, label="DoS") for i in range(40)])
     assert len(out) == 1 and out[0]["role"] == "origen"
-    # El quinto flujo posterior sí dispara el destino: su ventana solo contiene
-    # los flujos que no entraron en la alerta de origen.
-    assert agg.add(_flow(1.0, label="DoS"))[0]["role"] == "destino"
 
 
 def test_labels_are_separate_keys():
@@ -154,3 +157,68 @@ def test_replay_aggregation_matches_incremental():
     assert expected  # el escenario dispara algo
     assert replay_aggregation(flows, window_s=30, min_flows=8) == expected
     assert replay_aggregation(flows, window_s=30, min_flows=8) == expected  # sin estado
+
+
+def test_one_attacker_plus_noise_gives_one_alert():
+    # Un atacante (60 flujos en 10 s) y un falso positivo suelto de otros dos
+    # equipos hacia la misma víctima: una sola alerta, la del atacante.
+    victim = "192.168.50.1"
+    flows = [_flow(i / 6, src="192.168.50.66", dst=victim, dport=1 + i) for i in range(60)]
+    flows += [_flow(2.05, src="192.168.50.20", dst=victim),
+              _flow(4.05, src="192.168.50.21", dst=victim)]
+    flows.sort(key=lambda f: f["ts"])
+    out = _feed(AlertAggregator(), flows)
+    assert [(a["role"], a["ip"]) for a in out] == [("origen", "192.168.50.66")]
+
+
+def test_long_attack_with_noise_one_alert_per_window():
+    victim = "192.168.50.1"
+    flows = [_flow(i * 0.5, src="192.168.50.66", dst=victim) for i in range(300)]
+    flows += [_flow(3 + i * 10, src="192.168.50.20", dst=victim) for i in range(15)]
+    flows += [_flow(8 + i * 10, src="192.168.50.21", dst=victim) for i in range(15)]
+    flows.sort(key=lambda f: f["ts"])
+    out = _feed(AlertAggregator(), flows)
+    assert out
+    assert all(a["role"] == "origen" and a["ip"] == "192.168.50.66" for a in out)
+    assert len(out) <= math.ceil(150 / 60) + 1
+
+
+def test_ddos_still_fires_destination():
+    # Tres orígenes con 12 flujos cada uno: ninguno llega a 30 por sí solo.
+    flows = [_flow(i * 0.25 + s * 0.01, src=f"10.0.5.{s}", dst="10.0.0.9", label="DDoS")
+             for s in range(3) for i in range(12)]
+    flows.sort(key=lambda f: f["ts"])
+    out = _feed(AlertAggregator(window_s=60, min_flows=30), flows)
+    assert len(out) == 1
+    assert out[0]["role"] == "destino" and out[0]["ip"] == "10.0.0.9"
+    assert out[0]["peers"] == 3
+
+
+def test_destination_fire_removes_flows_from_origins():
+    # Al disparar el destino, sus flujos salen de las ventanas de origen: el
+    # origen más activo no vuelve a avisar con los mismos flujos.
+    agg = AlertAggregator(window_s=60, min_flows=6, min_sources_dst=3)
+    flows = [_flow(i, src=f"10.0.6.{i % 3}", label="DDoS") for i in range(6)]
+    out = _feed(agg, flows)
+    assert [a["role"] for a in out] == ["destino"]
+    # 5 flujos más de 10.0.6.0 (a otro destino): sin la limpieza serían 7 >= 6.
+    assert _feed(agg, [_flow(10 + i, src="10.0.6.0", dst="10.0.0.7", label="DDoS")
+                       for i in range(5)]) == []
+
+
+def test_flood_is_fast():
+    # 20 000 flujos de un origen a un destino en 60 s de tiempo de flujo.
+    flows = [_flow(i * 0.003, src="10.0.7.1", dst="10.0.7.2", label="DoS") for i in range(20000)]
+    for agg in (AlertAggregator(), AlertAggregator(min_flows=10**9)):
+        start = time.perf_counter()
+        _feed(agg, flows)
+        assert time.perf_counter() - start < 1.5
+
+
+def test_alert_ts_not_before_last_ts():
+    agg = AlertAggregator(window_s=60, min_flows=4)
+    out = _feed(agg, [_flow(10), _flow(12), _flow(3), _flow(11)])  # dispara un flujo atrasado
+    assert len(out) == 1
+    assert out[0]["ts"] == _flow(12)["ts"] >= out[0]["last_ts"]
+    # El enfriamiento empieza en "ahora" (12 s), no en el flujo que disparó (11 s).
+    assert _feed(agg, [_flow(71.2 + i * 0.2) for i in range(4)]) == []

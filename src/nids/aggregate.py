@@ -15,6 +15,8 @@ clave; uno más antiguo que la ventana se ignora.
 
 from __future__ import annotations
 
+import heapq
+import math
 from collections.abc import Iterable
 from datetime import datetime
 
@@ -29,16 +31,72 @@ def _ts_ms(ts: str) -> int:
     return round(datetime.fromisoformat(ts).timestamp() * 1000)
 
 
+class _Window:
+    """Flujos de una clave en la ventana actual.
+
+    `entries` permite quitar flujos por identidad; `heap` (ts, id) permite podar
+    los caducados sin recorrer la ventana entera (borrado perezoso: un id que ya
+    no está en `entries` se salta). En las claves de destino, `per_src` cuenta
+    flujos por origen y `capped` es la suma de esos conteos con tope `cap`.
+    """
+
+    __slots__ = ("entries", "heap", "per_src", "capped", "cap")
+
+    def __init__(self, cap: int | None = None):
+        self.entries: dict[int, tuple[int, dict]] = {}
+        self.heap: list[tuple[int, int]] = []
+        self.cap = cap
+        self.per_src: dict[str, int] = {}
+        self.capped = 0
+
+    def add(self, fid: int, ts: int, alert: dict) -> None:
+        self.entries[fid] = (ts, alert)
+        heapq.heappush(self.heap, (ts, fid))
+        if self.cap is not None:
+            src = alert["src_ip"]
+            n = self.per_src.get(src, 0)
+            if n < self.cap:
+                self.capped += 1
+            self.per_src[src] = n + 1
+
+    def remove(self, fid: int) -> None:
+        entry = self.entries.pop(fid, None)
+        if entry is None or self.cap is None:
+            return
+        src = entry[1]["src_ip"]
+        n = self.per_src[src]
+        if n <= self.cap:
+            self.capped -= 1
+        if n == 1:
+            del self.per_src[src]
+        else:
+            self.per_src[src] = n - 1
+
+    def prune(self, limit: int) -> None:
+        heap = self.heap
+        while heap and heap[0][0] < limit:
+            _, fid = heapq.heappop(heap)
+            self.remove(fid)  # no hace nada si ya se quitó
+
+
 class AlertAggregator:
     """Agrupa alertas por flujo y emite una alerta agregada por ataque.
 
-    Claves: (`origen`, src_ip, label) y (`destino`, dst_ip, label). La de
-    destino solo dispara con al menos `min_sources_dst` src_ip distintos. Al
-    disparar una clave se emite la alerta, se vacía su ventana y la clave queda
-    en enfriamiento hasta `ts + window_s` (los flujos que llegan entretanto se
-    descartan para esa clave). Cuando dispara la clave de origen, sus flujos se
-    quitan también de las ventanas de destino, para que un único atacante no
-    produzca dos alertas agregadas.
+    Claves: (`origen`, src_ip, label) y (`destino`, dst_ip, label). Al disparar
+    una clave se emite la alerta, se vacía su ventana y la clave queda en
+    enfriamiento `window_s` segundos desde "ahora" (los flujos que llegan
+    entretanto se descartan para esa clave).
+
+    Para que un ataque dé una sola alerta:
+    - Al disparar el origen, sus flujos salen de las ventanas de destino; y
+      mientras el origen está en enfriamiento, sus flujos no entran en ningún
+      destino (ya están cubiertos por su alerta).
+    - Al disparar el destino, sus flujos salen de las ventanas de origen.
+    - La regla de destino es para ataques repartidos (DDoS): necesita
+      `min_sources_dst` orígenes distintos y cuenta como mucho
+      ceil(min_flows / min_sources_dst) flujos por origen. Así un atacante con
+      casi `min_flows` flujos más dos falsos positivos sueltos no dispara el
+      destino antes que su propio origen.
     """
 
     def __init__(self, window_s: float = 60.0, min_flows: int = 30, min_sources_dst: int = 3):
@@ -51,13 +109,14 @@ class AlertAggregator:
         self.window_s = window_s
         self.min_flows = int(min_flows)
         self.min_sources_dst = int(min_sources_dst)
+        self._src_cap = math.ceil(self.min_flows / self.min_sources_dst)
         self._window_ms = window_s * 1000
         self._now: int | None = None
+        self._now_iso = ""
         self._next_id = 0
         self._last_sweep: int | None = None
-        # clave -> {id de flujo: (ts_ms, alerta)}; dict para quitar por identidad.
-        self._windows: dict[tuple, dict[int, tuple[int, dict]]] = {}
-        self._cooldown: dict[tuple, int] = {}  # clave -> fin del enfriamiento (ms)
+        self._windows: dict[tuple, _Window] = {}
+        self._cooldown: dict[tuple, float] = {}  # clave -> fin del enfriamiento (ms)
 
     def n_keys(self) -> int:
         """Número de claves con estado (ventana o enfriamiento)."""
@@ -66,7 +125,8 @@ class AlertAggregator:
     def add(self, alert: dict) -> list[dict]:
         """Añade una alerta por flujo y devuelve las alertas agregadas que dispara."""
         ts = _ts_ms(alert["ts"])
-        self._now = ts if self._now is None else max(self._now, ts)
+        if self._now is None or ts > self._now:
+            self._now, self._now_iso = ts, alert["ts"]
         fid = self._next_id
         self._next_id += 1
         self._maybe_sweep()
@@ -76,32 +136,42 @@ class AlertAggregator:
         label = alert["label"]
         k_src = (ORIGIN, alert["src_ip"], label)
         k_dst = (DEST, alert["dst_ip"], label)
-        out: list[dict] = []
 
-        if self._accept(k_src):
-            win = self._windows.setdefault(k_src, {})
-            win[fid] = (ts, alert)
-            if len(win) >= self.min_flows:
-                out.append(self._fire(k_src, alert, ts))
-                # Los flujos de ese origen ya están en su alerta: fuera de los destinos.
-                fired = self._windows.pop(k_src)
-                for other_id, (_, a) in fired.items():
-                    dw = self._windows.get((DEST, a["dst_ip"], label))
-                    if dw is not None:
-                        dw.pop(other_id, None)
-                        if not dw:
-                            del self._windows[(DEST, a["dst_ip"], label)]
-                return out  # el flujo que dispara el origen no cuenta para el destino
+        if not self._accept(k_src):
+            return []  # origen en enfriamiento: el flujo tampoco cuenta para el destino
+        win = self._windows.get(k_src)
+        if win is None:
+            win = self._windows[k_src] = _Window()
+        win.add(fid, ts, alert)
+        if len(win.entries) >= self.min_flows:
+            fired, entries = self._fire(k_src)
+            # Los flujos de ese origen ya están en su alerta: fuera de los destinos.
+            self._remove_elsewhere(entries, DEST, "dst_ip", label)
+            return [fired]  # el flujo que dispara no cuenta para el destino
 
-        if self._accept(k_dst):
-            win = self._windows.setdefault(k_dst, {})
-            win[fid] = (ts, alert)
-            if len(win) >= self.min_flows:
-                sources = {a["src_ip"] for _, a in win.values()}
-                if len(sources) >= self.min_sources_dst:
-                    out.append(self._fire(k_dst, alert, ts))
-                    del self._windows[k_dst]
-        return out
+        if not self._accept(k_dst):
+            return []
+        win = self._windows.get(k_dst)
+        if win is None:
+            win = self._windows[k_dst] = _Window(cap=self._src_cap)
+        win.add(fid, ts, alert)
+        if win.capped >= self.min_flows and len(win.per_src) >= self.min_sources_dst:
+            fired, entries = self._fire(k_dst)
+            self._remove_elsewhere(entries, ORIGIN, "src_ip", label)
+            return [fired]
+        return []
+
+    def _remove_elsewhere(
+        self, entries: dict[int, tuple[int, dict]], role: str, field: str, label: str
+    ) -> None:
+        """Quita por id los flujos de una alerta disparada de las ventanas del otro rol."""
+        for fid, (_, a) in entries.items():
+            key = (role, a[field], label)
+            w = self._windows.get(key)
+            if w is not None:
+                w.remove(fid)
+                if not w.entries:
+                    del self._windows[key]
 
     def _accept(self, key: tuple) -> bool:
         """Poda la ventana de `key` y dice si la clave admite flujos (sin enfriamiento)."""
@@ -111,16 +181,13 @@ class AlertAggregator:
                 return False
             del self._cooldown[key]
         win = self._windows.get(key)
-        if win:
+        if win is not None:
             self._prune(key, win)
         return True
 
-    def _prune(self, key: tuple, win: dict[int, tuple[int, dict]]) -> None:
-        limit = self._now - self._window_ms
-        old = [i for i, (t, _) in win.items() if t < limit]
-        for i in old:
-            del win[i]
-        if not win:
+    def _prune(self, key: tuple, win: _Window) -> None:
+        win.prune(self._now - self._window_ms)
+        if not win.entries:
             del self._windows[key]
 
     def _maybe_sweep(self) -> None:
@@ -134,14 +201,16 @@ class AlertAggregator:
             if self._now >= until:
                 del self._cooldown[key]
 
-    def _fire(self, key: tuple, trigger: dict, ts: int) -> dict:
+    def _fire(self, key: tuple) -> tuple[dict, dict[int, tuple[int, dict]]]:
+        """Saca la ventana de `key`, la pone en enfriamiento; devuelve (alerta, flujos)."""
         role, ip, label = key
-        entries = sorted(self._windows[key].values(), key=lambda e: e[0])
-        alerts = [a for _, a in entries]
+        win = self._windows.pop(key)
+        alerts = [a for _, a in sorted(win.entries.values(), key=lambda e: e[0])]
         other = "dst_ip" if role == ORIGIN else "src_ip"
-        self._cooldown[key] = ts + self._window_ms
-        return {
-            "ts": trigger["ts"],
+        # "Ahora" (mayor ts visto): la alerta nunca es anterior a su último flujo.
+        self._cooldown[key] = self._now + self._window_ms
+        alert = {
+            "ts": self._now_iso,
             "type": "agregada",
             "label": label,
             "role": role,
@@ -153,6 +222,7 @@ class AlertAggregator:
             "dst_ports": sorted({int(a["dst_port"]) for a in alerts})[:MAX_PORTS],
             "peers": len({a[other] for a in alerts}),
         }
+        return alert, win.entries
 
 
 def replay_aggregation(
