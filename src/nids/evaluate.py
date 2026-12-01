@@ -65,6 +65,23 @@ def evaluate(y_true, y_pred, classes: list[str]) -> dict:
     }
 
 
+def recall_by_group(y_true, y_pred, groups) -> dict[str, dict]:
+    """Recall por grupo (p. ej. herramienta de ataque), ignorando el grupo `""`.
+
+    Para cada grupo no vacío, `recall` es la fracción de sus filas con
+    `y_pred == y_true` y `support` su número de filas. Grupos ordenados por
+    nombre.
+    """
+    y_true = np.asarray(y_true, dtype=object)
+    y_pred = np.asarray(y_pred, dtype=object)
+    groups = np.asarray(groups, dtype=object)
+    out: dict[str, dict] = {}
+    for g in sorted({str(v) for v in groups} - {""}):
+        mask = groups == g
+        out[g] = {"recall": float(np.mean(y_true[mask] == y_pred[mask])), "support": int(mask.sum())}
+    return out
+
+
 def _row(cells: Sequence[str]) -> str:
     return "| " + " | ".join(cells) + " |"
 
@@ -72,8 +89,10 @@ def _row(cells: Sequence[str]) -> str:
 def format_report(results: dict[str, dict]) -> str:
     """Informe Markdown comparando modelos (salida de `evaluate` por modelo).
 
-    Una tabla resumen (macro-F1, accuracy y recall por clase) y, por cada
-    modelo, su matriz de confusión. Las clases siguen el orden de
+    Una tabla resumen (macro-F1, accuracy y recall por clase), la tabla
+    "Recall por herramienta de ataque" si algún resultado trae
+    `recall_by_attack` (salida de `recall_by_group`) y, por cada modelo, su
+    matriz de confusión. Las clases siguen el orden de
     `per_class` de cada resultado (normalmente `CLASSES`).
     """
     first = next(iter(results.values()), None)
@@ -87,6 +106,18 @@ def format_report(results: dict[str, dict]) -> str:
         cells = [name, f"{res['macro_f1']:.3f}", f"{res['accuracy']:.3f}"]
         cells += [f"{res['per_class'][c]['recall']:.3f}" for c in classes]
         lines.append(_row(cells))
+
+    by_attack = {name: res.get("recall_by_attack") for name, res in results.items()}
+    if any(by_attack.values()):
+        attacks = sorted({a for r in by_attack.values() if r for a in r})
+        models = list(results)
+        lines += ["", "## Recall por herramienta de ataque", ""]
+        lines.append(_row(["Herramienta", "support"] + models))
+        lines.append(_row(["---"] * (len(models) + 2)))
+        for a in attacks:
+            support = next(r[a]["support"] for r in by_attack.values() if r and a in r)
+            cells = [f"{r[a]['recall']:.3f}" if r and a in r else "-" for r in by_attack.values()]
+            lines.append(_row([a, str(support)] + cells))
 
     for name, res in results.items():
         lines += ["", f"### Matriz de confusión: {name}", ""]

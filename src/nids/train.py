@@ -1,7 +1,9 @@
 """Entrena y compara los modelos del NIDS (Random Forest y redes de PyTorch).
 
 Separación de datos (nunca aleatoria):
-- `load_splits` separa cada día por tiempo en train (70 %) y test (30 %).
+- `load_splits` separa cada día por tiempo en train (70 %) y test (30 %),
+  por herramienta de ataque (calendario `--schedule`), así cada herramienta
+  aparece en train y en test.
 - El train se vuelve a separar por tiempo (85 % / 15 %), también día a día,
   para sacar la validación, que es la que elige la época de parada y el mejor
   modelo. El test solo se usa para el informe final.
@@ -25,8 +27,9 @@ import torch
 
 from nids.config import CLASSES, feature_columns
 from nids.dataset import load_splits, temporal_split
-from nids.evaluate import evaluate, format_report
+from nids.evaluate import evaluate, format_report, recall_by_group
 from nids.features import to_feature_matrix
+from nids.labeling import load_schedule
 from nids.models import ARCHS, Artifact, save_artifact, train_model, train_random_forest
 
 VAL_FRAC_OF_TRAIN = 0.85
@@ -56,13 +59,15 @@ def split_train_val(df: pd.DataFrame, train_frac: float, gap_s: int) -> tuple[pd
     `temporal_split` corta cada etiqueta una sola vez. Si se aplicara sobre los
     días ya concatenados, la validación de `Benigno` saldría entera del último
     día. Por eso se corta cada día por separado (columna `day`) y se
-    concatenan los dos lados. Sin columna `day` se hace un único corte.
+    concatenan los dos lados. Sin columna `day` se hace un único corte. Si
+    existe `split_group` (etiqueta + herramienta), se corta por ese grupo.
     """
+    group_col = "split_group" if "split_group" in df.columns else "label"
     if "day" not in df.columns:
-        return temporal_split(df, train_frac=train_frac, gap_s=gap_s)
+        return temporal_split(df, train_frac=train_frac, gap_s=gap_s, group_col=group_col)
     trains, vals = [], []
     for _, group in df.groupby("day", sort=False):
-        tr, va = temporal_split(group, train_frac=train_frac, gap_s=gap_s)
+        tr, va = temporal_split(group, train_frac=train_frac, gap_s=gap_s, group_col=group_col)
         trains.append(tr)
         vals.append(va)
     if not trains:
@@ -78,6 +83,18 @@ def class_count_table(train: pd.DataFrame, val: pd.DataFrame, test: pd.DataFrame
     lines = [f"{'clase':<{width}} " + " ".join(f"{k:>9}" for k in parts)]
     for c in CLASSES:
         lines.append(f"{c:<{width}} " + " ".join(f"{int(counts[k].get(c, 0)):>9}" for k in parts))
+    return "\n".join(lines)
+
+
+def attack_count_table(train: pd.DataFrame, val: pd.DataFrame, test: pd.DataFrame) -> str:
+    """Tabla de flujos por herramienta de ataque (columna `attack`, sin `""`)."""
+    parts = {"train": train, "val": val, "test": test}
+    counts = {k: d["attack"].value_counts() for k, d in parts.items()}
+    attacks = sorted({a for c in counts.values() for a in c.index} - {""})
+    width = max([len("herramienta"), *(len(a) for a in attacks)])
+    lines = [f"{'herramienta':<{width}} " + " ".join(f"{k:>9}" for k in parts)]
+    for a in attacks:
+        lines.append(f"{a:<{width}} " + " ".join(f"{int(counts[k].get(a, 0)):>9}" for k in parts))
     return "\n".join(lines)
 
 
@@ -99,11 +116,24 @@ def _parser() -> argparse.ArgumentParser:
     p.add_argument("--epochs", type=int, default=30)
     p.add_argument("--max-rows-per-class", type=int, default=None, help="submuestreo del train (no del test)")
     p.add_argument("--seed", type=int, default=0)
+    p.add_argument(
+        "--schedule",
+        default="data/attack_schedule.yaml",
+        help="calendario de ataques: separa train/test por herramienta",
+    )
     return p
 
 
 def main(argv: Sequence[str] | None = None) -> int:
     args = _parser().parse_args(argv)
+    schedule_path = Path(args.schedule)
+    if not schedule_path.is_file():
+        print(
+            f"No existe el calendario de ataques {schedule_path}. Hace falta para separar "
+            f"train/test por herramienta. Usa --schedule RUTA (por defecto data/attack_schedule.yaml).",
+            file=sys.stderr,
+        )
+        return 1
     processed = Path(args.processed)
     missing = [d for d in args.days if not (processed / f"{d}.parquet").is_file()]
     if missing:
@@ -119,17 +149,20 @@ def main(argv: Sequence[str] | None = None) -> int:
     out = Path(args.out)
     out.mkdir(parents=True, exist_ok=True)
 
-    train_all, test = load_splits(str(processed), list(args.days), train_frac=0.7, gap_s=GAP_S)
+    schedule = load_schedule(str(schedule_path))
+    train_all, test = load_splits(str(processed), list(args.days), train_frac=0.7, gap_s=GAP_S, schedule=schedule)
     train, val = split_train_val(train_all, train_frac=VAL_FRAC_OF_TRAIN, gap_s=GAP_S)
     del train_all
     train = subsample_per_class(train, args.max_rows_per_class, seed=args.seed)
     print(f"flujos: train={len(train)} val={len(val)} test={len(test)}")
     print(class_count_table(train, val, test))
+    print(attack_count_table(train, val, test))
 
     X_tr = to_feature_matrix(train, args.use_dst_port)
     X_va = to_feature_matrix(val, args.use_dst_port)
     X_te = to_feature_matrix(test, args.use_dst_port)
     y_tr, y_va, y_te = (_label_indices(d["label"]) for d in (train, val, test))
+    test_attack = test["attack"].to_numpy(dtype=object)
     del train, val, test  # ya están en X_* / y_*: se libera memoria
     names = np.array(CLASSES)
     cols = feature_columns(args.use_dst_port)
@@ -158,6 +191,7 @@ def main(argv: Sequence[str] | None = None) -> int:
                 best_payload = (model, fit["scaler_mean"], fit["scaler_std"])
 
         res = evaluate(names[y_te], pred_te, CLASSES)
+        res["recall_by_attack"] = recall_by_group(names[y_te], pred_te, test_attack)
         results[name] = res
         report = {"model": name, "use_dst_port": args.use_dst_port, "val_macro_f1": val_f1[name], **extra, **res}
         (out / f"report_{name}{suffix}.json").write_text(json.dumps(report, indent=2, ensure_ascii=False))

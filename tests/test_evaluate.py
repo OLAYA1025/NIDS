@@ -82,3 +82,30 @@ def test_format_report_contains_models_and_classes():
     for c in CLASSES:
         assert c in text
     assert "1.000" in text  # tres decimales
+
+
+def test_recall_by_group():
+    from nids.evaluate import recall_by_group
+
+    y_true = ["FuerzaBruta", "FuerzaBruta", "FuerzaBruta", "FuerzaBruta", "Benigno", "DoS"]
+    y_pred = ["FuerzaBruta", "Benigno", "FuerzaBruta", "FuerzaBruta", "Benigno", "Benigno"]
+    groups = ["FTP-Patator", "FTP-Patator", "SSH-Patator", "SSH-Patator", "", "Hulk"]
+    res = recall_by_group(y_true, y_pred, groups)
+    assert list(res) == ["FTP-Patator", "Hulk", "SSH-Patator"]  # sin el grupo vacío, ordenado
+    assert res["FTP-Patator"] == {"recall": pytest.approx(0.5), "support": 2}
+    assert res["SSH-Patator"] == {"recall": pytest.approx(1.0), "support": 2}
+    assert res["Hulk"] == {"recall": 0.0, "support": 1}
+    assert isinstance(res["Hulk"]["support"], int) and isinstance(res["Hulk"]["recall"], float)
+    assert recall_by_group([], [], []) == {}
+
+
+def test_format_report_includes_recall_by_attack_table():
+    y = ["Benigno", "FuerzaBruta"]
+    res = evaluate(y, list(y), CLASSES)
+    res["recall_by_attack"] = {"SSH-Patator": {"recall": 0.25, "support": 4}}
+    text = format_report({"rf": res, "mlp": dict(res, recall_by_attack={"SSH-Patator": {"recall": 1.0, "support": 4}})})
+    assert "Recall por herramienta de ataque" in text
+    row = next(ln for ln in text.splitlines() if ln.startswith("| SSH-Patator"))
+    assert "0.250" in row and "1.000" in row and "4" in row
+    # Sin la clave, no hay tabla.
+    assert "Recall por herramienta" not in format_report({"rf": evaluate(y, list(y), CLASSES)})

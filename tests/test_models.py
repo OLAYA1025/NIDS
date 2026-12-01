@@ -198,6 +198,10 @@ def _synthetic_day(seed: int, n: int = 150) -> pd.DataFrame:
         df = pd.DataFrame(feats, columns=cols)
         df["bidirectional_first_seen_ms"] = np.sort(rng.integers(0, 3_600_000, size=n))
         df["label"] = label
+        # Los parquet reales llevan las IPs; con calendario, el train las usa
+        # para recalcular la herramienta de ataque.
+        df["src_ip"] = "192.168.10.3"
+        df["dst_ip"] = "192.168.10.50"
         parts.append(df)
     return pd.concat(parts, ignore_index=True)
 
@@ -220,6 +224,7 @@ def test_cli_trains_and_writes_artifacts(tmp_path):
     assert (out / "report_comparison.md").exists()
     rf = json.loads((out / "report_rf.json").read_text())
     assert "macro_f1" in rf
+    assert rf["recall_by_attack"] == {}  # ningún flujo sintético cae en una ventana
     art = load_artifact(str(out / "best.pt"))
     assert art.use_dst_port is False
     text = (out / "report_comparison.md").read_text()

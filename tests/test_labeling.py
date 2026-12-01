@@ -219,3 +219,35 @@ def test_real_schedule_labels_tuesday_ftp_patator():
         ]
     )
     assert label_flows(df, sched, TZ).tolist() == ["FuerzaBruta", "Benigno"]
+
+
+def test_attack_names_matches_label_windows():
+    from nids.labeling import attack_names
+
+    sched = [
+        AttackWindow("FuerzaBruta", ATK, VIC, _local(9, 0), _local(10, 0), "FTP-Patator"),
+        AttackWindow("FuerzaBruta", ATK, VIC, _local(9, 30), _local(11, 0), "SSH-Patator"),
+        AttackWindow("FuerzaBruta", ATK, "192.168.10.9", _local(9, 0), _local(11, 0), "FTP-Patator"),
+    ]
+    df = _df(
+        [
+            (ATK, VIC, _local(9, 45)),  # encajan dos: gana la primera
+            (VIC, ATK, _local(10, 0)),  # fin de la primera, otra dirección
+            (ATK, VIC, _local(10, 30)),  # solo la segunda
+            (ATK, "192.168.10.9", _local(10, 30)),  # mismo nombre en otro par
+            ("1.2.3.4", VIC, _local(9, 45)),  # benigno
+        ]
+    )
+    names = attack_names(df, sched, TZ)
+    assert names.tolist() == ["FTP-Patator", "FTP-Patator", "SSH-Patator", "FTP-Patator", ""]
+    assert names.index.equals(df.index)
+    labels = label_flows(df, sched, TZ)
+    assert ((names == "") == (labels == "Benigno")).all()
+    assert attack_names(_df([]), sched, TZ).tolist() == []
+
+
+def test_load_schedule_fills_window_name():
+    sched = load_schedule(str(REAL_SCHEDULE))
+    names = {w.name for w in sched}
+    assert {"FTP-Patator", "SSH-Patator"} <= names
+    assert "" not in names

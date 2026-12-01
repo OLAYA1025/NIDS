@@ -27,7 +27,7 @@ import pyarrow.parquet as pq
 
 from nids.config import CLASSES, feature_columns
 from nids.features import iter_flow_frames
-from nids.labeling import EXCLUDE_LABEL, AttackWindow, label_flows, load_schedule
+from nids.labeling import EXCLUDE_LABEL, AttackWindow, attack_names, label_flows, load_schedule
 
 # Zona horaria del laboratorio de CIC-IDS2017 (Fredericton, NB; ADT en julio).
 CIC_TZ = "America/Moncton"
@@ -127,11 +127,13 @@ def build_day(
 
 
 def temporal_split(
-    df: pd.DataFrame, train_frac: float = 0.7, gap_s: int = 120
+    df: pd.DataFrame, train_frac: float = 0.7, gap_s: int = 120, group_col: str = "label"
 ) -> tuple[pd.DataFrame, pd.DataFrame]:
-    """Separa `df` en (train, test) por tiempo de inicio, dentro de cada etiqueta.
+    """Separa `df` en (train, test) por tiempo de inicio, dentro de cada grupo.
 
-    Para cada etiqueta se ordenan sus flujos por `bidirectional_first_seen_ms`
+    El grupo es el valor de `group_col` (por defecto la etiqueta; con
+    `split_group` es etiqueta + herramienta de ataque). Para cada grupo se
+    ordenan sus flujos por `bidirectional_first_seen_ms`
     y el corte es el instante de inicio del flujo en la posición
     `train_frac * n`. Train: flujos que empiezan antes de `corte - gap_s`.
     Test: flujos que empiezan en el corte o después. Los del hueco
@@ -140,13 +142,15 @@ def temporal_split(
 
     El corte es por etiqueta, no uno por día: en CIC cada ataque ocupa una
     franja horaria, y un corte único dejaría clases enteras solo en train o
-    solo en test. Las etiquetas con menos de 2 flujos van enteras a train.
+    solo en test. Por la misma razón conviene cortar por herramienta: dos
+    herramientas de la misma clase (FTP-Patator y SSH-Patator) ocupan franjas
+    distintas. Los grupos con menos de 2 flujos van enteros a train.
     Nunca es aleatorio. Se conservan las columnas y el orden original.
     """
     if not 0.0 < train_frac < 1.0:
         raise ValueError("train_frac debe estar en (0, 1)")
     t = df[_TIME_COL].to_numpy(dtype=np.int64)
-    labels = df["label"].to_numpy()
+    labels = df[group_col].to_numpy()
     gap_ms = int(gap_s * 1000)
     train_mask = np.zeros(len(df), dtype=bool)
     test_mask = np.zeros(len(df), dtype=bool)
@@ -165,16 +169,28 @@ def temporal_split(
 
 
 def load_splits(
-    processed_dir: str, days: list[str], train_frac: float = 0.7, gap_s: int = 120
+    processed_dir: str,
+    days: list[str],
+    train_frac: float = 0.7,
+    gap_s: int = 120,
+    schedule: list[AttackWindow] | None = None,
 ) -> tuple[pd.DataFrame, pd.DataFrame]:
     """Lee `<processed_dir>/<día>.parquet`, separa cada día y concatena.
 
-    Añade la columna `day`. La separación es por día (y dentro, por etiqueta).
+    Añade la columna `day`. Sin `schedule`, la separación es por día y, dentro,
+    por etiqueta. Con `schedule`, se recalcula la herramienta de cada flujo
+    (`attack`, `""` en el benigno; los parquet no la guardan) con la hora del
+    laboratorio (`CIC_TZ`), se añade `split_group = label + "|" + attack` y se
+    separa por `split_group`, así cada herramienta aparece en train y en test.
     """
     trains, tests = [], []
+    group_col = "label" if schedule is None else "split_group"
     for day in days:
         df = pd.read_parquet(Path(processed_dir) / f"{day}.parquet")
-        train, test = temporal_split(df, train_frac=train_frac, gap_s=gap_s)
+        if schedule is not None:
+            attack = attack_names(df, schedule, CIC_TZ)
+            df = df.assign(attack=attack, split_group=df["label"].astype(str) + "|" + attack)
+        train, test = temporal_split(df, train_frac=train_frac, gap_s=gap_s, group_col=group_col)
         trains.append(train.assign(day=day))
         tests.append(test.assign(day=day))
     return pd.concat(trains, ignore_index=True), pd.concat(tests, ignore_index=True)

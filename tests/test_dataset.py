@@ -1,4 +1,5 @@
 from datetime import datetime, timezone
+from zoneinfo import ZoneInfo
 from pathlib import Path
 
 import numpy as np
@@ -164,3 +165,69 @@ def test_cli_build_missing_pcap_fails(tmp_path, capsys):
 def test_cli_rejects_unknown_day():
     with pytest.raises(SystemExit):
         main(["build", "--day", "thursday"])
+
+
+# --- separación por herramienta --------------------------------------------------
+
+
+def test_temporal_split_by_group_puts_every_tool_on_both_sides():
+    # Dos herramientas con la misma etiqueta en franjas distintas: un corte por
+    # etiqueta deja la primera solo en train y la segunda solo en test.
+    ftp = pd.DataFrame({"bidirectional_first_seen_ms": np.arange(100) * 10_000, "tool": "FTP"})
+    ssh = pd.DataFrame({"bidirectional_first_seen_ms": 5_000_000 + np.arange(100) * 10_000, "tool": "SSH"})
+    df = pd.concat([ftp, ssh], ignore_index=True).assign(label="FuerzaBruta")
+    df["split_group"] = df["label"] + "|" + df["tool"]
+
+    train, test = temporal_split(df, train_frac=0.5, gap_s=30)
+    assert set(train["tool"]) == {"FTP"} and set(test["tool"]) == {"SSH"}  # comportamiento antiguo
+
+    train, test = temporal_split(df, train_frac=0.7, gap_s=30, group_col="split_group")
+    assert set(train["tool"]) == {"FTP", "SSH"}
+    assert set(test["tool"]) == {"FTP", "SSH"}
+    for tool in ("FTP", "SSH"):
+        tr = train.loc[train["tool"] == tool, "bidirectional_first_seen_ms"]
+        te = test.loc[test["tool"] == tool, "bidirectional_first_seen_ms"]
+        assert te.min() - tr.max() >= 30_000
+
+
+def _tool_day(tmp_path) -> list:
+    """Martes sintético: FTP-Patator y SSH-Patator (FuerzaBruta) y benigno."""
+    adt = ZoneInfo(TZ)
+    atk, vic = "172.16.0.1", "192.168.10.50"
+    ftp0 = int(datetime(2017, 7, 4, 9, 30, tzinfo=adt).timestamp() * 1000)
+    ssh0 = int(datetime(2017, 7, 4, 14, 0, tzinfo=adt).timestamp() * 1000)
+    n = 100
+    step = np.arange(n, dtype=np.int64) * 10_000
+    df = pd.DataFrame(
+        {
+            "src_ip": [atk] * (2 * n) + ["192.168.10.3"] * n,
+            "dst_ip": [vic] * (2 * n) + ["8.8.8.8"] * n,
+            "bidirectional_first_seen_ms": np.concatenate([ftp0 + step, ssh0 + step, ftp0 + step * 3]),
+            "label": ["FuerzaBruta"] * (2 * n) + ["Benigno"] * n,
+        }
+    )
+    df.to_parquet(tmp_path / "tuesday.parquet", index=False)
+    return [
+        AttackWindow("FuerzaBruta", atk, vic, datetime(2017, 7, 4, 9, 17, tzinfo=adt),
+                     datetime(2017, 7, 4, 10, 30, tzinfo=adt), "FTP-Patator"),
+        AttackWindow("FuerzaBruta", atk, vic, datetime(2017, 7, 4, 14, 0, tzinfo=adt),
+                     datetime(2017, 7, 4, 15, 0, tzinfo=adt), "SSH-Patator"),
+    ]
+
+
+def test_load_splits_with_schedule_adds_attack_columns(tmp_path):
+    sched = _tool_day(tmp_path)
+    train, test = load_splits(str(tmp_path), ["tuesday"], train_frac=0.7, gap_s=30, schedule=sched)
+    for part in (train, test):
+        assert {"attack", "split_group", "day"} <= set(part.columns)
+        assert set(part["attack"]) == {"FTP-Patator", "SSH-Patator", ""}
+        assert set(part.loc[part["label"] == "Benigno", "attack"]) == {""}
+        assert (part["split_group"] == part["label"] + "|" + part["attack"]).all()
+
+
+def test_load_splits_without_schedule_keeps_old_behavior(tmp_path):
+    _tool_day(tmp_path)
+    train, test = load_splits(str(tmp_path), ["tuesday"], train_frac=0.7, gap_s=30)
+    assert "attack" not in train.columns and "split_group" not in train.columns
+    expected_tr, expected_te = temporal_split(pd.read_parquet(tmp_path / "tuesday.parquet"), 0.7, 30)
+    assert len(train) == len(expected_tr) and len(test) == len(expected_te)
