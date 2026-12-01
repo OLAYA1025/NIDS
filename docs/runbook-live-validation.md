@@ -4,36 +4,51 @@ Esta guía explica cómo comprobar que el detector avisa cuando hay ataques y cu
 
 ## Qué vas a probar
 
-El PC hace de punto de acceso Wi-Fi y de router. Un programa (`nids.live`) mira el tráfico que pasa por la LAN del laboratorio, `br-nids`, y clasifica cada conexión como normal o como ataque. Las alertas se escriben en `alerts.jsonl`.
+El PC hace de punto de acceso Wi-Fi y de router. Un programa (`nids.live`) mira el tráfico que pasa por la LAN del laboratorio, `br-nids`, y clasifica cada conexión como normal o como ataque. Los avisos de ataque se escriben en `alerts.jsonl`.
 
 Como no tienes un segundo ordenador, el "atacante" es una **zona de red aislada** dentro de tu propio PC. Linux la llama *network namespace* (en esta guía, `atk`). Desde `atk` lanzas herramientas de prueba contra el propio PC, en la IP `192.168.50.1`. Solo atacas tu equipo. Nunca atacas equipos de terceros ni de Internet.
 
 Términos que vas a leer:
 
 - **Flujo**: una conversación entre dos equipos (quién habló con quién, cuántos paquetes y bytes, cuánto duró). El detector no mira paquetes sueltos, mira flujos.
-- **Modelo** (`artifacts/best.pt`): el fichero con lo que la red neuronal aprendió del dataset. Es una *red neuronal* (un programa de aprendizaje profundo, *deep learning*) entrenada en CPU.
+- **Modelo** (`artifacts/best.pt` o `artifacts/best_cap.pt`): el fichero con lo que la red neuronal aprendió del dataset. Es una *red neuronal* (un programa de aprendizaje profundo, *deep learning*) entrenada en CPU.
 - **Confianza**: un número entre 0 y 1 que dice cuánta seguridad tiene el modelo en su respuesta. El umbral por defecto es 0,8.
+- **Alerta por flujo**: el modelo marca un flujo concreto como ataque con confianza igual o mayor que el umbral.
+- **Alerta agregada** (la que de verdad avisa de un ataque): un resumen de muchas alertas por flujo. Se emite cuando un mismo equipo produce al menos **30 flujos de la misma clase en 60 segundos** (o cuando al menos 3 equipos distintos atacan al mismo destino con la misma clase). La razón: un flujo suelto dice poco. El móvil, navegando normal, produce de vez en cuando algún flujo raro que el modelo confunde con un ataque (como mucho unos 7 por minuto en las pruebas). Un ataque real produce cientos o miles de flujos en poco tiempo. Contar flujos parecidos en una ventana de tiempo separa una cosa de la otra.
 - **Idle timeout**: si una conexión lleva 15 segundos sin actividad, se da por cerrada y se evalúa. Por eso las alertas aparecen con retraso. Espera siempre al menos 30 segundos tras cada ataque antes de mirar las alertas.
+
+El detector escribe tres ficheros:
+
+| Fichero | Qué contiene |
+|---|---|
+| `alerts.jsonl` | Alertas agregadas: un ataque, una línea. Es el que hay que mirar primero. |
+| `alerts.flows.jsonl` | Todas las alertas por flujo (el detalle de cada flujo marcado). |
+| `alerts.lowconf.jsonl` | Flujos que el modelo cree sospechosos pero con confianza menor que el umbral. |
+
+El tráfico multicast, broadcast e IGMP (avisos automáticos de la red local, como mDNS o la búsqueda de impresoras) no se clasifica. Ningún ataque de los que conoce el modelo usa ese tráfico, y en las pruebas era una fuente de falsas alarmas.
 
 ## Requisitos previos
 
 ### 1. Modelo entrenado
 
-Necesitas el fichero `artifacts/best.pt`. Se crea entrenando con el dataset CIC-IDS2017, que se prepara siguiendo [docs/dataset-howto.md](dataset-howto.md). Con los datos ya procesados, el entrenamiento es:
+Necesitas el fichero `artifacts/best.pt` (o `artifacts/best_cap.pt`). Se crea entrenando con el dataset CIC-IDS2017, que se prepara siguiendo [docs/dataset-howto.md](dataset-howto.md). Con los datos ya procesados, entrena las dos variantes:
 
 ```bash
-uv run python -m nids.train --days monday tuesday wednesday friday
+uv run python -m nids.train
+uv run python -m nids.train --cap-packet-size
 ```
 
-Si se queda sin memoria (el PC va muy lento o el proceso muere con `Killed`), repite añadiendo `--max-rows-per-class 300000`, que limita a 300 000 los flujos de cada clase usados para entrenar. Más detalles en el apartado "Entrenar" de [docs/dataset-howto.md](dataset-howto.md).
+La primera crea `best.pt` y la segunda `best_cap.pt`. El apartado "Entrenar" de [docs/dataset-howto.md](dataset-howto.md) explica la diferencia y cómo elegir entre las dos. Si se queda sin memoria (el PC va muy lento o el proceso muere con `Killed`), repite añadiendo `--max-rows-per-class 300000`.
 
 Comprueba que existe:
 
 ```bash
-ls -lh artifacts/best.pt
+ls -lh artifacts/best*.pt
 ```
 
-Resultado esperado: una línea con el fichero y su tamaño. Si dice `No such file`, no sigas: falta entrenar.
+Resultado esperado: una línea por modelo con el fichero y su tamaño. Si dice `No such file`, no sigas: falta entrenar.
+
+En esta guía los comandos usan `artifacts/best.pt`. Si elegiste el modelo con tope de tamaño, escribe `artifacts/best_cap.pt` en su lugar. El modelo recuerda si se entrenó con tope y lo aplica solo.
 
 ### 2. Herramientas de ataque
 
@@ -65,11 +80,11 @@ Resultado esperado: siete rutas. Si falta alguna, instálala con el gestor de pa
   git clone https://aur.archlinux.org/slowhttptest.git && cd slowhttptest && makepkg -si
   ```
 
-`jq` sirve para leer las alertas; si no lo quieres instalar, usa `grep` (ver el paso 7). `ethtool` lo usan los scripts de red para desactivar los offloads (ver el requisito 4); si falta, los scripts avisan y siguen.
+`jq` sirve para leer las alertas; si no lo quieres instalar, usa `grep` (ver el paso 8). `ethtool` lo usan los scripts de red para desactivar los offloads (ver el requisito 4); si falta, los scripts avisan y siguen.
 
 ### 3. Docker y el reenvío de paquetes
 
-Docker, al arrancar, pone la cadena `FORWARD` de iptables en política `DROP`: bloquea el reenvío de paquetes entre interfaces. Eso afecta a los clientes Wi-Fi que quieran salir a Internet a través del PC. Los ataques de los pasos 5 a 7 **no se ven afectados**, porque van contra el propio PC y no atraviesan el router. Pero el **paso 8** (navegar desde el móvil para medir falsas alarmas) y el criterio de éxito de la Fase 1 "un dispositivo se conecta y navega" **dependen de esto**: sin la solución de abajo, el móvil se conecta a `NIDS-LAB` pero no navega.
+Docker, al arrancar, pone la cadena `FORWARD` de iptables en política `DROP`: bloquea el reenvío de paquetes entre interfaces. Eso afecta a los clientes Wi-Fi que quieran salir a Internet a través del PC. Los ataques de los pasos 6 a 8 **no se ven afectados**, porque van contra el propio PC y no atraviesan el router. Pero el **paso 9** (navegar desde el móvil para medir falsas alarmas) y el criterio de éxito de la Fase 1 "un dispositivo se conecta y navega" **dependen de esto**: sin la solución de abajo, el móvil se conecta a `NIDS-LAB` pero no navega.
 
 Parar Docker (`systemctl stop docker`) **no sirve**: la política `DROP` se queda puesta hasta reiniciar o cambiarla a mano, y `docker.socket` puede volver a arrancar Docker en cuanto algo lo use.
 
@@ -95,9 +110,11 @@ Tú decides qué opción usar. Los agentes nunca ejecutan ninguno de estos coman
 
 ### 4. Offloads de la tarjeta de red
 
-Las tarjetas de red pueden juntar varios paquetes en uno grande al recibir, o dejar que la tarjeta trocee los grandes al enviar (*offloads*: GRO, LRO, GSO, TSO). Con eso activo, el detector vería "paquetes" de hasta 64 KB, mucho más grandes que los del dataset de entrenamiento, donde ningún paquete supera unos 1500 bytes. Las features de tamaño de paquete no se parecerían a las aprendidas.
+Las tarjetas de red pueden juntar varios paquetes en uno grande al recibir, o dejar que la tarjeta trocee los grandes al enviar (*offloads*: GRO, LRO, GSO, TSO). Con eso activo, el detector vería "paquetes" de hasta 64 KB, mucho más grandes que un paquete normal de Ethernet (1514 bytes como mucho).
 
 Por eso `net-up.sh` desactiva esos offloads en la WAN, en el AP y en `br-nids` (con `ethtool`), y `attacker-ns.sh up` hace lo mismo en el cable virtual del atacante. `net-down.sh` deja la WAN y el AP como estaban: el estado previo se guarda en `/run/nids/offloads`. Si tu tarjeta no permite cambiar alguno, el script avisa y sigue. Con los offloads desactivados la red puede ir un poco más lenta, sin otro efecto.
+
+Curiosamente, parte del dataset CIC-IDS2017 sí se grabó con offloads activos y tiene esos "super-paquetes". El modelo `best_cap.pt` existe por eso (ver el apartado "Entrenar" de [docs/dataset-howto.md](dataset-howto.md)).
 
 ## Pasos
 
@@ -117,7 +134,33 @@ Antes verás líneas `+ ethtool -K ... off`, que desactivan los offloads (requis
 
 Aviso: mientras el AP esté activo, el PC **deja de conectarse a tu Wi-Fi habitual**. Sigue saliendo a Internet por el cable (WAN).
 
-### Paso 2. Crear el atacante
+### Paso 2. Abrir el cortafuegos (ufw) a la LAN del laboratorio
+
+**ufw** es el cortafuegos de tu PC: decide qué tráfico que llega al PC se acepta. En tu equipo está activo con la política de entrada `DROP` (todo lo que no está permitido expresamente se tira sin avisar) y no tiene ninguna regla para `br-nids`. Así, el PC tiraba todo lo que el atacante le enviaba, y probablemente también las peticiones DHCP (pedir una IP) y DNS (traducir nombres) del móvil.
+
+Eso explica el resultado de la primera prueba en vivo. `nmap` no se detectó porque sus sondas no recibían ninguna respuesta, y un escaneo sin respuestas no se parece al del dataset. Las alertas de `hping3` y `slowhttptest` salían por conexiones bloqueadas (un intento de conexión con sus reintentos), no por el ataque en sí.
+
+Terminal C. Mira el estado:
+
+```bash
+sudo ufw status verbose
+```
+
+Si la primera línea dice `Status: inactive`, ufw está apagado y puedes saltar al paso 3. Si dice `Status: active`, abre la LAN del laboratorio. Esta regla solo acepta tráfico que entra por `br-nids` desde la subred del laboratorio; no abre nada hacia tu red de casa ni hacia Internet:
+
+```bash
+sudo ufw allow in on br-nids from 192.168.50.0/24
+```
+
+Resultado esperado: `Rule added` (o `Skipping adding existing rule` si ya la habías añadido antes, lo cual está bien). La comprobación de que funciona se hace en el paso 3, cuando ya existe el atacante.
+
+La regla queda guardada aunque reinicies. Se quita en el paso 10. Si en algún momento quieres quitarla a mano:
+
+```bash
+sudo ufw delete allow in on br-nids from 192.168.50.0/24
+```
+
+### Paso 3. Crear el atacante
 
 Terminal C:
 
@@ -127,20 +170,29 @@ sudo scripts/attacker-ns.sh up
 
 Resultado esperado: `Listo: namespace atk con 192.168.50.200/24 en br-nids, puerta de enlace 192.168.50.1.`
 
-Comprobación:
+Comprobación de conectividad:
 
 ```bash
 sudo ip netns exec atk ping -c 2 192.168.50.1
 ```
 
-Resultado esperado: dos respuestas (`2 received`). Si falla, para y revisa el paso 1.
+Resultado esperado: dos respuestas (`2 received`). Si falla, para y revisa los pasos 1 y 2.
 
-### Paso 3. Arrancar el detector
+Comprobación de que ufw ya no tira los paquetes (es un escaneo corto de 100 puertos contra tu PC; el detector aún no está en marcha):
 
-Antes de arrancar, aparta las alertas de pruebas anteriores. El detector añade líneas al final de `alerts.jsonl` y no borra nada, así que sin este paso los conteos mezclarían sesiones. Si el fichero no existe, el comando dirá `No such file` y no pasa nada:
+```bash
+sudo ip netns exec atk nmap -sS -p 1-100 192.168.50.1
+```
+
+Resultado esperado: `Not shown: ... closed tcp ports` o puertos marcados `closed` (alguno `open` es normal si tienes servicios escuchando, como SSH en el 22). Si salen como `filtered`, ufw sigue bloqueando: revisa el paso 2 antes de seguir, porque con `filtered` los ataques no se detectan bien.
+
+### Paso 4. Arrancar el detector
+
+Antes de arrancar, aparta las alertas de pruebas anteriores. El detector añade líneas al final de los ficheros y no borra nada, así que sin este paso los conteos mezclarían sesiones. Si un fichero no existe, el comando dirá `No such file` y no pasa nada:
 
 ```bash
 mv alerts.jsonl alerts.anterior.jsonl
+mv alerts.flows.jsonl alerts.flows.anterior.jsonl
 mv alerts.lowconf.jsonl alerts.lowconf.anterior.jsonl
 ```
 
@@ -150,9 +202,23 @@ Terminal A. La captura de paquetes necesita permisos de administrador, por eso u
 sudo .venv/bin/python -m nids.live --source br-nids --model artifacts/best.pt --alerts alerts.jsonl
 ```
 
-Resultado esperado: el programa se queda esperando sin salir y muestra mensajes de arranque. Cada alerta aparece también en esta terminal, con una línea que empieza por `[ALERTA]`. No cierres esta terminal hasta el paso 9. Las alertas van a `alerts.jsonl` y las sospechas de confianza baja a `alerts.lowconf.jsonl`.
+(Con el modelo con tope, `--model artifacts/best_cap.pt`.)
 
-### Paso 4. Arrancar los servicios de prueba
+Resultado esperado: el programa se queda esperando sin salir y muestra mensajes de arranque. Cada alerta agregada aparece también en esta terminal, con una línea así (ejemplo, no es un dato real):
+
+```
+[ATAQUE] 2026-12-02T10:15:42.120Z PortScan desde 192.168.50.200: 30 flujos en 60s (confianza media 0.97, puertos 1, 2, 3, 4, 5, 6, 7, 8, 9, 10)
+```
+
+Las alertas por flujo no se muestran en pantalla (serían cientos por ataque); van a `alerts.flows.jsonl`. No cierres esta terminal hasta el paso 10.
+
+Opciones de la agregación, por si las necesitas (los valores por defecto sirven para esta guía):
+
+- `--agg-window 60`: duración de la ventana, en segundos.
+- `--agg-min-flows 30`: flujos de la misma clase necesarios dentro de la ventana para emitir una alerta agregada.
+- `--flows RUTA`: dónde guardar las alertas por flujo (por defecto, `alerts.flows.jsonl` junto a `alerts.jsonl`).
+
+### Paso 5. Arrancar los servicios de prueba
 
 Los ataques necesitan algo a lo que atacar en el PC. Hay dos servicios, y los dos escuchan **solo** en la IP `192.168.50.1` (la LAN del laboratorio). No quedan abiertos a tu red de casa.
 
@@ -182,7 +248,7 @@ Comprobación desde el atacante (terminal C):
 sudo ip netns exec atk curl -s -o /dev/null -w "%{http_code}\n" http://192.168.50.1:8080/
 ```
 
-Resultado esperado: `200`.
+Resultado esperado: `200`. Si se queda colgado y acaba sin código, ufw sigue bloqueando (paso 2).
 
 Crea también la lista de contraseñas de prueba para el ataque de fuerza bruta. Es un fichero de 200 líneas (`pass1`, `pass2`, ..., `pass200`) en `/tmp`, que se borra solo al reiniciar. Hacen falta bastantes intentos para que el ataque se parezca a los del dataset:
 
@@ -190,11 +256,11 @@ Crea también la lista de contraseñas de prueba para el ataque de fuerza bruta.
 seq -f 'pass%g' 1 200 > /tmp/wordlist-lab.txt
 ```
 
-### Paso 5. Lanzar los ataques
+### Paso 6. Lanzar los ataques
 
-Todos se lanzan desde el namespace `atk` (terminal C), así el tráfico sale del atacante y entra por el bridge. Haz **un ataque cada vez** y espera al paso 6 entre uno y otro.
+Todos se lanzan desde el namespace `atk` (terminal C), así el tráfico sale del atacante y entra por el bridge. Haz **un ataque cada vez** y espera al paso 7 entre uno y otro. Espera además **al menos 60 segundos** entre dos ataques de la misma clase: tras una alerta agregada, ese atacante no vuelve a generar otra de esa clase durante una ventana (60 s), para que un ataque largo no dé decenas de alertas repetidas.
 
-**5.1. Escaneo de puertos (PortScan).** Revisa los puertos 1 a 1000 del PC con un escaneo SYN:
+**6.1. Escaneo de puertos (PortScan).** Revisa los puertos 1 a 1000 del PC con un escaneo SYN:
 
 ```bash
 sudo ip netns exec atk nmap -sS -p 1-1000 192.168.50.1
@@ -202,7 +268,7 @@ sudo ip netns exec atk nmap -sS -p 1-1000 192.168.50.1
 
 Resultado esperado: una lista de puertos, la mayoría `closed`, y el aviso de que el escaneo ha terminado. Dura unos segundos.
 
-**5.2. Denegación de servicio lenta (DoS).** Abre 500 conexiones HTTP y las mantiene abiertas enviando cabeceras muy despacio, lo que agota el servidor web. Dura unos 2 minutos:
+**6.2. Denegación de servicio lenta (DoS).** Abre 500 conexiones HTTP y las mantiene abiertas enviando cabeceras muy despacio, lo que agota el servidor web. Dura unos 2 minutos:
 
 ```bash
 sudo ip netns exec atk slowhttptest -c 500 -H -i 10 -r 100 -l 120 -u http://192.168.50.1:8080/
@@ -210,7 +276,7 @@ sudo ip netns exec atk slowhttptest -c 500 -H -i 10 -r 100 -l 120 -u http://192.
 
 Resultado esperado: un informe al final con el estado de las conexiones. El servidor puede seguir respondiendo, y eso no es un fallo de la prueba.
 
-**5.3. Fuerza bruta contra SSH (FuerzaBruta).** Prueba las contraseñas de la lista contra el usuario `nidstest`, que **no existe**. Por eso todos los intentos fallan, que es lo que queremos:
+**6.3. Fuerza bruta contra SSH (FuerzaBruta).** Prueba las contraseñas de la lista contra el usuario `nidstest`, que **no existe**. Por eso todos los intentos fallan, que es lo que queremos:
 
 ```bash
 sudo ip netns exec atk hydra -l nidstest -P /tmp/wordlist-lab.txt -s 2222 -t 4 ssh://192.168.50.1
@@ -218,47 +284,69 @@ sudo ip netns exec atk hydra -l nidstest -P /tmp/wordlist-lab.txt -s 2222 -t 4 s
 
 Resultado esperado: al final, un mensaje con `0 valid password` (ninguna contraseña válida encontrada).
 
-**5.4. Inundación ligera de paquetes SYN (segunda prueba de DoS).** Envía 20.000 paquetes SYN al puerto 8080 a un ritmo controlado (uno cada milisegundo, unos 20 segundos). **No uses `--flood`**: satura el PC sin límite.
+**6.4. Inundación ligera de paquetes SYN (prueba de contraste).** Envía 20.000 paquetes SYN al puerto 8080 a un ritmo controlado (uno cada milisegundo, unos 20 segundos). **No uses `--flood`**: satura el PC sin límite.
 
 ```bash
 sudo ip netns exec atk hping3 -S -p 8080 -i u1000 -c 20000 192.168.50.1
 ```
 
-Resultado esperado: un resumen con los paquetes enviados. Nota: el dataset CIC-IDS2017 no incluye una inundación SYN etiquetada como tal. Por eso este tráfico puede salir como `PortScan`, `DDoS` o no salir como ataque. Es una prueba de contraste, no un criterio de éxito.
+Resultado esperado: un resumen con los paquetes enviados. Nota: el dataset CIC-IDS2017 no incluye una inundación SYN etiquetada como tal. Por eso este tráfico puede salir con cualquier clase o no salir como ataque. Es informativo, no un criterio de éxito.
 
-### Paso 6. Esperar antes de mirar
+### Paso 7. Esperar antes de mirar
 
 Espera **al menos 30 segundos** después de cada ataque. El detector evalúa una conexión cuando lleva 15 segundos sin actividad. Si miras antes, verás menos alertas de las reales.
 
-### Paso 7. Leer las alertas
+### Paso 8. Leer las alertas
 
-Terminal C, resumen por clase:
+**Alertas agregadas (`alerts.jsonl`).** Terminal C, resumen por clase:
 
 ```bash
 jq -r '.label' alerts.jsonl | sort | uniq -c
 ```
 
-Resultado esperado: una línea por clase con su número de alertas, por ejemplo `  412 PortScan`. Si no tienes `jq`, usa:
+Resultado esperado: una línea por clase con su número de alertas agregadas, por ejemplo `      1 PortScan`. Si no tienes `jq`, usa:
 
 ```bash
 grep -o '"label": "[A-Za-z]*"' alerts.jsonl | sort | uniq -c
 ```
 
-Para ver las alertas de un ataque concreto:
+Para verlas enteras, una por línea:
 
 ```bash
-jq -c 'select(.label=="PortScan")' alerts.jsonl | head -5
+jq -c . alerts.jsonl
 ```
 
-Cada alerta tiene esta forma (el ejemplo no es un dato real):
+Cada alerta agregada tiene esta forma (el ejemplo no es un dato real):
 
 ```json
-{"ts": "2026-07-07T15:40:02.114Z", "src_ip": "192.168.50.200", "src_port": 51234, "dst_ip": "192.168.50.1", "dst_port": 80, "protocol": 6, "label": "PortScan", "confidence": 0.9731}
+{"ts": "2026-12-02T10:15:42.120Z", "type": "agregada", "label": "PortScan", "role": "origen", "ip": "192.168.50.200", "flows": 30, "confidence": 0.9712, "first_ts": "2026-12-02T10:15:20.004Z", "last_ts": "2026-12-02T10:15:42.120Z", "dst_ports": [1, 2, 3, 4, 5, 6, 7, 8, 9, 10], "peers": 1}
 ```
 
-Lectura: `src_ip` es el atacante (`192.168.50.200`), `dst_ip` el PC atacado y `label` la clase detectada.
+Cómo leerla:
 
-**Sospechosos de confianza baja.** Si el modelo cree que un flujo es un ataque, pero con una confianza menor que el umbral (0,8 por defecto), la alerta no va a `alerts.jsonl`. Va a `alerts.lowconf.jsonl`, con el mismo formato. Mírala para entender qué duda tiene el modelo:
+- `label`: la clase de ataque detectada.
+- `role` e `ip`: si `role` es `origen`, `ip` es el equipo que ataca (aquí, el atacante `192.168.50.200`). Si es `destino`, `ip` es el equipo atacado por varios orígenes a la vez (típico de un DDoS).
+- `flows`: cuántos flujos de esa clase se juntaron para emitir la alerta (como mínimo 30).
+- `confidence`: la confianza media del modelo en esos flujos.
+- `first_ts` y `last_ts`: cuándo empezó y acabó ese grupo de flujos (hora UTC). `ts` es el momento en que se emitió la alerta.
+- `dst_ports`: los puertos de destino que tocaron esos flujos (ordenados de menor a mayor; si hay más de 10, solo los 10 más bajos). En un escaneo verás muchos puertos distintos; en un ataque a un servicio, uno solo (8080 o 2222).
+- `peers`: con cuántos equipos distintos habló: destinos distintos si `role` es `origen`, orígenes distintos si es `destino`.
+
+**Alertas por flujo (`alerts.flows.jsonl`).** Es el detalle: una línea por flujo marcado como ataque con confianza alta. Sirve para entender una alerta agregada o para ver ataques que no llegaron a 30 flujos en un minuto. Resumen por clase:
+
+```bash
+jq -r '.label' alerts.flows.jsonl | sort | uniq -c
+```
+
+Cada línea tiene esta forma (ejemplo):
+
+```json
+{"ts": "2026-12-02T10:15:21.114Z", "src_ip": "192.168.50.200", "src_port": 51234, "dst_ip": "192.168.50.1", "dst_port": 80, "protocol": 6, "label": "PortScan", "confidence": 0.9731}
+```
+
+Lectura: `src_ip` es quien inicia la conexión (el atacante), `dst_ip` el PC atacado, `dst_port` el puerto tocado y `label` la clase detectada.
+
+**Sospechosos de confianza baja (`alerts.lowconf.jsonl`).** Si el modelo cree que un flujo es un ataque, pero con una confianza menor que el umbral (0,8 por defecto), el flujo no cuenta para la agregación. Va a `alerts.lowconf.jsonl`, con el mismo formato que las alertas por flujo. Mírala para entender qué duda tiene el modelo:
 
 ```bash
 jq -r '.label' alerts.lowconf.jsonl | sort | uniq -c
@@ -268,69 +356,118 @@ Si un ataque aparece solo aquí, el modelo lo ve sospechoso pero no lo confirma.
 
 **Resultados esperados:**
 
-| Ataque | Comando | Clase esperada | Dónde mirar |
+| Ataque | Comando | Resultado esperado en `alerts.jsonl` | Si no aparece |
 |---|---|---|---|
-| Escaneo de puertos | 5.1 `nmap -sS` | `PortScan` | `alerts.jsonl` |
-| Denegación lenta | 5.2 `slowhttptest` | `DoS` | `alerts.jsonl` |
-| Fuerza bruta SSH | 5.3 `hydra` | `FuerzaBruta` | `alerts.jsonl` |
-| Inundación SYN | 5.4 `hping3` | `PortScan`, `DDoS` o nada | `alerts.jsonl` y `alerts.lowconf.jsonl` |
+| Escaneo de puertos | 6.1 `nmap -sS` | 1 alerta agregada `PortScan` desde `192.168.50.200` | Mira `alerts.flows.jsonl` y revisa el paso 2 (ufw) |
+| Denegación lenta | 6.2 `slowhttptest` | 1 alerta agregada `DoS` desde `192.168.50.200`, puerto 8080 | Mira `alerts.flows.jsonl` y `alerts.lowconf.jsonl` |
+| Fuerza bruta SSH | 6.3 `hydra` | Alerta agregada `FuerzaBruta`, puerto 2222 | Con 200 contraseñas puede no llegar a 30 flujos en 60 s. Busca entonces `FuerzaBruta` en `alerts.flows.jsonl` |
+| Inundación SYN | 6.4 `hping3` | Cualquier cosa (informativo) | Anota lo que salga |
+| Tráfico normal | paso 9, móvil 15 min | 0 alertas agregadas | Ver paso 9 |
 
-El criterio de éxito de la práctica es que el escaneo salga como `PortScan` y la denegación lenta como `DoS`. Si alguna clase no aparece, no la des por buena. Anota qué se detectó y qué no en la tabla de resultados (ver al final).
+El criterio de éxito de la práctica es que el escaneo dé una alerta agregada `PortScan` y la denegación lenta una `DoS`, y que el móvil no dé ninguna. Si alguna clase no aparece, no la des por buena. Anota qué se detectó y qué no en la tabla de resultados (ver al final).
 
-### Paso 8. Falsas alarmas con tráfico normal
+### Paso 9. Falsas alarmas con tráfico normal
 
 Una **falsa alarma** es una alerta de ataque cuando el tráfico era normal. Para medirlas:
 
 1. Conecta el móvil a la Wi-Fi `NIDS-LAB` con la contraseña del paso 1.
-2. Anota cuántas líneas tiene el fichero: `wc -l alerts.jsonl`. Ese número es el punto de partida.
+2. Anota cuántas líneas tienen los ficheros: `wc -l alerts.jsonl alerts.flows.jsonl`. Esos números son el punto de partida.
 3. Durante **15 minutos** navega por varias webs y reproduce un vídeo.
-4. Espera 30 segundos y vuelve a contar: `wc -l alerts.jsonl`.
-5. La diferencia son las falsas alarmas de ese rato. Mira también sus clases con el paso 7.
+4. Espera 30 segundos y vuelve a contar: `wc -l alerts.jsonl alerts.flows.jsonl`.
+5. La diferencia en `alerts.jsonl` son las falsas alarmas de ese rato. **Lo esperado es 0.** La diferencia en `alerts.flows.jsonl` son flujos sueltos mal clasificados; es normal que haya algunos (en la prueba con `movil.pcap` fueron unos 2,7 por minuto), y para eso está la agregación.
 
-Si el móvil se conecta pero no sale a Internet, revisa el requisito 3 (Docker).
+Si el móvil no recibe IP o no navega, revisa el paso 2 (ufw) y el requisito 3 (Docker).
 
-Si hay muchas falsas alarmas, sube el umbral para que el detector solo avise con más seguridad. Para la práctica siguiente, para el detector (`Ctrl+C` en la terminal A) y arráncalo con un umbral mayor, por ejemplo 0,9:
+Si hay alertas agregadas falsas, hay dos ajustes. Para el detector (`Ctrl+C` en la terminal A) y arráncalo con uno de ellos:
 
-```bash
-sudo .venv/bin/python -m nids.live --source br-nids --model artifacts/best.pt --alerts alerts.jsonl --threshold 0.9
-```
+- Pedir más flujos por alerta agregada, por ejemplo 50:
 
-Subir el umbral reduce las falsas alarmas, pero también puede ocultar ataques reales. Anota el umbral que usaste.
+  ```bash
+  sudo .venv/bin/python -m nids.live --source br-nids --model artifacts/best.pt --alerts alerts.jsonl --agg-min-flows 50
+  ```
 
-Registra los resultados en `artifacts/live_results.md` (créalo si no existe). Añade un apartado con la fecha, la duración, el número de alertas antes y después, las clases y el umbral usado. No los escribas en `artifacts/report_comparison.md`: cada entrenamiento sobrescribe ese fichero y se perderían.
+- Subir el umbral de confianza, por ejemplo a 0,9, para que cuenten menos flujos:
 
-### Paso 9. Apagar todo
+  ```bash
+  sudo .venv/bin/python -m nids.live --source br-nids --model artifacts/best.pt --alerts alerts.jsonl --threshold 0.9
+  ```
+
+Los dos reducen las falsas alarmas, pero también pueden ocultar ataques pequeños (como el de `hydra`). Anota los valores que usaste.
+
+Registra los resultados en `artifacts/live_results.md` (créalo si no existe). Añade un apartado con la fecha, la duración, el número de alertas agregadas y por flujo antes y después, las clases, el umbral y `--agg-min-flows` usados. No los escribas en `artifacts/report_comparison.md`: cada entrenamiento sobrescribe ese fichero y se perderían.
+
+### Paso 10. Apagar todo
 
 Haz los pasos en este orden:
 
-1. Terminal A: detén el detector con `Ctrl+C`. Al salir imprime una línea JSON con los contadores: `flows` (flujos analizados), `alerts`, `lowconf` y `dropped`.
+1. Terminal A: detén el detector con `Ctrl+C`. Al salir imprime una línea JSON con los contadores:
+   - `flows`: flujos clasificados.
+   - `flow_alerts`: alertas por flujo (líneas nuevas en `alerts.flows.jsonl`).
+   - `alerts`: alertas agregadas (líneas nuevas en `alerts.jsonl`).
+   - `lowconf`: sospechosos de confianza baja.
+   - `dropped`: flujos descartados porque el modelo no daba abasto (debería ser 0).
+   - `out_of_scope`: flujos multicast, broadcast o IGMP, que no se clasifican.
 2. Terminal B y B2: detén el servidor web y el SSH con `Ctrl+C`.
 3. Terminal C: elimina el atacante y la red:
 
-```bash
-sudo scripts/attacker-ns.sh down
-sudo scripts/net-down.sh
-```
+   ```bash
+   sudo scripts/attacker-ns.sh down
+   sudo scripts/net-down.sh
+   ```
 
-Resultado esperado: `Namespace de atacante eliminado.` y `Red NIDS desmontada.`. Si añadiste las reglas de Docker, quítalas con los comandos `-D` del requisito 3.
+   Resultado esperado: `Namespace de atacante eliminado.` y `Red NIDS desmontada.`
+
+4. Quita la regla de ufw del paso 2 (si la añadiste):
+
+   ```bash
+   sudo ufw delete allow in on br-nids from 192.168.50.0/24
+   ```
+
+   Resultado esperado: `Rule deleted`. Si dice `Could not delete non-existent rule`, ya no estaba.
+
+5. Si añadiste las reglas de Docker, quítalas con los comandos `-D` del requisito 3.
 
 Tras `net-down.sh` el PC vuelve a conectarse a tu Wi-Fi habitual. Si no vuelve, espera un momento o reconéctate desde el gestor de redes.
+
+## Prueba de falsas alarmas reproducible con `movil.pcap`
+
+`~/movil.pcap` es una grabación de 23 minutos de uso normal del móvil en el laboratorio. Pasarla por el detector permite medir las falsas alarmas siempre con el mismo tráfico, sin montar la red. No necesita `sudo` para el detector, porque leer un fichero no es capturar de una interfaz. Este fichero nunca se usa para entrenar.
+
+El fichero es del usuario `root` (se grabó con `sudo`). Antes de nada, hazlo tuyo (solo una vez):
+
+```bash
+sudo chown $USER ~/movil.pcap
+```
+
+Después, desde la carpeta del proyecto:
+
+```bash
+rm -f /tmp/movil-alerts.jsonl /tmp/movil-alerts.flows.jsonl /tmp/movil-alerts.lowconf.jsonl
+uv run python -m nids.live --source ~/movil.pcap --model artifacts/best.pt --alerts /tmp/movil-alerts.jsonl
+```
+
+El `rm -f` borra los resultados de una prueba anterior, porque el detector añade líneas al final. El detector termina solo al acabar el fichero (tarda unos minutos) e imprime la línea JSON de contadores del paso 10.
+
+Resultado esperado: `"alerts": 0` en esa línea, es decir, ninguna alerta agregada, y `/tmp/movil-alerts.jsonl` vacío. `"flow_alerts"` puede ser mayor que 0: son flujos sueltos mal clasificados que la agregación descarta. Si `"alerts"` es mayor que 0, mira `jq -c . /tmp/movil-alerts.jsonl` y anótalo. Repite la prueba con `artifacts/best_cap.pt` si usas ese modelo.
 
 ## Limitaciones
 
 - **Tráfico entre clientes Wi-Fi.** Si dos móviles hablan entre sí dentro del AP, la radio puede reenviar ese tráfico sin pasar por el PC. El detector no lo ve de forma garantizada. Sí ve todo lo que pasa por el PC: Internet, el propio PC como destino y el NAT.
 - **Cambio de entorno.** El modelo se entrenó con CIC-IDS2017, grabado en otra red de laboratorio y con otro hardware. Aquí el tráfico llega por un bridge local, con tiempos distintos (por ejemplo, el retraso entre paquetes). Por eso el modelo puede acertar menos que en las pruebas con el dataset. Un resultado malo aquí no prueba que el modelo esté mal entrenado, y uno bueno no garantiza nada frente a ataques reales.
+- **Ataques lentos o pequeños.** Un ataque que produce menos de 30 flujos en 60 segundos no da alerta agregada. Sus flujos siguen en `alerts.flows.jsonl`.
+- **Tráfico local no clasificado.** El multicast, el broadcast `255.255.255.255` y el IGMP no se clasifican. Un ataque que usara solo ese tráfico no se vería.
 - **Solo equipos propios.** Los ataques de esta guía solo van contra `192.168.50.1`, el PC. No los cambies por direcciones de terceros ni de Internet.
 - **Ataques parciales.** `hping3` y `slowhttptest` no reproducen los ataques exactos del dataset. Sirven para comprobar el comportamiento, no para medir una tasa de acierto oficial.
 
 ## Tabla de resultados
 
-Rellena una fila por ataque. Copia la tabla en `artifacts/live_results.md` (el mismo fichero del paso 8).
+Rellena una fila por ataque. Copia la tabla en `artifacts/live_results.md` (el mismo fichero del paso 9).
 
-| Ataque | Comando | Clase esperada | Clase observada | Nº de alertas | Notas |
+| Ataque | Comando | Clase esperada | Alertas agregadas (clase y nº) | Alertas por flujo (clase y nº) | Notas |
 |---|---|---|---|---|---|
-| Escaneo de puertos | `nmap -sS -p 1-1000 192.168.50.1` | PortScan | | | |
-| Denegación lenta | `slowhttptest -c 500 -H -i 10 -r 100 -l 120 -u http://192.168.50.1:8080/` | DoS | | | |
-| Fuerza bruta SSH | `hydra -l nidstest -P /tmp/wordlist-lab.txt -s 2222 -t 4 ssh://192.168.50.1` | FuerzaBruta | | | |
-| Inundación SYN | `hping3 -S -p 8080 -i u1000 -c 20000 192.168.50.1` | (ninguna fija) | | | |
-| Falsas alarmas | móvil navegando y viendo vídeo 15 min | Benigno | | | umbral usado: |
+| Escaneo de puertos | `nmap -sS -p 1-1000 192.168.50.1` | 1 PortScan | | | |
+| Denegación lenta | `slowhttptest -c 500 -H -i 10 -r 100 -l 120 -u http://192.168.50.1:8080/` | 1 DoS | | | |
+| Fuerza bruta SSH | `hydra -l nidstest -P /tmp/wordlist-lab.txt -s 2222 -t 4 ssh://192.168.50.1` | FuerzaBruta (puede quedarse en alertas por flujo) | | | |
+| Inundación SYN | `hping3 -S -p 8080 -i u1000 -c 20000 192.168.50.1` | (informativo) | | | |
+| Falsas alarmas en vivo | móvil navegando y viendo vídeo 15 min | 0 alertas agregadas | | | umbral y `--agg-min-flows`: |
+| Falsas alarmas reproducibles | `movil.pcap` | 0 alertas agregadas | | | modelo usado: |

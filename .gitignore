@@ -14,4 +14,4 @@ data/processed/
 artifacts/
 *.pcap
 *.pcapng
-alerts.jsonl
+alerts*.jsonl

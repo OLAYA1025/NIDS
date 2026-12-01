@@ -53,7 +53,11 @@ uv sync                                   # instalar dependencias
 uv run pytest -v                          # todos los tests
 uv run pytest tests/test_features.py -v   # un módulo
 uv run python -m nids.dataset build --day tuesday
-sudo .venv/bin/python -m nids.live --source br-nids --model artifacts/best.pt --alerts alerts.jsonl   # (captura: necesita root)
+uv run python -m nids.train                       # -> artifacts/best.pt
+uv run python -m nids.train --cap-packet-size     # -> artifacts/best_cap.pt (tope de 1514 B)
+sudo .venv/bin/python -m nids.live --source br-nids --model artifacts/best.pt --alerts alerts.jsonl   # (captura: necesita root; solo lo ejecuta el usuario)
+uv run python -m nids.live --source ~/movil.pcap --model artifacts/best.pt --alerts /tmp/movil-alerts.jsonl   # falsos positivos: 0 alertas agregadas
+# nids.live: alerts.jsonl = agregadas; detalle en alerts.flows.jsonl y alerts.lowconf.jsonl; --agg-window 60 --agg-min-flows 30
 sudo scripts/net-up.sh --dry-run --pass <clave>   # solo lo ejecuta el usuario
 ```
 

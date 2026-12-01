@@ -90,31 +90,56 @@ Si una clase sale con 0 flujos:
 
 ## 5. Entrenar
 
-Con los cuatro días construidos:
+Con los cuatro días construidos, entrena dos veces, una sin tope de tamaño de paquete y otra con él:
 
 ```bash
-uv run python -m nids.train --days monday tuesday wednesday friday
+uv run python -m nids.train
+uv run python -m nids.train --cap-packet-size
 ```
 
-Al empezar imprime una tabla con cuántos flujos de cada clase hay en train, validación y test. Revísala: cada clase de ataque debería tener flujos en las tres columnas. La **validación** es una parte del train, separada por tiempo dentro de cada día, que sirve para elegir el mejor modelo sin mirar el test.
+Sin `--days`, se usan los cuatro días (`monday tuesday wednesday friday`). El entrenamiento necesita el calendario de ataques `data/attack_schedule.yaml` para separar los datos por herramienta de ataque (ver "Cómo se separan entrenamiento y prueba"). Si está en otro sitio, indícalo con `--schedule RUTA`.
+
+**Qué son los super-paquetes y por qué dos entrenamientos.** Una parte de CIC-IDS2017 se grabó con la tarjeta de red juntando varios paquetes en uno (los *offloads* del requisito 4 de [la guía de validación en vivo](runbook-live-validation.md)). Por eso el dataset tiene "super-paquetes" de más de 1514 bytes, el tamaño máximo de un paquete Ethernet normal: aparecen en el 85 % de los flujos DoS, el 99 % de los DDoS y el 12 % de los benignos. En vivo los offloads están apagados y esos paquetes no aparecen nunca. Un modelo podría aprender "paquete enorme = DoS" y luego fallar en vivo. Con `--cap-packet-size`, las *features* (las medidas de cada flujo que recibe el modelo) de tamaño de paquete se limitan a 1514 bytes (la desviación típica, a 757) antes de entrenar, y el modelo guardado aplica el mismo límite en vivo.
+
+Al empezar imprime dos tablas con cuántos flujos hay en train, validación y test: una por clase y otra por herramienta de ataque. Revísalas: cada clase y cada herramienta deberían tener flujos en las tres columnas. La **validación** es una parte del train, separada por tiempo, que sirve para elegir el mejor modelo sin mirar el test.
 
 Si el entrenamiento se queda sin memoria (el PC se vuelve muy lento o el proceso muere con `Killed`), lo primero es limitar las filas por clase del train:
 
 ```bash
-uv run python -m nids.train --days monday tuesday wednesday friday --max-rows-per-class 300000
+uv run python -m nids.train --max-rows-per-class 300000
+uv run python -m nids.train --max-rows-per-class 300000 --cap-packet-size
 ```
 
 Esto toma como mucho 300 000 flujos de cada clase para entrenar (elegidos al azar con semilla fija). El test no se recorta, así que las métricas siguen midiéndose sobre todos los datos de prueba.
 
-Los resultados quedan en `artifacts/` (`report_comparison.md`, un `report_<modelo>.json` por modelo y `best.pt`). Cada entrenamiento sobrescribe esos ficheros.
+Los resultados quedan en `artifacts/`. Cada entrenamiento sobrescribe los ficheros de su variante:
+
+| Sin tope | Con `--cap-packet-size` | Qué es |
+|---|---|---|
+| `report_comparison.md` | `report_comparison_cap.md` | Informe con la comparación de modelos |
+| `report_<modelo>.json` | `report_<modelo>_cap.json` | Métricas detalladas de cada modelo |
+| `best.pt` | `best_cap.pt` | La mejor red, lista para `nids.live` |
+
+### Cómo leer el informe y elegir el modelo
+
+`report_comparison.md` (y su versión `_cap`) tiene estas tablas:
+
+- **Comparación de modelos**: para cada modelo, la *macro-F1* (la media de la F1 de las cinco clases; la F1 de una clase combina cuántos de sus flujos se detectan y cuántas de sus alertas son correctas, y vale 1 si es perfecta) y el *recall* por clase (la fracción de flujos de esa clase que el modelo acierta). La *accuracy* (aciertos totales) sola engaña, porque casi todo el tráfico es benigno.
+- **Recall por herramienta de ataque**: el recall separado por herramienta (por ejemplo, `FTP-Patator` y `SSH-Patator` dentro de `FuerzaBruta`). Sirve para ver si una clase va bien solo porque una herramienta domina.
+- **Test sin super-paquetes (paridad con la captura en vivo)**: las mismas métricas, pero solo con los flujos de test que no tienen ningún paquete de más de 1514 bytes, que son los únicos que se parecen a lo que se ve en vivo.
+- Una matriz de confusión por modelo (qué clase real se confunde con cuál).
+
+Para elegir entre `best.pt` y `best_cap.pt`, compara la tabla "Test sin super-paquetes" de los dos informes, sobre todo la macro-F1 y el recall de `DoS` y `DDoS`, y mira que en "Recall por herramienta de ataque" ninguna herramienta quede cerca de 0. Gana el que mejor resultado da en esa tabla, porque es la que mejor predice el comportamiento en vivo. La validación en vivo usa el elegido.
 
 ## Cómo se separan entrenamiento y prueba
 
-Más adelante el entrenamiento llama a `nids.dataset.load_splits`, que separa cada día en una parte de entrenamiento (train, con la que aprende el modelo) y otra de prueba (test, con la que se mide si generaliza). La separación es **por tiempo, nunca al azar**: dentro de cada clase de cada día, el primer 70 % de los flujos (por hora de inicio) va a train y el resto a test. Los flujos de los 2 minutos anteriores al corte se descartan, para que trozos de la misma conversación no queden a los dos lados. Separar al azar mezclaría flujos casi idénticos en train y test y daría resultados demasiado optimistas.
+El entrenamiento llama a `nids.dataset.load_splits`, que separa cada día en una parte de entrenamiento (train, con la que aprende el modelo) y otra de prueba (test, con la que se mide si generaliza). La separación es **por tiempo, nunca al azar**: dentro de cada grupo de cada día, el primer 70 % de los flujos (por hora de inicio) va a train y el resto a test. Los flujos de los 2 minutos anteriores al corte se descartan, para que trozos de la misma conversación no queden a los dos lados. Separar al azar mezclaría flujos casi idénticos en train y test y daría resultados demasiado optimistas.
 
-El corte se hace por clase y no uno por día porque cada ataque ocupa una franja horaria concreta: con un solo corte, todo el DoS del miércoles podría quedar en train y nada en test. Una clase con menos de 2 flujos en un día va entera a train.
+Cada grupo es una **herramienta de ataque** según el calendario (por ejemplo, `FTP-Patator` o `SSH-Patator`), y el tráfico benigno es otro grupo. El corte se hace por herramienta, y no uno por día ni uno por clase, porque cada herramienta ocupa una franja horaria concreta. Con un corte por clase, el martes todo `FTP-Patator` (por la mañana) quedaba en train y todo `SSH-Patator` (por la tarde) en test, y el recall de `FuerzaBruta` en test era 0. Ahora cada herramienta aparece en train y en test. Un grupo con menos de 2 flujos en un día va entero a train.
 
-Después, el entrenamiento separa la parte de train de cada día otra vez por tiempo (85 % para entrenar y 15 % para validación), también día a día. Así la validación tiene tráfico benigno de todos los días y no solo del último.
+Antes de separar se quitan los flujos fuera de alcance: IGMP y los que van a una dirección multicast o al broadcast `255.255.255.255`. Es el mismo filtro que aplica el detector en vivo.
+
+Después, el entrenamiento separa la parte de train de cada día otra vez por tiempo (85 % para entrenar y 15 % para validación), también día a día y por herramienta. Así la validación tiene tráfico benigno de todos los días y no solo del último.
 
 ## Limitaciones conocidas de las etiquetas
 
