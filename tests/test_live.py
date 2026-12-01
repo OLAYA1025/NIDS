@@ -16,6 +16,7 @@ from nids.live import classify_flow, classify_rows, run_live
 from nids.models import ResidualMLP, load_artifact, save_artifact, train_model
 
 ALERT_KEYS = {"ts", "src_ip", "src_port", "dst_ip", "dst_port", "protocol", "label", "confidence"}
+STATS_KEYS = {"flows", "flow_alerts", "alerts", "lowconf", "dropped", "out_of_scope"}
 N_TINY_FLOWS = 22
 PORTSCAN = CLASSES.index("PortScan")
 BENIGNO = CLASSES.index("Benigno")
@@ -124,24 +125,81 @@ def test_alert_writer_appends_valid_jsonl(tmp_path, capsys):
     assert "PortScan" in out and "DoS" in out and "1.1.1.1" in out
 
 
+def test_alert_writer_prints_aggregated_alerts(tmp_path, capsys):
+    agg = {"ts": "2023-11-14T22:13:20.000Z", "type": "agregada", "label": "PortScan",
+           "role": "origen", "ip": "1.1.1.1", "flows": 42, "confidence": 0.91234,
+           "first_ts": "2023-11-14T22:13:00.000Z", "last_ts": "2023-11-14T22:13:20.000Z",
+           "dst_ports": [22, 80], "peers": 1}
+    path = tmp_path / "alerts.jsonl"
+    with AlertWriter(str(path), window_s=60.0) as w:
+        w.write(agg)
+        w.write(dict(agg, role="destino", ip="2.2.2.2"))
+    assert [json.loads(line) for line in path.read_text().splitlines()][0] == agg
+    out = capsys.readouterr().out.splitlines()
+    assert out[0] == ("[ATAQUE] 2023-11-14T22:13:20.000Z PortScan desde 1.1.1.1: "
+                      "42 flujos en 60s (confianza media 0.91, puertos 22, 80)")
+    assert out[1].startswith("[ATAQUE] 2023-11-14T22:13:20.000Z PortScan hacia 2.2.2.2: ")
+
+
+def test_alert_writer_without_echo_prints_nothing(tmp_path, capsys):
+    a = {"ts": "2023-11-14T22:13:20.000Z", "src_ip": "1.1.1.1", "src_port": 1,
+         "dst_ip": "2.2.2.2", "dst_port": 2, "protocol": 6, "label": "PortScan",
+         "confidence": 0.9}
+    with AlertWriter(str(tmp_path / "f.jsonl"), echo=False) as w:
+        w.write(a)
+    assert capsys.readouterr().out == ""
+
+
 # --- run_live ---------------------------------------------------------------------
 
 
 def test_run_live_on_pcap_replay_emits_alerts(tiny_pcap, artifact_path, tmp_path, capsys):
+    # Con los valores por defecto (30 flujos) los 20 del barrido no llegan a
+    # alerta agregada: quedan como detalle por flujo, sin eco en consola.
     alerts_path = tmp_path / "alerts.jsonl"
     lowconf_path = tmp_path / "alerts.lowconf.jsonl"
     stats = run_live(tiny_pcap, artifact_path, str(alerts_path), 0.5,
                      lowconf_path=str(lowconf_path))
-    alerts = [json.loads(line) for line in alerts_path.read_text().splitlines()]
+    flows = [json.loads(line) for line in (tmp_path / "alerts.flows.jsonl").read_text().splitlines()]
+    assert set(stats) == STATS_KEYS
     assert stats["flows"] == N_TINY_FLOWS
     assert stats["dropped"] == 0
     assert stats["out_of_scope"] == 0
-    assert stats["alerts"] == len(alerts) == len(SCAN_PORTS)
-    assert all(a["label"] == "PortScan" and a["src_ip"] == SCANNER for a in alerts)
-    assert all(set(a) == ALERT_KEYS for a in alerts)
-    assert sorted(a["dst_port"] for a in alerts) == SCAN_PORTS
+    assert stats["flow_alerts"] == len(flows) == len(SCAN_PORTS)
+    assert all(a["label"] == "PortScan" and a["src_ip"] == SCANNER for a in flows)
+    assert all(set(a) == ALERT_KEYS for a in flows)
+    assert sorted(a["dst_port"] for a in flows) == SCAN_PORTS
+    assert stats["alerts"] == 0 and alerts_path.read_text() == ""
     assert stats["lowconf"] == 0
-    assert capsys.readouterr().out.count("PortScan") == len(SCAN_PORTS)
+    assert "PortScan" not in capsys.readouterr().out
+
+
+def test_run_live_writes_aggregated_and_flow_files(artifact_path, tmp_path, capsys):
+    pcap = _scope_pcap(tmp_path / "scan.pcap")  # barrido SYN -> RST (y mDNS fuera de alcance)
+    alerts_path = tmp_path / "alerts.jsonl"
+    flows_path = tmp_path / "detalle.jsonl"
+    stats = run_live(pcap, artifact_path, str(alerts_path), 0.5,
+                     agg_window_s=60.0, agg_min_flows=5, flows_path=str(flows_path))
+    agg = [json.loads(line) for line in alerts_path.read_text().splitlines()]
+    flows = [json.loads(line) for line in flows_path.read_text().splitlines()]
+    assert not (tmp_path / "alerts.flows.jsonl").exists()
+    assert stats["flow_alerts"] == len(flows) == len(SCAN_PORTS)
+    # Un solo escáner: una sola alerta agregada (el resto cae en el enfriamiento).
+    assert stats["alerts"] == len(agg) == 1
+    a = agg[0]
+    assert a["type"] == "agregada" and a["role"] == "origen" and a["ip"] == SCANNER
+    assert a["label"] == "PortScan" and a["flows"] == 5 and a["peers"] == 1
+    assert set(a["dst_ports"]) <= set(SCAN_PORTS)
+    out = capsys.readouterr().out
+    assert out.count("[ATAQUE]") == 1 and "[ALERTA]" not in out
+    assert f"desde {SCANNER}: 5 flujos en 60s" in out
+
+
+def test_run_live_rejects_invalid_aggregation(tiny_pcap, artifact_path, tmp_path):
+    with pytest.raises(ValueError):
+        run_live(tiny_pcap, artifact_path, str(tmp_path / "a.jsonl"), agg_min_flows=0)
+    with pytest.raises(ValueError):
+        run_live(tiny_pcap, artifact_path, str(tmp_path / "a.jsonl"), agg_window_s=0)
 
 
 def test_run_live_full_queue_drops_and_counts(tiny_pcap, artifact_path, tmp_path):
@@ -186,9 +244,31 @@ def test_cli_runs_on_pcap_and_prints_stats(tiny_pcap, artifact_path, tmp_path, c
     live.main(["--source", tiny_pcap, "--model", artifact_path, "--alerts", str(alerts_path),
                "--threshold", "0.5"])
     assert (tmp_path / "alerts.lowconf.jsonl").exists()
+    assert (tmp_path / "alerts.flows.jsonl").exists()
     last = capsys.readouterr().out.strip().splitlines()[-1]
     stats = json.loads(last)
-    assert stats["flows"] == N_TINY_FLOWS and stats["alerts"] == len(SCAN_PORTS)
+    assert stats["flows"] == N_TINY_FLOWS and stats["flow_alerts"] == len(SCAN_PORTS)
+    assert stats["alerts"] == 0
+
+
+def test_cli_aggregation_flags(tiny_pcap, artifact_path, tmp_path, capsys):
+    alerts_path = tmp_path / "alerts.jsonl"
+    flows_path = tmp_path / "f.jsonl"
+    live.main(["--source", tiny_pcap, "--model", artifact_path, "--alerts", str(alerts_path),
+               "--threshold", "0.5", "--agg-window", "30", "--agg-min-flows", "10",
+               "--flows", str(flows_path)])
+    stats = json.loads(capsys.readouterr().out.strip().splitlines()[-1])
+    assert stats["alerts"] == 1 and stats["flow_alerts"] == len(SCAN_PORTS)
+    assert len(flows_path.read_text().splitlines()) == len(SCAN_PORTS)
+    assert json.loads(alerts_path.read_text())["flows"] == 10
+
+
+def test_cli_rejects_invalid_aggregation(tiny_pcap, artifact_path, tmp_path, capsys):
+    for flag, value in (("--agg-min-flows", "0"), ("--agg-window", "-1")):
+        with pytest.raises(SystemExit):
+            live.main(["--source", tiny_pcap, "--model", artifact_path,
+                       "--alerts", str(tmp_path / "a.jsonl"), flag, value])
+    capsys.readouterr()
 
 
 def _scope_pcap(path) -> str:
@@ -233,6 +313,7 @@ def test_run_live_skips_out_of_scope_flows(artifact_path, tmp_path):
     assert stats["out_of_scope"] == 5
     assert stats["flows"] == len(SCAN_PORTS) == len(seen)
     assert all(r["dst_ip"] != "224.0.0.251" for r in seen)
-    lines = alerts_path.read_text().splitlines() + lowconf_path.read_text().splitlines()
+    lines = ((tmp_path / "alerts.flows.jsonl").read_text().splitlines()
+             + lowconf_path.read_text().splitlines())
     assert all(json.loads(line)["dst_ip"] != "224.0.0.251" for line in lines)
-    assert stats["alerts"] + stats["lowconf"] <= len(SCAN_PORTS)
+    assert stats["flow_alerts"] + stats["lowconf"] <= len(SCAN_PORTS)

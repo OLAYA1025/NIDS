@@ -9,6 +9,9 @@ código es el mismo en ambos casos porque `iter_flows` acepta los dos.
 - El hilo principal saca flujos en lotes, descarta los fuera de alcance
   (`in_scope`: IGMP, multicast, broadcast) y clasifica el resto con
   `classify_rows`.
+- Las alertas por flujo se guardan como detalle (sin eco) y pasan por
+  `AlertAggregator`; solo las alertas agregadas (ataques) van al archivo de
+  alertas y a la consola.
 """
 
 from __future__ import annotations
@@ -26,6 +29,7 @@ from typing import Any
 import numpy as np
 import pandas as pd
 
+from nids.aggregate import AlertAggregator
 from nids.alerts import AlertWriter
 from nids.features import in_scope, iter_flows, to_feature_matrix
 from nids.models import Artifact, load_artifact
@@ -100,20 +104,31 @@ def run_live(
     *,
     batch_size: int = 256,
     lowconf_path: str | None = None,
+    agg_window_s: float = 60.0,
+    agg_min_flows: int = 30,
+    flows_path: str | None = None,
     _classify: Callable[..., tuple[list[dict], list[dict]]] = classify_rows,
 ) -> dict:
     """Captura de `source`, clasifica y escribe alertas hasta que acaba la
     fuente (fin del PCAP) o se pulsa Ctrl-C.
 
-    Devuelve `{"flows", "alerts", "lowconf", "dropped", "out_of_scope"}`:
-    flujos clasificados (solo los que están en alcance), alertas escritas,
-    flujos sospechosos por debajo del umbral, flujos descartados por cola llena
-    y flujos fuera de alcance (`in_scope`), que no se clasifican ni generan
-    alerta ni entrada de baja confianza. Las alertas de baja confianza solo se guardan
-    si se da `lowconf_path`. `_classify` existe solo para los tests.
+    Las alertas por flujo (confianza >= umbral) se escriben en `flows_path`
+    (por defecto `<alerts>.flows.jsonl`, sin eco) y se agregan con
+    `AlertAggregator(agg_window_s, agg_min_flows)`; las alertas agregadas van a
+    `alerts_path` y a la consola.
+
+    Devuelve `{"flows", "flow_alerts", "alerts", "lowconf", "dropped",
+    "out_of_scope"}`: flujos clasificados (solo los que están en alcance),
+    alertas por flujo, alertas agregadas, flujos sospechosos por debajo del
+    umbral, flujos descartados por cola llena y flujos fuera de alcance
+    (`in_scope`), que no se clasifican ni generan alerta ni entrada de baja
+    confianza. Las alertas de baja confianza solo se guardan si se da
+    `lowconf_path`. `_classify` existe solo para los tests.
     """
     if batch_size < 1 or queue_size < 1:
         raise ValueError("batch_size y queue_size deben ser >= 1")
+    # Valida los parámetros de agregación antes de cargar nada.
+    aggregator = AlertAggregator(agg_window_s, agg_min_flows)
     # Primero el artefacto: si no encaja con el extractor, falla antes de capturar.
     artifact = load_artifact(artifact_path)
 
@@ -153,8 +168,10 @@ def run_live(
                 except queue.Full:
                     continue
 
-    stats = {"flows": 0, "alerts": 0, "lowconf": 0, "dropped": 0, "out_of_scope": 0}
-    writer = AlertWriter(alerts_path)
+    stats = {"flows": 0, "flow_alerts": 0, "alerts": 0, "lowconf": 0, "dropped": 0,
+             "out_of_scope": 0}
+    writer = AlertWriter(alerts_path, window_s=agg_window_s)
+    flow_writer = AlertWriter(flows_path or _default_flows(alerts_path), echo=False)
     low_writer = AlertWriter(lowconf_path, echo=False) if lowconf_path else None
     producer = threading.Thread(target=produce, name="nids-capture", daemon=True)
     log.info("capturando de %s con el modelo %s", source, artifact_path)
@@ -188,10 +205,13 @@ def run_live(
                     continue
             alerts, lowconf = _classify(artifact, batch, confidence_threshold)
             stats["flows"] += len(batch)
-            stats["alerts"] += len(alerts)
+            stats["flow_alerts"] += len(alerts)
             stats["lowconf"] += len(lowconf)
             for a in alerts:
-                writer.write(a)
+                flow_writer.write(a)
+                for agg in aggregator.add(a):
+                    writer.write(agg)
+                    stats["alerts"] += 1
             if low_writer is not None:
                 for a in lowconf:
                     low_writer.write(a)
@@ -201,6 +221,7 @@ def run_live(
     finally:
         stop.set()
         writer.close()
+        flow_writer.close()
         if low_writer is not None:
             low_writer.close()
         stats["dropped"] = dropped
@@ -210,10 +231,19 @@ def run_live(
     return stats
 
 
-def _default_lowconf(alerts_path: str) -> str:
+def _sibling(alerts_path: str, suffix: str) -> str:
+    """`alerts.jsonl` -> `alerts<suffix>`; sin `.jsonl`, se añade el sufijo."""
     if alerts_path.endswith(".jsonl"):
-        return alerts_path[: -len(".jsonl")] + ".lowconf.jsonl"
-    return alerts_path + ".lowconf.jsonl"
+        return alerts_path[: -len(".jsonl")] + suffix
+    return alerts_path + suffix
+
+
+def _default_lowconf(alerts_path: str) -> str:
+    return _sibling(alerts_path, ".lowconf.jsonl")
+
+
+def _default_flows(alerts_path: str) -> str:
+    return _sibling(alerts_path, ".flows.jsonl")
 
 
 def main(argv: list[str] | None = None) -> None:
@@ -226,18 +256,31 @@ def main(argv: list[str] | None = None) -> None:
     )
     parser.add_argument("--source", required=True, help="interfaz (p. ej. br-nids) o ruta a PCAP")
     parser.add_argument("--model", required=True, help="artefacto del modelo (.pt)")
-    parser.add_argument("--alerts", required=True, help="archivo JSONL de alertas")
+    parser.add_argument("--alerts", required=True,
+                        help="archivo JSONL de alertas agregadas (ataques)")
     parser.add_argument("--threshold", type=float, default=0.8,
                         help="confianza mínima para emitir alerta (por defecto 0.8)")
     parser.add_argument("--queue-size", type=int, default=10000,
                         help="tamaño máximo de la cola captura -> modelo (por defecto 10000)")
     parser.add_argument("--lowconf", default=None,
                         help="JSONL de sospechosos bajo el umbral (por defecto <alerts>.lowconf.jsonl)")
+    parser.add_argument("--flows", default=None,
+                        help="JSONL de alertas por flujo (por defecto <alerts>.flows.jsonl)")
+    parser.add_argument("--agg-window", type=float, default=60.0,
+                        help="ventana de agregación en segundos (por defecto 60)")
+    parser.add_argument("--agg-min-flows", type=int, default=30,
+                        help="flujos mínimos en la ventana para una alerta agregada (por defecto 30)")
     args = parser.parse_args(argv)
+    if not args.agg_window > 0:
+        parser.error("--agg-window debe ser > 0")
+    if args.agg_min_flows < 1:
+        parser.error("--agg-min-flows debe ser >= 1")
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
     stats = run_live(
         args.source, args.model, args.alerts, args.threshold, args.queue_size,
         lowconf_path=args.lowconf or _default_lowconf(args.alerts),
+        agg_window_s=args.agg_window, agg_min_flows=args.agg_min_flows,
+        flows_path=args.flows,
     )
     print(json.dumps(stats))
 
