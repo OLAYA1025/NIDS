@@ -84,7 +84,7 @@ Resultado esperado: siete rutas. Si falta alguna, instálala con el gestor de pa
 
 ### 3. Docker y el reenvío de paquetes
 
-Docker, al arrancar, pone la cadena `FORWARD` de iptables en política `DROP`: bloquea el reenvío de paquetes entre interfaces. Eso afecta a los clientes Wi-Fi que quieran salir a Internet a través del PC. Los ataques de los pasos 6 a 8 **no se ven afectados**, porque van contra el propio PC y no atraviesan el router. Pero el **paso 9** (navegar desde el móvil para medir falsas alarmas) y el criterio de éxito de la Fase 1 "un dispositivo se conecta y navega" **dependen de esto**: sin la solución de abajo, el móvil se conecta a `NIDS-LAB` pero no navega.
+Docker, al arrancar, pone la cadena `FORWARD` de iptables en política `DROP`: bloquea el reenvío de paquetes entre interfaces. Eso afecta a los clientes Wi-Fi que quieran salir a Internet a través del PC. Los ataques de los pasos 6 a 8 **no se ven afectados**, porque van contra el propio PC y no atraviesan el router. Pero el **paso 9** (navegar desde el móvil para medir falsas alarmas) y el criterio de éxito de la Fase 1 "un dispositivo se conecta y navega" **dependen de esto**: sin la solución de abajo, el móvil se conecta a `NIDS-LAB` pero no navega. ufw también bloquea el reenvío; eso se arregla en el paso 2.
 
 Parar Docker (`systemctl stop docker`) **no sirve**: la política `DROP` se queda puesta hasta reiniciar o cambiarla a mano, y `docker.socket` puede volver a arrancar Docker en cuanto algo lo use.
 
@@ -104,7 +104,9 @@ sudo iptables -D DOCKER-USER -i enp0s20f0u1u2c2 -o br-nids -m conntrack --ctstat
 
 Quita las reglas siempre con estos comandos exactos (`-D` borra justo la regla escrita igual). Si las añadiste dos veces, repite el `-D` hasta que diga que la regla no existe.
 
-Alternativa, solo si no usas Docker para nada más: deshabilitarlo (`sudo systemctl disable --now docker.service docker.socket`) y **reiniciar** el PC. Tras el reinicio, como Docker no arranca, nadie pone la política `DROP`. Para volver a usarlo: `sudo systemctl enable --now docker.service docker.socket`. Afecta a todos tus contenedores.
+Alternativa, solo si no usas Docker para nada más: deshabilitarlo (`sudo systemctl disable --now docker.service docker.socket`) y **reiniciar** el PC. Para volver a usarlo: `sudo systemctl enable --now docker.service docker.socket`. Afecta a todos tus contenedores. Ojo: Docker no es el único que bloquea el reenvío. En tu PC, ufw también pone la cadena `FORWARD` en `DROP` (su política de reenvío es `DROP`), así que sin Docker sigue haciendo falta la regla de reenvío de ufw del paso 2.
+
+Con Docker en marcha, las reglas de `DOCKER-USER` de arriba siguen siendo necesarias: la regla de reenvío de ufw del paso 2 no pasa por encima de las cadenas de Docker. Añade también la de ufw; no estorba y sirve si algún día Docker no está arrancado.
 
 Tú decides qué opción usar. Los agentes nunca ejecutan ninguno de estos comandos.
 
@@ -154,10 +156,34 @@ sudo ufw allow in on br-nids from 192.168.50.0/24
 
 Resultado esperado: `Rule added` (o `Skipping adding existing rule` si ya la habías añadido antes, lo cual está bien). La comprobación de que funciona se hace en el paso 3, cuando ya existe el atacante.
 
-La regla queda guardada aunque reinicies. Se quita en el paso 10. Si en algún momento quieres quitarla a mano:
+La regla queda guardada aunque reinicies. Se quita en el paso 10, igual que las de abajo. Si en algún momento quieres quitarla a mano:
 
 ```bash
 sudo ufw delete allow in on br-nids from 192.168.50.0/24
+```
+
+**Reenvío hacia Internet (para que el móvil navegue en el paso 9).** La regla anterior solo abre el tráfico dirigido al propio PC. El tráfico que el PC reenvía de la LAN a Internet lo decide otra política de ufw, la de reenvío (*routed*). Mira la línea `Default:` de `sudo ufw status verbose`. Si incluye `deny (routed)`, ufw tira el reenvío y el móvil no navegará. Añade esta regla, que solo deja salir lo que entra por `br-nids` hacia la WAN:
+
+```bash
+sudo ufw route allow in on br-nids out on enp0s20f0u1u2c2
+```
+
+Resultado esperado: `Rule added`. Las respuestas de Internet hacia el móvil no necesitan regla propia: ufw ya acepta las respuestas a conexiones abiertas. Si usas Docker, mantén también las reglas de `DOCKER-USER` del requisito 3. Para quitarla a mano:
+
+```bash
+sudo ufw route delete allow in on br-nids out on enp0s20f0u1u2c2
+```
+
+**Si el móvil no recibe IP.** Al pedir IP (DHCP), el móvil aún no tiene dirección: envía desde `0.0.0.0` a `255.255.255.255`, y la regla `from 192.168.50.0/24` no lo cubre. Si el móvil se queda en "Obteniendo dirección IP", añade:
+
+```bash
+sudo ufw allow in on br-nids to any port 67 proto udp
+```
+
+Y para quitarla:
+
+```bash
+sudo ufw delete allow in on br-nids to any port 67 proto udp
 ```
 
 ### Paso 3. Crear el atacante
@@ -374,9 +400,9 @@ Una **falsa alarma** es una alerta de ataque cuando el tráfico era normal. Para
 2. Anota cuántas líneas tienen los ficheros: `wc -l alerts.jsonl alerts.flows.jsonl`. Esos números son el punto de partida.
 3. Durante **15 minutos** navega por varias webs y reproduce un vídeo.
 4. Espera 30 segundos y vuelve a contar: `wc -l alerts.jsonl alerts.flows.jsonl`.
-5. La diferencia en `alerts.jsonl` son las falsas alarmas de ese rato. **Lo esperado es 0.** La diferencia en `alerts.flows.jsonl` son flujos sueltos mal clasificados; es normal que haya algunos (en la prueba con `movil.pcap` fueron unos 2,7 por minuto), y para eso está la agregación.
+5. La diferencia en `alerts.jsonl` son las falsas alarmas de ese rato. **Lo esperado es 0.** La diferencia en `alerts.flows.jsonl` son flujos sueltos mal clasificados; es normal que haya algunos (en la prueba con `movil.pcap` fueron unos 2,7 por minuto, medidos antes del filtro de tráfico local), y para eso está la agregación.
 
-Si el móvil no recibe IP o no navega, revisa el paso 2 (ufw) y el requisito 3 (Docker).
+Si el móvil no recibe IP, revisa la regla de DHCP del paso 2. Si recibe IP pero no navega, revisa la regla de reenvío del paso 2 (`ufw route allow ...`) y, si usas Docker, las reglas de `DOCKER-USER` del requisito 3.
 
 Si hay alertas agregadas falsas, hay dos ajustes. Para el detector (`Ctrl+C` en la terminal A) y arráncalo con uno de ellos:
 
@@ -417,13 +443,15 @@ Haz los pasos en este orden:
 
    Resultado esperado: `Namespace de atacante eliminado.` y `Red NIDS desmontada.`
 
-4. Quita la regla de ufw del paso 2 (si la añadiste):
+4. Quita las reglas de ufw del paso 2 (las que añadiste):
 
    ```bash
    sudo ufw delete allow in on br-nids from 192.168.50.0/24
+   sudo ufw route delete allow in on br-nids out on enp0s20f0u1u2c2
+   sudo ufw delete allow in on br-nids to any port 67 proto udp
    ```
 
-   Resultado esperado: `Rule deleted`. Si dice `Could not delete non-existent rule`, ya no estaba.
+   Resultado esperado: `Rule deleted` por cada una. Si dice `Could not delete non-existent rule`, esa regla no estaba.
 
 5. Si añadiste las reglas de Docker, quítalas con los comandos `-D` del requisito 3.
 
@@ -436,7 +464,7 @@ Tras `net-down.sh` el PC vuelve a conectarse a tu Wi-Fi habitual. Si no vuelve, 
 El fichero es del usuario `root` (se grabó con `sudo`). Antes de nada, hazlo tuyo (solo una vez):
 
 ```bash
-sudo chown $USER ~/movil.pcap
+sudo chown "$USER" ~/movil.pcap
 ```
 
 Después, desde la carpeta del proyecto:
