@@ -26,7 +26,7 @@ import pyarrow as pa
 import pyarrow.parquet as pq
 
 from nids.config import CLASSES, feature_columns
-from nids.features import iter_flow_frames
+from nids.features import in_scope, iter_flow_frames
 from nids.labeling import EXCLUDE_LABEL, AttackWindow, attack_names, label_flows, load_schedule
 
 # Zona horaria del laboratorio de CIC-IDS2017 (Fredericton, NB; ADT en julio).
@@ -174,6 +174,7 @@ def load_splits(
     train_frac: float = 0.7,
     gap_s: int = 120,
     schedule: list[AttackWindow] | None = None,
+    scope_filter: bool = True,
 ) -> tuple[pd.DataFrame, pd.DataFrame]:
     """Lee `<processed_dir>/<día>.parquet`, separa cada día y concatena.
 
@@ -182,11 +183,16 @@ def load_splits(
     (`attack`, `""` en el benigno; los parquet no la guardan) con la hora del
     laboratorio (`CIC_TZ`), se añade `split_group = label + "|" + attack` y se
     separa por `split_group`, así cada herramienta aparece en train y en test.
+    Con `scope_filter` (por defecto), antes de todo se quitan los flujos fuera
+    de alcance (`nids.features.in_scope`: IGMP, multicast, broadcast), el mismo
+    filtro que aplica `nids.live.run_live`.
     """
     trains, tests = [], []
     group_col = "label" if schedule is None else "split_group"
     for day in days:
         df = pd.read_parquet(Path(processed_dir) / f"{day}.parquet")
+        if scope_filter:
+            df = df[in_scope(df)]
         if schedule is not None:
             attack = attack_names(df, schedule, CIC_TZ)
             df = df.assign(attack=attack, split_group=df["label"].astype(str) + "|" + attack)

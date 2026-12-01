@@ -5,6 +5,7 @@ construyen el NFStreamer con la misma función `_streamer`, así la configuraci�
 (timeouts, estadísticas) es idéntica en ambos casos.
 """
 
+import ipaddress
 from collections.abc import Iterator
 
 import numpy as np
@@ -81,3 +82,43 @@ def to_feature_matrix(df: pd.DataFrame, use_dst_port: bool = False) -> np.ndarra
     X = df[cols].to_numpy(dtype=np.float64)
     X = np.nan_to_num(X, nan=0.0, posinf=0.0, neginf=0.0)
     return X.astype(np.float32)
+
+
+IGMP_PROTOCOL = 2
+BROADCAST_IP = "255.255.255.255"
+
+
+def _dst_in_scope(ip) -> bool:
+    """Veredicto para una IP de destino. No parseable o vacía: en alcance."""
+    if ip is None:
+        return True
+    text = str(ip).strip()
+    if text == BROADCAST_IP:
+        return False
+    try:
+        return not ipaddress.ip_address(text).is_multicast
+    except ValueError:
+        return True
+
+
+def in_scope(df: pd.DataFrame) -> np.ndarray:
+    """Máscara booleana de los flujos que el NIDS clasifica.
+
+    Fuera de alcance (False): IGMP (`protocol == 2`), destino multicast
+    (IPv4 224.0.0.0/4, IPv6 ff00::/8, p. ej. mDNS) y broadcast
+    `255.255.255.255`. Ninguna clase de ataque usa ese tráfico local. Las IPs
+    vacías o no parseables cuentan como en alcance (nunca se lanza excepción
+    por ellas). Necesita las columnas `protocol` y `dst_ip` (`KeyError` si
+    faltan). Se calcula una vez por IP de destino distinta. Es la única
+    implementación: la usan `nids.dataset.load_splits` y `nids.live.run_live`.
+    """
+    missing = [c for c in ("protocol", "dst_ip") if c not in df.columns]
+    if missing:
+        raise KeyError(f"faltan columnas para el filtro de alcance: {missing}")
+    if len(df) == 0:
+        return np.zeros(0, dtype=bool)
+    dst = df["dst_ip"]
+    verdict = {ip: _dst_in_scope(ip) for ip in pd.unique(dst)}
+    dst_ok = dst.map(verdict).to_numpy(dtype=bool)
+    proto = pd.to_numeric(df["protocol"], errors="coerce").to_numpy()
+    return dst_ok & (proto != IGMP_PROTOCOL)

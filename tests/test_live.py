@@ -135,6 +135,7 @@ def test_run_live_on_pcap_replay_emits_alerts(tiny_pcap, artifact_path, tmp_path
     alerts = [json.loads(line) for line in alerts_path.read_text().splitlines()]
     assert stats["flows"] == N_TINY_FLOWS
     assert stats["dropped"] == 0
+    assert stats["out_of_scope"] == 0
     assert stats["alerts"] == len(alerts) == len(SCAN_PORTS)
     assert all(a["label"] == "PortScan" and a["src_ip"] == SCANNER for a in alerts)
     assert all(set(a) == ALERT_KEYS for a in alerts)
@@ -188,3 +189,50 @@ def test_cli_runs_on_pcap_and_prints_stats(tiny_pcap, artifact_path, tmp_path, c
     last = capsys.readouterr().out.strip().splitlines()[-1]
     stats = json.loads(last)
     assert stats["flows"] == N_TINY_FLOWS and stats["alerts"] == len(SCAN_PORTS)
+
+
+def _scope_pcap(path) -> str:
+    """mDNS (UDP a 224.0.0.251:5353) desde varios puertos + barrido SYN -> RST."""
+    from scapy.layers.dns import DNS, DNSQR
+    from scapy.layers.inet import IP, TCP, UDP
+    from scapy.layers.l2 import Ether
+    from scapy.utils import wrpcap
+
+    eth = Ether(src="02:00:00:00:00:01", dst="01:00:5e:00:00:fb")
+    t = 1_700_000_100.0
+    pkts = []
+    for i in range(5):
+        p = eth / IP(src=CLIENT, dst="224.0.0.251") / UDP(sport=5353 + i + 1, dport=5353) / DNS(
+            qd=DNSQR(qname="_googlecast._tcp.local", qtype="PTR"))
+        t += 0.01
+        p.time = t
+        pkts.append(p)
+    eth2 = Ether(src="02:00:00:00:00:01", dst="02:00:00:00:00:02")
+    for port in SCAN_PORTS:
+        for p in (eth2 / IP(src=SCANNER, dst="192.168.50.20") / TCP(sport=55555, dport=port, flags="S", seq=1),
+                  eth2 / IP(src="192.168.50.20", dst=SCANNER) / TCP(sport=port, dport=55555, flags="RA", ack=2)):
+            t += 0.001
+            p.time = t
+            pkts.append(p)
+    wrpcap(str(path), pkts)
+    return str(path)
+
+
+def test_run_live_skips_out_of_scope_flows(artifact_path, tmp_path):
+    pcap = _scope_pcap(tmp_path / "scope.pcap")
+    seen: list[dict] = []
+
+    def spy(artifact, rows, threshold):
+        seen.extend(rows)
+        return classify_rows(artifact, rows, threshold)
+
+    alerts_path = tmp_path / "alerts.jsonl"
+    lowconf_path = tmp_path / "alerts.lowconf.jsonl"
+    stats = run_live(pcap, artifact_path, str(alerts_path), 0.0,
+                     lowconf_path=str(lowconf_path), _classify=spy)
+    assert stats["out_of_scope"] == 5
+    assert stats["flows"] == len(SCAN_PORTS) == len(seen)
+    assert all(r["dst_ip"] != "224.0.0.251" for r in seen)
+    lines = alerts_path.read_text().splitlines() + lowconf_path.read_text().splitlines()
+    assert all(json.loads(line)["dst_ip"] != "224.0.0.251" for line in lines)
+    assert stats["alerts"] + stats["lowconf"] <= len(SCAN_PORTS)

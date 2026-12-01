@@ -4,7 +4,7 @@ import pytest
 
 from nids import config
 from nids.config import feature_columns
-from nids.features import extract_flows, iter_flows, to_feature_matrix
+from nids.features import extract_flows, in_scope, iter_flows, to_feature_matrix
 
 
 @pytest.fixture(scope="module")
@@ -104,3 +104,35 @@ def test_iter_flow_frames_empty_pcap_yields_nothing(empty_pcap):
     from nids.features import iter_flow_frames
 
     assert list(iter_flow_frames(empty_pcap)) == []
+
+
+# --- in_scope -------------------------------------------------------------------
+
+
+def test_in_scope_drops_igmp_multicast_broadcast():
+    cases = [
+        (2, "192.168.50.1", False),  # IGMP
+        (17, "224.0.0.251", False),  # mDNS IPv4
+        (17, "ff02::fb", False),  # mDNS IPv6
+        (17, "255.255.255.255", False),  # broadcast
+        (17, "8.8.8.8", True),
+        (6, "192.168.50.1", True),
+        (6, "2001:db8::1", True),
+        (6, "", True),  # IP vacía: en alcance
+        (6, "nan", True),
+        (6, None, True),
+        (6, np.nan, True),
+        (6, "no-es-una-ip", True),
+        (17, "224.0.0.251", False),  # repetida: misma respuesta
+    ]
+    df = pd.DataFrame({"protocol": [c[0] for c in cases], "dst_ip": [c[1] for c in cases]})
+    mask = in_scope(df)
+    assert mask.dtype == bool and mask.shape == (len(cases),)
+    assert mask.tolist() == [c[2] for c in cases]
+
+
+def test_in_scope_empty_and_missing_columns():
+    empty = in_scope(pd.DataFrame({"protocol": [], "dst_ip": []}))
+    assert empty.dtype == bool and empty.shape == (0,)
+    with pytest.raises(KeyError):
+        in_scope(pd.DataFrame({"dst_ip": ["8.8.8.8"]}))

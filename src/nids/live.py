@@ -6,7 +6,9 @@ código es el mismo en ambos casos porque `iter_flows` acepta los dos.
 - Un hilo productor lee flujos con `iter_flows` y los mete en una cola de
   tamaño fijo. Si la cola está llena, el flujo se descarta y se cuenta (la
   captura nunca se bloquea esperando al modelo).
-- El hilo principal saca flujos en lotes y los clasifica con `classify_rows`.
+- El hilo principal saca flujos en lotes, descarta los fuera de alcance
+  (`in_scope`: IGMP, multicast, broadcast) y clasifica el resto con
+  `classify_rows`.
 """
 
 from __future__ import annotations
@@ -25,7 +27,7 @@ import numpy as np
 import pandas as pd
 
 from nids.alerts import AlertWriter
-from nids.features import iter_flows, to_feature_matrix
+from nids.features import in_scope, iter_flows, to_feature_matrix
 from nids.models import Artifact, load_artifact
 
 log = logging.getLogger(__name__)
@@ -103,9 +105,11 @@ def run_live(
     """Captura de `source`, clasifica y escribe alertas hasta que acaba la
     fuente (fin del PCAP) o se pulsa Ctrl-C.
 
-    Devuelve `{"flows", "alerts", "lowconf", "dropped"}`: flujos clasificados,
-    alertas escritas, flujos sospechosos por debajo del umbral y flujos
-    descartados por cola llena. Las alertas de baja confianza solo se guardan
+    Devuelve `{"flows", "alerts", "lowconf", "dropped", "out_of_scope"}`:
+    flujos clasificados (solo los que están en alcance), alertas escritas,
+    flujos sospechosos por debajo del umbral, flujos descartados por cola llena
+    y flujos fuera de alcance (`in_scope`), que no se clasifican ni generan
+    alerta ni entrada de baja confianza. Las alertas de baja confianza solo se guardan
     si se da `lowconf_path`. `_classify` existe solo para los tests.
     """
     if batch_size < 1 or queue_size < 1:
@@ -149,7 +153,7 @@ def run_live(
                 except queue.Full:
                     continue
 
-    stats = {"flows": 0, "alerts": 0, "lowconf": 0, "dropped": 0}
+    stats = {"flows": 0, "alerts": 0, "lowconf": 0, "dropped": 0, "out_of_scope": 0}
     writer = AlertWriter(alerts_path)
     low_writer = AlertWriter(lowconf_path, echo=False) if lowconf_path else None
     producer = threading.Thread(target=produce, name="nids-capture", daemon=True)
@@ -176,6 +180,12 @@ def run_live(
                     break
             if not batch:
                 continue
+            keep = in_scope(pd.DataFrame(batch))
+            if not keep.all():
+                stats["out_of_scope"] += int((~keep).sum())
+                batch = [row for row, k in zip(batch, keep) if k]
+                if not batch:
+                    continue
             alerts, lowconf = _classify(artifact, batch, confidence_threshold)
             stats["flows"] += len(batch)
             stats["alerts"] += len(alerts)

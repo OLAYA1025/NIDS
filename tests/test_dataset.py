@@ -10,7 +10,7 @@ import pytest
 from conftest import SCANNER, SERVER
 from nids.config import feature_columns
 from nids.dataset import EXTRA_COLUMNS, build_day, load_splits, main, temporal_split
-from nids.features import extract_flows
+from nids.features import extract_flows, in_scope
 from nids.labeling import EXCLUDE_LABEL, AttackWindow
 
 TZ = "America/Moncton"
@@ -26,7 +26,8 @@ def _synthetic(labels_counts: dict[str, int], seed: int = 0) -> pd.DataFrame:
     parts = []
     for label, n in labels_counts.items():
         t = rng.integers(0, 3_600_000, size=n)
-        parts.append(pd.DataFrame({"bidirectional_first_seen_ms": t, "label": label, "x": rng.random(n)}))
+        parts.append(pd.DataFrame({"bidirectional_first_seen_ms": t, "label": label, "x": rng.random(n),
+                                   "protocol": 6, "dst_ip": "192.168.10.50"}))
     return pd.concat(parts, ignore_index=True).sample(frac=1, random_state=seed).reset_index(drop=True)
 
 
@@ -204,6 +205,7 @@ def _tool_day(tmp_path) -> list:
             "dst_ip": [vic] * (2 * n) + ["8.8.8.8"] * n,
             "bidirectional_first_seen_ms": np.concatenate([ftp0 + step, ssh0 + step, ftp0 + step * 3]),
             "label": ["FuerzaBruta"] * (2 * n) + ["Benigno"] * n,
+            "protocol": 6,
         }
     )
     df.to_parquet(tmp_path / "tuesday.parquet", index=False)
@@ -231,3 +233,27 @@ def test_load_splits_without_schedule_keeps_old_behavior(tmp_path):
     assert "attack" not in train.columns and "split_group" not in train.columns
     expected_tr, expected_te = temporal_split(pd.read_parquet(tmp_path / "tuesday.parquet"), 0.7, 30)
     assert len(train) == len(expected_tr) and len(test) == len(expected_te)
+
+
+def test_load_splits_applies_scope_filter(tmp_path):
+    df = _synthetic({"Benigno": 200, "FuerzaBruta": 50}, seed=3)
+    out = np.arange(len(df)) % 10 == 0  # 1 de cada 10 fuera de alcance
+    kinds = np.arange(len(df)) % 3
+    df.loc[out & (kinds == 0), "dst_ip"] = "224.0.0.251"
+    df.loc[out & (kinds == 1), "dst_ip"] = "255.255.255.255"
+    df.loc[out & (kinds == 2), "protocol"] = 2
+    df.to_parquet(tmp_path / "monday.parquet", index=False)
+    train, test = load_splits(str(tmp_path), ["monday"], train_frac=0.7, gap_s=GAP_S)
+    for part in (train, test):
+        assert len(part) > 0
+        assert in_scope(part).all()
+        assert not part["dst_ip"].isin(["224.0.0.251", "255.255.255.255"]).any()
+        assert (part["protocol"] != 2).all()
+    # El filtro va antes de separar: igual que separar el día ya filtrado.
+    exp_tr, exp_te = temporal_split(df[in_scope(df)], 0.7, GAP_S)
+    assert len(train) == len(exp_tr) and len(test) == len(exp_te)
+    # Sin filtro se conservan.
+    raw_tr, raw_te = load_splits(str(tmp_path), ["monday"], train_frac=0.7, gap_s=GAP_S,
+                                 scope_filter=False)
+    assert len(raw_tr) + len(raw_te) > len(train) + len(test)
+    assert (raw_tr["protocol"] == 2).any() or (raw_te["protocol"] == 2).any()
