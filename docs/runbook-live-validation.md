@@ -14,7 +14,7 @@ Términos que vas a leer:
 - **Modelo** (`artifacts/best.pt` o `artifacts/best_cap.pt`): el fichero con lo que la red neuronal aprendió del dataset. Es una *red neuronal* (un programa de aprendizaje profundo, *deep learning*) entrenada en CPU.
 - **Confianza**: un número entre 0 y 1 que dice cuánta seguridad tiene el modelo en su respuesta. El umbral por defecto es 0,8.
 - **Alerta por flujo**: el modelo marca un flujo concreto como ataque con confianza igual o mayor que el umbral.
-- **Alerta agregada** (la que de verdad avisa de un ataque): un resumen de muchas alertas por flujo. Se emite cuando un mismo equipo produce al menos **30 flujos de la misma clase en 60 segundos** (o cuando al menos 3 equipos distintos atacan al mismo destino con la misma clase). La razón: un flujo suelto dice poco. El móvil, navegando normal, produce de vez en cuando algún flujo raro que el modelo confunde con un ataque (como mucho unos 7 por minuto en las pruebas). Un ataque real produce cientos o miles de flujos en poco tiempo. Contar flujos parecidos en una ventana de tiempo separa una cosa de la otra.
+- **Alerta agregada** (la que de verdad avisa de un ataque): un resumen de muchas alertas por flujo. Se emite cuando un mismo equipo produce al menos **20 flujos de la misma clase en 60 segundos** (o cuando al menos 3 equipos distintos atacan al mismo destino con la misma clase). La razón: un flujo suelto dice poco. El móvil, navegando normal, produce de vez en cuando algún flujo raro que el modelo confunde con un ataque (como mucho unos 7 por minuto en las pruebas). Un ataque real produce cientos o miles de flujos en poco tiempo. Contar flujos parecidos en una ventana de tiempo separa una cosa de la otra.
 - **Idle timeout**: si una conexión lleva 15 segundos sin actividad, se da por cerrada y se evalúa. Por eso las alertas aparecen con retraso. Espera siempre al menos 30 segundos tras cada ataque antes de mirar las alertas.
 
 El detector escribe tres ficheros:
@@ -48,7 +48,7 @@ ls -lh artifacts/best*.pt
 
 Resultado esperado: una línea por modelo con el fichero y su tamaño. Si dice `No such file`, no sigas: falta entrenar.
 
-En esta guía los comandos usan `artifacts/best.pt`. Si elegiste el modelo con tope de tamaño, escribe `artifacts/best_cap.pt` en su lugar. El modelo recuerda si se entrenó con tope y lo aplica solo.
+En esta guía los comandos usan `artifacts/best_cap.pt`, el modelo recomendado (red residual entrenada con `--cap-packet-size`; ver "Resultados de calibración" al final). La alternativa es `artifacts/best.pt` (sin tope): escribe esa ruta en su lugar si la prefieres. El modelo recuerda si se entrenó con tope y lo aplica solo.
 
 ### 2. Herramientas de ataque
 
@@ -225,15 +225,15 @@ mv alerts.lowconf.jsonl alerts.lowconf.anterior.jsonl
 Terminal A. La captura de paquetes necesita permisos de administrador, por eso usa `sudo`:
 
 ```bash
-sudo .venv/bin/python -m nids.live --source br-nids --model artifacts/best.pt --alerts alerts.jsonl
+sudo .venv/bin/python -m nids.live --source br-nids --model artifacts/best_cap.pt --alerts alerts.jsonl
 ```
 
-(Con el modelo con tope, `--model artifacts/best_cap.pt`.)
+(Alternativa sin tope de tamaño: `--model artifacts/best.pt`.)
 
 Resultado esperado: el programa se queda esperando sin salir y muestra mensajes de arranque. Cada alerta agregada aparece también en esta terminal, con una línea así (ejemplo, no es un dato real):
 
 ```
-[ATAQUE] 2026-12-02T10:15:42.120Z PortScan desde 192.168.50.200: 30 flujos en 60s (confianza media 0.97, puertos 1, 2, 3, 4, 5, 6, 7, 8, 9, 10)
+[ATAQUE] 2026-12-02T10:15:42.120Z PortScan desde 192.168.50.200: 20 flujos en 60s (confianza media 0.97, puertos 1, 2, 3, 4, 5, 6, 7, 8, 9, 10)
 ```
 
 Las alertas por flujo no se muestran en pantalla (serían cientos por ataque); van a `alerts.flows.jsonl`. No cierres esta terminal hasta el paso 10.
@@ -241,7 +241,7 @@ Las alertas por flujo no se muestran en pantalla (serían cientos por ataque); v
 Opciones de la agregación, por si las necesitas (los valores por defecto sirven para esta guía):
 
 - `--agg-window 60`: duración de la ventana, en segundos.
-- `--agg-min-flows 30`: flujos de la misma clase necesarios dentro de la ventana para emitir una alerta agregada.
+- `--agg-min-flows 20`: flujos de la misma clase necesarios dentro de la ventana para emitir una alerta agregada.
 - `--flows RUTA`: dónde guardar las alertas por flujo (por defecto, `alerts.flows.jsonl` junto a `alerts.jsonl`).
 
 ### Paso 5. Arrancar los servicios de prueba
@@ -358,7 +358,7 @@ Cómo leerla:
 - `dst_ports`: los puertos de destino que tocaron esos flujos (ordenados de menor a mayor; si hay más de 10, solo los 10 más bajos). En un escaneo verás muchos puertos distintos; en un ataque a un servicio, uno solo (8080 o 2222).
 - `peers`: con cuántos equipos distintos habló: destinos distintos si `role` es `origen`, orígenes distintos si es `destino`.
 
-**Alertas por flujo (`alerts.flows.jsonl`).** Es el detalle: una línea por flujo marcado como ataque con confianza alta. Sirve para entender una alerta agregada o para ver ataques que no llegaron a 30 flujos en un minuto. Resumen por clase:
+**Alertas por flujo (`alerts.flows.jsonl`).** Es el detalle: una línea por flujo marcado como ataque con confianza alta. Sirve para entender una alerta agregada o para ver ataques que no llegaron a 20 flujos en un minuto. Resumen por clase:
 
 ```bash
 jq -r '.label' alerts.flows.jsonl | sort | uniq -c
@@ -386,7 +386,7 @@ Si un ataque aparece solo aquí, el modelo lo ve sospechoso pero no lo confirma.
 |---|---|---|---|
 | Escaneo de puertos | 6.1 `nmap -sS` | 1 alerta agregada `PortScan` desde `192.168.50.200` | Mira `alerts.flows.jsonl` y revisa el paso 2 (ufw) |
 | Denegación lenta | 6.2 `slowhttptest` | 1 alerta agregada `DoS` desde `192.168.50.200`, puerto 8080 | Mira `alerts.flows.jsonl` y `alerts.lowconf.jsonl` |
-| Fuerza bruta SSH | 6.3 `hydra` | Alerta agregada `FuerzaBruta`, puerto 2222 | Con 200 contraseñas puede no llegar a 30 flujos en 60 s. Busca entonces `FuerzaBruta` en `alerts.flows.jsonl` |
+| Fuerza bruta SSH | 6.3 `hydra` | Alerta agregada `FuerzaBruta`, puerto 2222 | Con 200 contraseñas puede no llegar a 20 flujos en 60 s. Busca entonces `FuerzaBruta` en `alerts.flows.jsonl` |
 | Inundación SYN | 6.4 `hping3` | Cualquier cosa (informativo) | Anota lo que salga |
 | Tráfico normal | paso 9, móvil 15 min | 0 alertas agregadas | Ver paso 9 |
 
@@ -409,13 +409,13 @@ Si hay alertas agregadas falsas, hay dos ajustes. Para el detector (`Ctrl+C` en 
 - Pedir más flujos por alerta agregada, por ejemplo 50:
 
   ```bash
-  sudo .venv/bin/python -m nids.live --source br-nids --model artifacts/best.pt --alerts alerts.jsonl --agg-min-flows 50
+  sudo .venv/bin/python -m nids.live --source br-nids --model artifacts/best_cap.pt --alerts alerts.jsonl --agg-min-flows 50
   ```
 
 - Subir el umbral de confianza, por ejemplo a 0,9, para que cuenten menos flujos:
 
   ```bash
-  sudo .venv/bin/python -m nids.live --source br-nids --model artifacts/best.pt --alerts alerts.jsonl --threshold 0.9
+  sudo .venv/bin/python -m nids.live --source br-nids --model artifacts/best_cap.pt --alerts alerts.jsonl --threshold 0.9
   ```
 
 Los dos reducen las falsas alarmas, pero también pueden ocultar ataques pequeños (como el de `hydra`). Anota los valores que usaste.
@@ -471,18 +471,18 @@ Después, desde la carpeta del proyecto:
 
 ```bash
 rm -f /tmp/movil-alerts.jsonl /tmp/movil-alerts.flows.jsonl /tmp/movil-alerts.lowconf.jsonl
-uv run python -m nids.live --source ~/movil.pcap --model artifacts/best.pt --alerts /tmp/movil-alerts.jsonl
+uv run python -m nids.live --source ~/movil.pcap --model artifacts/best_cap.pt --alerts /tmp/movil-alerts.jsonl
 ```
 
 El `rm -f` borra los resultados de una prueba anterior, porque el detector añade líneas al final. El detector termina solo al acabar el fichero (tarda unos minutos) e imprime la línea JSON de contadores del paso 10.
 
-Resultado esperado: `"alerts": 0` en esa línea, es decir, ninguna alerta agregada, y `/tmp/movil-alerts.jsonl` vacío. `"flow_alerts"` puede ser mayor que 0: son flujos sueltos mal clasificados que la agregación descarta. Si `"alerts"` es mayor que 0, mira `jq -c . /tmp/movil-alerts.jsonl` y anótalo. Repite la prueba con `artifacts/best_cap.pt` si usas ese modelo.
+Resultado esperado: `"alerts": 0` en esa línea, es decir, ninguna alerta agregada, y `/tmp/movil-alerts.jsonl` vacío. `"flow_alerts"` puede ser mayor que 0: son flujos sueltos mal clasificados que la agregación descarta. Si `"alerts"` es mayor que 0, mira `jq -c . /tmp/movil-alerts.jsonl` y anótalo. Repite la prueba con `artifacts/best.pt` si usas ese modelo.
 
 ## Limitaciones
 
 - **Tráfico entre clientes Wi-Fi.** Si dos móviles hablan entre sí dentro del AP, la radio puede reenviar ese tráfico sin pasar por el PC. El detector no lo ve de forma garantizada. Sí ve todo lo que pasa por el PC: Internet, el propio PC como destino y el NAT.
 - **Cambio de entorno.** El modelo se entrenó con CIC-IDS2017, grabado en otra red de laboratorio y con otro hardware. Aquí el tráfico llega por un bridge local, con tiempos distintos (por ejemplo, el retraso entre paquetes). Por eso el modelo puede acertar menos que en las pruebas con el dataset. Un resultado malo aquí no prueba que el modelo esté mal entrenado, y uno bueno no garantiza nada frente a ataques reales.
-- **Ataques lentos o pequeños.** Un ataque que produce menos de 30 flujos en 60 segundos no da alerta agregada. Sus flujos siguen en `alerts.flows.jsonl`.
+- **Ataques lentos o pequeños.** Un ataque que produce menos de 20 flujos en 60 segundos no da alerta agregada. Sus flujos siguen en `alerts.flows.jsonl`.
 - **Tráfico local no clasificado.** El multicast, el broadcast `255.255.255.255` y el IGMP no se clasifican. Un ataque que usara solo ese tráfico no se vería.
 - **Solo equipos propios.** Los ataques de esta guía solo van contra `192.168.50.1`, el PC. No los cambies por direcciones de terceros ni de Internet.
 - **Ataques parciales.** `hping3` y `slowhttptest` no reproducen los ataques exactos del dataset. Sirven para comprobar el comportamiento, no para medir una tasa de acierto oficial.
@@ -499,3 +499,15 @@ Rellena una fila por ataque. Copia la tabla en `artifacts/live_results.md` (el m
 | Inundación SYN | `hping3 -S -p 8080 -i u1000 -c 20000 192.168.50.1` | (informativo) | | | |
 | Falsas alarmas en vivo | móvil navegando y viendo vídeo 15 min | 0 alertas agregadas | | | umbral y `--agg-min-flows`: |
 | Falsas alarmas reproducibles | `movil.pcap` | 0 alertas agregadas | | | modelo usado: |
+
+### Resultados de calibración
+
+Medidos con datos reales antes de la validación en vivo. Con ellos se eligió el modelo recomendado (`best_cap.pt`) y el umbral de agregación por defecto (20 flujos en 60 segundos).
+
+- **Modelo `best_cap.pt`.** Macro-F1 en el test: 0,988. En el test sin super-paquetes (el más parecido al tráfico en vivo): 0,840. Recall por clase en ese test: Benigno 0,996, PortScan 0,998, DoS 0,900, DDoS 0,945, FuerzaBruta 0,979.
+- **Captura del móvil** (`movil.pcap`, 23 minutos): 61 flujos marcados como ataque de 1.745, y 0 alertas agregadas con el umbral de 20 flujos.
+- **Test de CIC-IDS2017:** todas las herramientas de ataque (PortScan, DoS Hulk, GoldenEye, slowloris, Slowhttptest, DDoS LOIT, FTP-Patator y SSH-Patator) generan alertas agregadas con 20 flujos.
+
+Qué significan estas medidas. El *recall* de una clase es la parte de sus flujos reales que el modelo detecta. La *precisión* es la parte de los flujos que el modelo pone en esa clase que de verdad lo son. La *macro-F1* combina las dos y hace la media entre las cinco clases, de modo que todas pesan igual.
+
+La macro-F1 baja en el test sin super-paquetes sobre todo por la precisión. En ese subconjunto quedan pocos flujos de ataque, así que unos pocos flujos benignos mal clasificados pesan mucho frente a ellos y la precisión de las clases de ataque cae. El recall sigue alto: el modelo sigue encontrando casi todos los ataques.

@@ -1,5 +1,6 @@
 """Tests de la agregación de alertas por flujo en alertas de ataque."""
 
+import inspect
 import math
 import time
 from datetime import UTC, datetime
@@ -177,6 +178,22 @@ def test_long_attack_with_noise_one_alert_per_window():
     flows += [_flow(3 + i * 10, src="192.168.50.20", dst=victim) for i in range(15)]
     flows += [_flow(8 + i * 10, src="192.168.50.21", dst=victim) for i in range(15)]
     flows.sort(key=lambda f: f["ts"])
+    # Ruido de 6 flujos/min por equipo: con min_flows=30 (tope 10 por origen)
+    # no llega al destino. Con 20 (tope 7) sí: 7 + 7 + 6 = 20.
+    out = _feed(AlertAggregator(min_flows=30), flows)
+    assert out
+    assert all(a["role"] == "origen" and a["ip"] == "192.168.50.66" for a in out)
+    assert len(out) <= math.ceil(150 / 60) + 1
+
+
+def test_long_attack_with_noise_default_threshold():
+    # Con los valores por defecto (20 flujos, tope 7 por origen), ruido de
+    # 4 flujos/min por equipo: 7 + 5 + 5 < 20, solo avisa el atacante.
+    victim = "192.168.50.1"
+    flows = [_flow(i * 0.5, src="192.168.50.66", dst=victim) for i in range(300)]
+    flows += [_flow(3 + i * 15, src="192.168.50.20", dst=victim) for i in range(10)]
+    flows += [_flow(8 + i * 15, src="192.168.50.21", dst=victim) for i in range(10)]
+    flows.sort(key=lambda f: f["ts"])
     out = _feed(AlertAggregator(), flows)
     assert out
     assert all(a["role"] == "origen" and a["ip"] == "192.168.50.66" for a in out)
@@ -222,3 +239,17 @@ def test_alert_ts_not_before_last_ts():
     assert out[0]["ts"] == _flow(12)["ts"] >= out[0]["last_ts"]
     # El enfriamiento empieza en "ahora" (12 s), no en el flujo que disparó (11 s).
     assert _feed(agg, [_flow(71.2 + i * 0.2) for i in range(4)]) == []
+
+
+def test_calibrated_defaults():
+    # Calibración con datos reales: 20 flujos en 60 s, 3 orígenes por destino.
+    agg = AlertAggregator()
+    assert (agg.window_s, agg.min_flows, agg.min_sources_dst) == (60.0, 20, 3)
+    # Tope por origen en la regla de destino: ceil(20 / 3) = 7.
+    flows = [_flow(i * 0.1 + s * 0.01, src=f"10.0.8.{s}", dst="10.0.0.9", label="DDoS")
+             for s in range(3) for i in range(7)]
+    flows.sort(key=lambda f: f["ts"])
+    out = _feed(AlertAggregator(), flows)
+    assert [(a["role"], a["peers"]) for a in out] == [("destino", 3)]
+    params = inspect.signature(replay_aggregation).parameters
+    assert params["min_flows"].default == 20 and params["window_s"].default == 60.0

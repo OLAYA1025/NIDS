@@ -105,7 +105,7 @@ def run_live(
     batch_size: int = 256,
     lowconf_path: str | None = None,
     agg_window_s: float = 60.0,
-    agg_min_flows: int = 30,
+    agg_min_flows: int = 20,
     flows_path: str | None = None,
     _classify: Callable[..., tuple[list[dict], list[dict]]] = classify_rows,
 ) -> dict:
@@ -268,8 +268,8 @@ def main(argv: list[str] | None = None) -> None:
                         help="JSONL de alertas por flujo (por defecto <alerts>.flows.jsonl)")
     parser.add_argument("--agg-window", type=float, default=60.0,
                         help="ventana de agregación en segundos (por defecto 60)")
-    parser.add_argument("--agg-min-flows", type=int, default=30,
-                        help="flujos mínimos en la ventana para una alerta agregada (por defecto 30)")
+    parser.add_argument("--agg-min-flows", type=int, default=20,
+                        help="flujos mínimos en la ventana para una alerta agregada (por defecto 20)")
     args = parser.parse_args(argv)
     if not args.agg_window > 0:
         parser.error("--agg-window debe ser > 0")

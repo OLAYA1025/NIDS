@@ -99,7 +99,7 @@ class AlertAggregator:
       destino antes que su propio origen.
     """
 
-    def __init__(self, window_s: float = 60.0, min_flows: int = 30, min_sources_dst: int = 3):
+    def __init__(self, window_s: float = 60.0, min_flows: int = 20, min_sources_dst: int = 3):
         if not window_s > 0:
             raise ValueError("window_s debe ser > 0")
         if min_flows < 1:
@@ -226,7 +226,7 @@ class AlertAggregator:
 
 
 def replay_aggregation(
-    alerts: Iterable[dict], window_s: float = 60.0, min_flows: int = 30, min_sources_dst: int = 3
+    alerts: Iterable[dict], window_s: float = 60.0, min_flows: int = 20, min_sources_dst: int = 3
 ) -> list[dict]:
     """Pasa `alerts` en orden por un agregador nuevo y devuelve lo que emite.
 

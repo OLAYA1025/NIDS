@@ -1,5 +1,6 @@
 """Tests del pipeline en vivo (alertas JSONL). Solo PCAP: nunca interfaces reales."""
 
+import inspect
 import json
 import time
 
@@ -154,8 +155,8 @@ def test_alert_writer_without_echo_prints_nothing(tmp_path, capsys):
 
 
 def test_run_live_on_pcap_replay_emits_alerts(tiny_pcap, artifact_path, tmp_path, capsys):
-    # Con los valores por defecto (30 flujos) los 20 del barrido no llegan a
-    # alerta agregada: quedan como detalle por flujo, sin eco en consola.
+    # Con los valores por defecto (20 flujos) los 20 del barrido llegan justo
+    # a una alerta agregada; el detalle por flujo va aparte, sin eco.
     alerts_path = tmp_path / "alerts.jsonl"
     lowconf_path = tmp_path / "alerts.lowconf.jsonl"
     stats = run_live(tiny_pcap, artifact_path, str(alerts_path), 0.5,
@@ -169,9 +170,12 @@ def test_run_live_on_pcap_replay_emits_alerts(tiny_pcap, artifact_path, tmp_path
     assert all(a["label"] == "PortScan" and a["src_ip"] == SCANNER for a in flows)
     assert all(set(a) == ALERT_KEYS for a in flows)
     assert sorted(a["dst_port"] for a in flows) == SCAN_PORTS
-    assert stats["alerts"] == 0 and alerts_path.read_text() == ""
+    agg = [json.loads(line) for line in alerts_path.read_text().splitlines()]
+    assert stats["alerts"] == len(agg) == 1
+    assert agg[0]["ip"] == SCANNER and agg[0]["flows"] == 20
     assert stats["lowconf"] == 0
-    assert "PortScan" not in capsys.readouterr().out
+    out = capsys.readouterr().out
+    assert out.count("[ATAQUE]") == 1 and "[ALERTA]" not in out
 
 
 def test_run_live_writes_aggregated_and_flow_files(artifact_path, tmp_path, capsys):
@@ -193,6 +197,11 @@ def test_run_live_writes_aggregated_and_flow_files(artifact_path, tmp_path, caps
     out = capsys.readouterr().out
     assert out.count("[ATAQUE]") == 1 and "[ALERTA]" not in out
     assert f"desde {SCANNER}: 5 flujos en 60s" in out
+
+
+def test_run_live_calibrated_defaults():
+    params = inspect.signature(run_live).parameters
+    assert params["agg_min_flows"].default == 20 and params["agg_window_s"].default == 60.0
 
 
 def test_run_live_rejects_invalid_aggregation(tiny_pcap, artifact_path, tmp_path):
@@ -248,7 +257,7 @@ def test_cli_runs_on_pcap_and_prints_stats(tiny_pcap, artifact_path, tmp_path, c
     last = capsys.readouterr().out.strip().splitlines()[-1]
     stats = json.loads(last)
     assert stats["flows"] == N_TINY_FLOWS and stats["flow_alerts"] == len(SCAN_PORTS)
-    assert stats["alerts"] == 0
+    assert stats["alerts"] == 1  # --agg-min-flows por defecto: 20 = len(SCAN_PORTS)
 
 
 def test_cli_aggregation_flags(tiny_pcap, artifact_path, tmp_path, capsys):
