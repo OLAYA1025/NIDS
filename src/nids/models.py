@@ -24,7 +24,16 @@ from torch.utils.data import DataLoader, TensorDataset
 from nids import config
 from nids.evaluate import evaluate
 
-FORMAT_VERSION = 1
+FORMAT_VERSION = 2
+SUPPORTED_FORMAT_VERSIONS = (1, 2)  # v1: artefactos anteriores, sin tope de paquetes
+# Tope de tamaño de paquete (bytes). Las capturas de CIC-IDS2017 se hicieron con
+# las descargas de la tarjeta de red activadas (TSO/GRO) y contienen
+# "super-paquetes" de más de 1514 bytes (el máximo de una trama Ethernet), sobre
+# todo en DoS/DDoS. En vivo esas descargas están desactivadas y esos tamaños no
+# aparecen. Topar las features de tamaño las hace comparables.
+PS_CAP_BYTES = 1514
+# La desviación de valores en [0, c] no puede pasar de c/2.
+PS_STDDEV_CAP = PS_CAP_BYTES / 2
 # Suelo de la desviación, en la escala sign·log1p. Una feature casi constante
 # en train (p. ej. siempre 0) tendría desviación ~0, y cualquier valor distinto
 # en vivo daría un z-score enorme. 1e-2 en escala logarítmica es muy pequeño
@@ -85,6 +94,23 @@ def preprocess(X: np.ndarray, mean: np.ndarray, std: np.ndarray) -> np.ndarray:
     std = np.asarray(std, dtype=np.float64)
     Z = (_signed_log(X) - mean) / std
     return np.clip(Z, -Z_CLIP, Z_CLIP).astype(np.float32)
+
+
+def cap_packet_sizes(X: np.ndarray, feature_columns) -> np.ndarray:
+    """Copia float32 de `X` con las features de tamaño de paquete topadas.
+
+    Columnas `*_min_ps`, `*_mean_ps` y `*_max_ps` a `PS_CAP_BYTES` (1514) y
+    `*_stddev_ps` a `PS_STDDEV_CAP` (757); las columnas se identifican por el
+    sufijo de su nombre en `feature_columns`. No modifica `X`. Es la ÚNICA
+    implementación: la usan `train.py` y `Artifact.predict_proba`.
+    """
+    out = np.array(X, dtype=np.float32, copy=True)
+    for j, c in enumerate(feature_columns):
+        if c.endswith(("_min_ps", "_mean_ps", "_max_ps")):
+            np.minimum(out[:, j], PS_CAP_BYTES, out=out[:, j])
+        elif c.endswith("_stddev_ps"):
+            np.minimum(out[:, j], PS_STDDEV_CAP, out=out[:, j])
+    return out
 
 
 # --- Arquitecturas ------------------------------------------------------------
@@ -289,17 +315,21 @@ class Artifact:
     feature_columns: list[str]
     use_dst_port: bool
     arch: str
+    cap_ps: bool = False
 
     def predict_proba(self, X: np.ndarray) -> np.ndarray:
         """Probabilidad de cada clase (orden de `classes`) para cada fila de X.
 
         `X` es la salida cruda de `to_feature_matrix(df, self.use_dst_port)`.
+        Si `cap_ps`, se aplica `cap_packet_sizes` antes de `preprocess`.
         """
         X = np.asarray(X)
         if X.ndim != 2 or X.shape[1] != len(self.feature_columns):
             raise ValueError(
                 f"X debe tener forma (n, {len(self.feature_columns)}); recibido {X.shape}"
             )
+        if self.cap_ps:
+            X = cap_packet_sizes(X, self.feature_columns)
         Z = preprocess(X, self.scaler_mean, self.scaler_std)
         logits = _predict_logits(self.model, Z)
         return torch.softmax(logits, dim=1).numpy().astype(np.float32)
@@ -315,6 +345,7 @@ def save_artifact(
     arch: str,
     use_dst_port: bool = False,
     model_kwargs: dict | None = None,
+    cap_ps: bool = False,
 ) -> None:
     """Guarda el modelo como un dict de tipos simples y tensores (cargable con
     `torch.load(weights_only=True)`, que no ejecuta código arbitrario)."""
@@ -329,6 +360,7 @@ def save_artifact(
         "classes": [str(c) for c in classes],
         "feature_columns": [str(c) for c in feature_columns],
         "use_dst_port": bool(use_dst_port),
+        "cap_ps": bool(cap_ps),
     }
     torch.save(payload, path)
 
@@ -336,12 +368,14 @@ def save_artifact(
 def load_artifact(path: str) -> Artifact:
     """Carga un artefacto y comprueba que encaja con el extractor actual.
 
-    Lanza `ValueError` si la versión o la arquitectura son desconocidas, si
+    Acepta `format_version` 1 (anterior, sin tope de paquetes: `cap_ps=False`)
+    y 2. Lanza `ValueError` si la versión o la arquitectura son desconocidas, si
     las clases no son `config.CLASSES` o si las columnas guardadas no son
     exactamente `config.feature_columns(use_dst_port)` (contenido y orden).
     """
     payload = torch.load(path, weights_only=True)
-    if payload.get("format_version") != FORMAT_VERSION:
+    version = payload.get("format_version")
+    if version not in SUPPORTED_FORMAT_VERSIONS:
         raise ValueError(f"versión de artefacto no soportada: {payload.get('format_version')}")
     arch = payload["arch"]
     if arch not in ARCHS:
@@ -371,4 +405,5 @@ def load_artifact(path: str) -> Artifact:
         feature_columns=cols,
         use_dst_port=use_dst_port,
         arch=arch,
+        cap_ps=bool(payload["cap_ps"]) if version >= 2 else False,
     )

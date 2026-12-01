@@ -30,7 +30,15 @@ from nids.dataset import load_splits, temporal_split
 from nids.evaluate import evaluate, format_report, recall_by_group
 from nids.features import to_feature_matrix
 from nids.labeling import load_schedule
-from nids.models import ARCHS, Artifact, save_artifact, train_model, train_random_forest
+from nids.models import (
+    ARCHS,
+    PS_CAP_BYTES,
+    Artifact,
+    cap_packet_sizes,
+    save_artifact,
+    train_model,
+    train_random_forest,
+)
 
 VAL_FRAC_OF_TRAIN = 0.85
 GAP_S = 120
@@ -98,6 +106,31 @@ def attack_count_table(train: pd.DataFrame, val: pd.DataFrame, test: pd.DataFram
     return "\n".join(lines)
 
 
+PARITY_TITLE = "Test sin super-paquetes (paridad con la captura en vivo)"
+
+
+def format_parity_section(results: dict[str, dict]) -> str:
+    """Tabla Markdown de `test_sin_superpaquetes` (macro-F1 y recall por clase).
+
+    Es el test restringido a flujos con `bidirectional_max_ps <= 1514` en el
+    test original: los únicos tamaños que puede ver la captura en vivo.
+    """
+    subs = {name: res["test_sin_superpaquetes"] for name, res in results.items()}
+    if not subs:
+        return ""
+    lines = ["## " + PARITY_TITLE, ""]
+    n = next(iter(subs.values()))["n"]
+    lines.append(f"Flujos de test con `bidirectional_max_ps <= {PS_CAP_BYTES}` (antes del tope): {n}.")
+    lines.append("")
+    header = ["Modelo", "macro-F1"] + [f"recall {c}" for c in CLASSES]
+    lines.append("| " + " | ".join(header) + " |")
+    lines.append("| " + " | ".join(["---"] * len(header)) + " |")
+    for name, sub in subs.items():
+        cells = [name, f"{sub['macro_f1']:.3f}"] + [f"{sub['per_class'][c]['recall']:.3f}" for c in CLASSES]
+        lines.append("| " + " | ".join(cells) + " |")
+    return "\n".join(lines) + "\n"
+
+
 def _label_indices(labels: pd.Series) -> np.ndarray:
     unknown = sorted(set(labels) - set(CLASSES))
     if unknown:
@@ -120,6 +153,11 @@ def _parser() -> argparse.ArgumentParser:
         "--schedule",
         default="data/attack_schedule.yaml",
         help="calendario de ataques: separa train/test por herramienta",
+    )
+    p.add_argument(
+        "--cap-packet-size",
+        action="store_true",
+        help=f"topar las features de tamaño de paquete a {PS_CAP_BYTES} bytes (paridad con la captura en vivo)",
     )
     return p
 
@@ -145,7 +183,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         )
         return 1
 
-    suffix = "_dstport" if args.use_dst_port else ""
+    suffix = ("_dstport" if args.use_dst_port else "") + ("_cap" if args.cap_packet_size else "")
     out = Path(args.out)
     out.mkdir(parents=True, exist_ok=True)
 
@@ -163,9 +201,13 @@ def main(argv: Sequence[str] | None = None) -> int:
     X_te = to_feature_matrix(test, args.use_dst_port)
     y_tr, y_va, y_te = (_label_indices(d["label"]) for d in (train, val, test))
     test_attack = test["attack"].to_numpy(dtype=object)
+    # Máscara con el test ORIGINAL (sin tope), antes de liberarlo.
+    no_super = (test["bidirectional_max_ps"] <= PS_CAP_BYTES).to_numpy()
     del train, val, test  # ya están en X_* / y_*: se libera memoria
     names = np.array(CLASSES)
     cols = feature_columns(args.use_dst_port)
+    if args.cap_packet_size:  # mismo tope para todos los modelos, RF incluido
+        X_tr, X_va, X_te = (cap_packet_sizes(X, cols) for X in (X_tr, X_va, X_te))
 
     results: dict[str, dict] = {}
     val_f1: dict[str, float] = {}
@@ -184,6 +226,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             fit = train_model(model, X_tr, y_tr, X_va, y_va, epochs=args.epochs, seed=args.seed)
             val_f1[name] = fit["best_macro_f1"]
             extra = {"best_epoch": fit["best_epoch"], "history": fit["history"]}
+            # X_* ya están topados si hace falta: cap_ps=False evita topar dos veces.
             art = Artifact(model, fit["scaler_mean"], fit["scaler_std"], list(CLASSES), cols, args.use_dst_port, name)
             pred_te = names[art.predict_proba(X_te).argmax(axis=1)] if len(X_te) else np.array([], dtype=str)
             if val_f1[name] > best_val:
@@ -192,25 +235,40 @@ def main(argv: Sequence[str] | None = None) -> int:
 
         res = evaluate(names[y_te], pred_te, CLASSES)
         res["recall_by_attack"] = recall_by_group(names[y_te], pred_te, test_attack)
+        sub = evaluate(names[y_te][no_super], pred_te[no_super], CLASSES)
+        res["test_sin_superpaquetes"] = {**sub, "n": int(no_super.sum())}
         results[name] = res
-        report = {"model": name, "use_dst_port": args.use_dst_port, "val_macro_f1": val_f1[name], **extra, **res}
+        report = {
+            "model": name,
+            "use_dst_port": args.use_dst_port,
+            "cap_packet_size": args.cap_packet_size,
+            "val_macro_f1": val_f1[name],
+            **extra,
+            **res,
+        }
         (out / f"report_{name}{suffix}.json").write_text(json.dumps(report, indent=2, ensure_ascii=False))
         print(f"  {name}: val macro-F1={val_f1[name]:.3f} test macro-F1={res['macro_f1']:.3f}")
 
     text = format_report(results)
+    if results:
+        text += "\n" + format_parity_section(results)
     text += "\n"
+    flags = f"use_dst_port={args.use_dst_port}, cap_packet_size={args.cap_packet_size}"
     if best_name is not None:
         model, mean, std = best_payload
         best_path = out / f"best{suffix}.pt"
-        save_artifact(str(best_path), model, mean, std, CLASSES, cols, best_name, use_dst_port=args.use_dst_port)
+        save_artifact(
+            str(best_path), model, mean, std, CLASSES, cols, best_name,
+            use_dst_port=args.use_dst_port, cap_ps=args.cap_packet_size,
+        )
         text += (
             f"Modelo seleccionado: **{best_name}** (macro-F1 de validación {best_val:.3f}; "
-            f"la selección usa validación, nunca test). use_dst_port={args.use_dst_port}. "
+            f"la selección usa validación, nunca test). {flags}. "
             f"Guardado en `{best_path.name}`.\n"
         )
         print(f"mejor red: {best_name} -> {best_path}")
     else:
-        text += f"Sin redes entrenadas: no se guarda artefacto. use_dst_port={args.use_dst_port}.\n"
+        text += f"Sin redes entrenadas: no se guarda artefacto. {flags}.\n"
     (out / f"report_comparison{suffix}.md").write_text(text)
     return 0
 

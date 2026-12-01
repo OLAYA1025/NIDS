@@ -88,3 +88,80 @@ def test_train_cli_missing_schedule_fails_clearly(tmp_path, capsys):
     err = capsys.readouterr().err
     assert str(missing) in err and "calendario" in err
     assert not (tmp_path / "out").exists()
+
+
+def _ps_day(seed: int, n: int = 150) -> pd.DataFrame:
+    """Día sintético; la mitad de los flujos DoS llevan super-paquetes (>1514)."""
+    from nids.config import feature_columns
+
+    rng = np.random.default_rng(seed)
+    cols = feature_columns(use_dst_port=True)
+    parts = []
+    for k, label in enumerate(["Benigno", "PortScan", "DoS"]):
+        df = pd.DataFrame(rng.normal(k * 5.0, 1.0, (n, len(cols))), columns=cols)
+        if label == "DoS":
+            df.loc[df.index % 2 == 0, "bidirectional_max_ps"] = 9000.0
+        df["bidirectional_first_seen_ms"] = np.sort(rng.integers(0, 3_600_000, size=n))
+        df["label"] = label
+        df["src_ip"] = "192.168.10.3"
+        df["dst_ip"] = "192.168.10.50"
+        parts.append(df)
+    return pd.concat(parts, ignore_index=True)
+
+
+def _run_cli(tmp_path, *extra):
+    from nids.train import main
+
+    processed = tmp_path / "processed"
+    processed.mkdir(exist_ok=True)
+    _ps_day(0).to_parquet(processed / "monday.parquet", index=False)
+    out = tmp_path / "artifacts"
+    rc = main([
+        "--processed", str(processed), "--days", "monday", "--out", str(out),
+        "--epochs", "1", "--seed", "0", "--models", "rf", "residual_mlp", *extra,
+    ])
+    assert rc == 0
+    return out
+
+
+def test_train_cli_cap_packet_size_writes_cap_files(tmp_path):
+    import json
+
+    from nids.models import load_artifact
+
+    out = _run_cli(tmp_path, "--cap-packet-size", "--use-dst-port")
+    names = {p.name for p in out.iterdir()}
+    assert {"best_dstport_cap.pt", "report_rf_dstport_cap.json",
+            "report_residual_mlp_dstport_cap.json", "report_comparison_dstport_cap.md"} <= names
+    art = load_artifact(str(out / "best_dstport_cap.pt"))
+    assert art.cap_ps is True and art.use_dst_port is True
+    rf = json.loads((out / "report_rf_dstport_cap.json").read_text())
+    assert rf["cap_packet_size"] is True
+    assert "cap_packet_size=True" in (out / "report_comparison_dstport_cap.md").read_text()
+
+
+def test_train_cli_without_cap_keeps_old_names(tmp_path):
+    from nids.models import load_artifact
+
+    out = _run_cli(tmp_path)
+    assert (out / "best.pt").exists() and (out / "report_comparison.md").exists()
+    assert not any("_cap" in p.name for p in out.iterdir())
+    assert load_artifact(str(out / "best.pt")).cap_ps is False
+    assert "cap_packet_size=False" in (out / "report_comparison.md").read_text()
+
+
+def test_report_has_parity_section(tmp_path):
+    import json
+
+    out = _run_cli(tmp_path, "--cap-packet-size")
+    rf = json.loads((out / "report_rf_cap.json").read_text())
+    sub = rf["test_sin_superpaquetes"]
+    assert {"macro_f1", "per_class", "confusion", "n"} <= set(sub)
+    # El subconjunto se calcula con el test ORIGINAL (sin tope): excluye los
+    # flujos DoS con super-paquetes aunque el tope los haya dejado en 1514.
+    assert 0 < sub["n"] < sum(sum(row) for row in rf["confusion"])
+    assert sum(sum(row) for row in sub["confusion"]) == sub["n"]
+    text = (out / "report_comparison_cap.md").read_text()
+    assert "Test sin super-paquetes (paridad con la captura en vivo)" in text
+    section = text.split("Test sin super-paquetes (paridad con la captura en vivo)")[1]
+    assert "rf" in section and "residual_mlp" in section and "recall DoS" in section

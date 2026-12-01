@@ -186,6 +186,88 @@ def test_artifact_with_dst_port_loads(tmp_path):
     assert art.predict_proba(X).shape == (len(X), N_CLASSES)
 
 
+# --- Tope de tamaño de paquete y artefacto v2 ---------------------------------
+
+
+def test_cap_packet_sizes_caps_only_ps_columns():
+    from nids.models import PS_CAP_BYTES, cap_packet_sizes
+
+    assert PS_CAP_BYTES == 1514
+    cols = feature_columns(use_dst_port=True)
+    X = np.full((3, len(cols)), 50_000.0, dtype=np.float64)
+    X[1] = 100.0
+    orig = X.copy()
+    out = cap_packet_sizes(X, cols)
+    assert out.dtype == np.float32
+    np.testing.assert_array_equal(X, orig)  # la entrada no se toca
+    for j, c in enumerate(cols):
+        if c.endswith(("_min_ps", "_mean_ps", "_max_ps")):
+            assert out[0, j] == 1514.0, c
+        elif c.endswith("_stddev_ps"):
+            assert out[0, j] == 757.0, c
+        else:
+            assert out[0, j] == 50_000.0, c
+    np.testing.assert_array_equal(out[1], 100.0)  # valores bajo el tope intactos
+    n_ps = sum(c.endswith("_ps") for c in cols)
+    assert n_ps == 12
+
+
+def test_artifact_cap_ps_roundtrip_and_applied_in_predict(tmp_path):
+    from nids.models import cap_packet_sizes
+
+    cols = feature_columns()
+    model, out, X = _trained_small_mlp(len(cols))
+    path = tmp_path / "cap.pt"
+    save_artifact(
+        str(path), model, out["scaler_mean"], out["scaler_std"], CLASSES, cols, "residual_mlp", cap_ps=True
+    )
+    assert torch.load(str(path), weights_only=True)["format_version"] == 2
+    art = load_artifact(str(path))
+    assert art.cap_ps is True
+    big = X.copy()
+    j = cols.index("bidirectional_max_ps")
+    big[:, j] = 1e9
+    with torch.no_grad():
+        Z = preprocess(cap_packet_sizes(big, cols), out["scaler_mean"], out["scaler_std"])
+        manual = torch.softmax(model(torch.from_numpy(Z)), dim=1).numpy()
+    np.testing.assert_allclose(art.predict_proba(big), manual, rtol=1e-5, atol=1e-6)
+    # Sin tope por defecto.
+    path2 = tmp_path / "nocap.pt"
+    save_artifact(str(path2), model, out["scaler_mean"], out["scaler_std"], CLASSES, cols, "residual_mlp")
+    assert load_artifact(str(path2)).cap_ps is False
+
+
+def test_load_v1_artifact_still_works(tmp_path):
+    cols = feature_columns()
+    model, out, X = _trained_small_mlp(len(cols))
+    payload = {
+        "format_version": 1,
+        "arch": "residual_mlp",
+        "model_kwargs": dict(model.init_kwargs),
+        "state_dict": {k: v.detach().cpu() for k, v in model.state_dict().items()},
+        "scaler_mean": torch.as_tensor(out["scaler_mean"]),
+        "scaler_std": torch.as_tensor(out["scaler_std"]),
+        "classes": list(CLASSES),
+        "feature_columns": list(cols),
+        "use_dst_port": False,
+    }
+    path = tmp_path / "v1.pt"
+    torch.save(payload, str(path))
+    art = load_artifact(str(path))
+    assert art.cap_ps is False
+    big = X.copy()
+    big[:, cols.index("bidirectional_max_ps")] = 1e9
+    with torch.no_grad():
+        Z = preprocess(big, out["scaler_mean"], out["scaler_std"])  # sin tope
+        manual = torch.softmax(model(torch.from_numpy(Z)), dim=1).numpy()
+    np.testing.assert_allclose(art.predict_proba(big), manual, rtol=1e-5, atol=1e-6)
+    # Versiones desconocidas se rechazan.
+    payload["format_version"] = 3
+    torch.save(payload, str(path))
+    with pytest.raises(ValueError):
+        load_artifact(str(path))
+
+
 # --- CLI ------------------------------------------------------------------------
 
 
