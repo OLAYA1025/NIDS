@@ -165,3 +165,43 @@ def test_report_has_parity_section(tmp_path):
     assert "Test sin super-paquetes (paridad con la captura en vivo)" in text
     section = text.split("Test sin super-paquetes (paridad con la captura en vivo)")[1]
     assert "rf" in section and "residual_mlp" in section and "recall DoS" in section
+
+
+def test_train_cli_augment_latency_writes_lat_files(tmp_path):
+    import json
+
+    from nids.models import load_artifact
+
+    out = _run_cli(tmp_path, "--use-dst-port", "--cap-packet-size", "--augment-latency")
+    names = {p.name for p in out.iterdir()}
+    assert {"best_dstport_cap_lat.pt", "report_rf_dstport_cap_lat.json",
+            "report_residual_mlp_dstport_cap_lat.json", "report_comparison_dstport_cap_lat.md"} <= names
+    load_artifact(str(out / "best_dstport_cap_lat.pt"))
+    rf = json.loads((out / "report_rf_dstport_cap_lat.json").read_text())
+    assert rf["augment_latency"] is True
+    assert "augment_latency=True" in (out / "report_comparison_dstport_cap_lat.md").read_text()
+
+
+def test_train_cli_without_augment_reports_false(tmp_path):
+    import json
+
+    out = _run_cli(tmp_path)
+    assert not any("_lat" in p.name for p in out.iterdir())
+    assert json.loads((out / "report_rf.json").read_text())["augment_latency"] is False
+    assert "augment_latency=False" in (out / "report_comparison.md").read_text()
+
+
+def test_train_cli_augment_latency_changes_rf_train_only(tmp_path, monkeypatch):
+    import nids.train as train_mod
+
+    calls = []
+    real = train_mod.augment_latency
+
+    def spy(X, cols, rng, *a, **k):
+        calls.append(len(X))
+        return real(X, cols, rng, *a, **k)
+
+    monkeypatch.setattr(train_mod, "augment_latency", spy)
+    _run_cli(tmp_path, "--augment-latency")
+    # RF: una sola copia aumentada; red: una por época (1 época). Mismo tamaño (train).
+    assert len(calls) == 2 and calls[0] == calls[1]

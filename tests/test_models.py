@@ -336,3 +336,148 @@ def test_cli_prints_per_class_counts(tmp_path, capsys):
     assert "train" in out and "val" in out and "test" in out
     for label in CLASSES:
         assert label in out
+
+
+# --- Aumento de latencia ----------------------------------------------------------
+
+
+def _lat_row(**values) -> np.ndarray:
+    cols = feature_columns()
+    row = np.zeros(len(cols), dtype=np.float32)
+    for k, v in values.items():
+        row[cols.index(k)] = v
+    return row
+
+
+def test_augment_latency_two_packet_flow_shifts_duration_and_piat():
+    from nids.models import augment_latency
+
+    cols = feature_columns()
+    # Escaneo SYN / RST: 1 paquete en cada sentido, respuesta casi instantánea.
+    row = _lat_row(
+        bidirectional_packets=2, src2dst_packets=1, dst2src_packets=1,
+        bidirectional_duration_ms=0.5, bidirectional_min_piat_ms=0.5,
+        bidirectional_mean_piat_ms=0.5, bidirectional_max_piat_ms=0.5,
+        bidirectional_stddev_piat_ms=0.0, bidirectional_bytes=118.0,
+    )
+    X = np.tile(row, (50, 1))
+    out = augment_latency(X, cols, np.random.default_rng(0), max_rtt_ms=300.0, p=1.0)
+    assert out.dtype == np.float32 and out is not X
+    np.testing.assert_array_equal(X, np.tile(row, (50, 1)))  # entrada intacta
+    c = {k: cols.index(k) for k in cols}
+    r = out[:, c["bidirectional_duration_ms"]] - 0.5
+    assert (r >= 0.1 - 1e-4).all() and (r <= 300.0 + 1e-3).all()
+    assert len(np.unique(r)) > 1  # cada fila su propio retardo
+    np.testing.assert_allclose(out[:, c["bidirectional_min_piat_ms"]], r, rtol=1e-5)
+    np.testing.assert_allclose(out[:, c["bidirectional_max_piat_ms"]], np.maximum(0.5, r), rtol=1e-5)
+    np.testing.assert_allclose(out[:, c["bidirectional_mean_piat_ms"]], 0.5 + r, rtol=1e-5)
+    assert (out[:, c["bidirectional_stddev_piat_ms"]] == 0).all()
+    # src2dst solo tiene 1 paquete: su duración no cambia.
+    assert (out[:, c["src2dst_duration_ms"]] == 0).all()
+    untouched = [j for k, j in c.items() if k not in {
+        "bidirectional_duration_ms", "bidirectional_min_piat_ms", "bidirectional_mean_piat_ms",
+        "bidirectional_max_piat_ms", "bidirectional_stddev_piat_ms"}]
+    np.testing.assert_array_equal(out[:, untouched], X[:, untouched])
+
+
+def test_augment_latency_shifts_src2dst_duration_when_two_or_more_packets():
+    from nids.models import augment_latency
+
+    cols = feature_columns()
+    row = _lat_row(bidirectional_packets=5, src2dst_packets=3, dst2src_packets=2,
+                   bidirectional_duration_ms=10.0, src2dst_duration_ms=8.0,
+                   bidirectional_min_piat_ms=1.0, bidirectional_max_piat_ms=4.0,
+                   bidirectional_stddev_piat_ms=1.5)
+    out = augment_latency(row[None, :], cols, np.random.default_rng(1), p=1.0)[0]
+    r = out[cols.index("bidirectional_duration_ms")] - 10.0
+    assert out[cols.index("src2dst_duration_ms")] == pytest.approx(8.0 + r, rel=1e-5)
+    assert out[cols.index("bidirectional_mean_piat_ms")] == pytest.approx((10.0 + r) / 4, rel=1e-5)
+    # Con más de 2 paquetes min y stddev no cambian.
+    assert out[cols.index("bidirectional_min_piat_ms")] == 1.0
+    assert out[cols.index("bidirectional_stddev_piat_ms")] == 1.5
+
+
+def test_augment_latency_leaves_unanswered_and_unselected_rows():
+    from nids.models import augment_latency
+
+    cols = feature_columns()
+    answered = _lat_row(bidirectional_packets=2, src2dst_packets=1, dst2src_packets=1,
+                        bidirectional_duration_ms=0.5)
+    unanswered = _lat_row(bidirectional_packets=3, src2dst_packets=3, dst2src_packets=0,
+                          bidirectional_duration_ms=2000.0, src2dst_duration_ms=2000.0)
+    X = np.vstack([unanswered] * 20)
+    out = augment_latency(X, cols, np.random.default_rng(0), p=1.0)
+    np.testing.assert_array_equal(out, X)
+    # p=0: nada elegido.
+    X2 = np.vstack([answered] * 20)
+    np.testing.assert_array_equal(augment_latency(X2, cols, np.random.default_rng(0), p=0.0), X2)
+    # p=0.5: unas filas cambian y otras quedan idénticas.
+    X3 = np.vstack([answered] * 200)
+    out3 = augment_latency(X3, cols, np.random.default_rng(0), p=0.5)
+    changed = (out3 != X3).any(axis=1)
+    assert 50 < changed.sum() < 150
+    np.testing.assert_array_equal(out3[~changed], X3[~changed])
+
+
+def test_augment_latency_never_negative_or_nan():
+    from nids.models import augment_latency
+
+    cols = feature_columns()
+    rng = np.random.default_rng(0)
+    X = np.abs(rng.normal(0, 50, (500, len(cols)))).astype(np.float32)
+    for k in ("bidirectional_packets", "src2dst_packets", "dst2src_packets"):
+        X[:, cols.index(k)] = rng.integers(0, 4, 500)
+    X[:5] = 0.0  # flujos vacíos (0 paquetes)
+    X[5:10, cols.index("src2dst_packets")] = 1
+    X[5:10, cols.index("dst2src_packets")] = 0
+    X[5:10, cols.index("bidirectional_packets")] = 1  # un solo paquete, sin respuesta
+    out = augment_latency(X, cols, np.random.default_rng(1), p=1.0)
+    assert np.isfinite(out).all()
+    assert (out >= 0).all()
+    np.testing.assert_array_equal(out[:10], X[:10])
+
+
+def test_augment_latency_missing_column_raises():
+    from nids.models import augment_latency
+
+    cols = [c for c in feature_columns() if c != "bidirectional_max_piat_ms"]
+    with pytest.raises(ValueError, match="bidirectional_max_piat_ms"):
+        augment_latency(np.zeros((3, len(cols)), dtype=np.float32), cols, np.random.default_rng(0))
+
+
+def test_train_model_with_augment_is_reproducible():
+    X, y = _toy(n_features=8)
+    seen: list[np.ndarray] = []
+
+    def aug(Xr, rng):
+        seen.append(rng.random(3))
+        return Xr + rng.normal(0, 0.1, Xr.shape).astype(np.float32)
+
+    def run():
+        torch.manual_seed(0)
+        model = ResidualMLP(8, N_CLASSES, width=16, n_blocks=1)
+        out = train_model(model, X, y, X, y, epochs=3, batch_size=64, patience=10, seed=7, augment=aug)
+        return model, out
+
+    m1, o1 = run()
+    first = list(seen)
+    seen.clear()
+    m2, o2 = run()
+    assert len(first) == 3  # una vez por época
+    # Generador sembrado con seed + época: distinto cada época, igual entre ejecuciones.
+    for e, draw in enumerate(first, start=1):
+        np.testing.assert_array_equal(draw, np.random.default_rng(7 + e).random(3))
+        np.testing.assert_array_equal(draw, seen[e - 1])
+    for k in m1.state_dict():
+        assert torch.equal(m1.state_dict()[k], m2.state_dict()[k])
+    # El escalador se calcula con el train SIN aumentar.
+    from nids.models import fit_scaler
+
+    mean, std = fit_scaler(X)
+    np.testing.assert_array_equal(o1["scaler_mean"], mean)
+    np.testing.assert_array_equal(o1["scaler_std"], std)
+    # Sin aumento sigue dando lo mismo que antes y difiere del aumentado.
+    torch.manual_seed(0)
+    m3 = ResidualMLP(8, N_CLASSES, width=16, n_blocks=1)
+    train_model(m3, X, y, X, y, epochs=3, batch_size=64, patience=10, seed=7)
+    assert any(not torch.equal(m1.state_dict()[k], m3.state_dict()[k]) for k in m1.state_dict())

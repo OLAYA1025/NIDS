@@ -13,6 +13,7 @@ Todos se comparan con `nids.evaluate`.
 from __future__ import annotations
 
 import copy
+from collections.abc import Callable
 from dataclasses import dataclass
 
 import numpy as np
@@ -110,6 +111,69 @@ def cap_packet_sizes(X: np.ndarray, feature_columns) -> np.ndarray:
             np.minimum(out[:, j], PS_CAP_BYTES, out=out[:, j])
         elif c.endswith("_stddev_ps"):
             np.minimum(out[:, j], PS_STDDEV_CAP, out=out[:, j])
+    return out
+
+
+# Aumento de latencia: retardo de ida y vuelta (RTT) simulado, en ms.
+LAT_MIN_RTT_MS = 0.1
+_LAT_COLUMNS = (
+    "bidirectional_packets",
+    "src2dst_packets",
+    "dst2src_packets",
+    "bidirectional_duration_ms",
+    "src2dst_duration_ms",
+    "bidirectional_min_piat_ms",
+    "bidirectional_mean_piat_ms",
+    "bidirectional_stddev_piat_ms",
+    "bidirectional_max_piat_ms",
+)
+
+
+def augment_latency(
+    X: np.ndarray,
+    feature_columns,
+    rng: np.random.Generator,
+    max_rtt_ms: float = 300.0,
+    p: float = 0.5,
+) -> np.ndarray:
+    """Copia float32 de `X` con un retardo de red simulado en algunos flujos.
+
+    "Aumento de datos" (data augmentation) es modificar los ejemplos de
+    entrenamiento para que el modelo vea variantes que no están en el dataset.
+    En CIC-IDS2017 las víctimas responden en ~0 ms; un móvil por Wi-Fi tarda
+    100-240 ms. Aquí cada fila se elige con probabilidad `p` y, si el flujo
+    tiene respuesta (al menos un paquete en cada sentido), se sortea un RTT `r`
+    log-uniforme en [0.1, max_rtt_ms] ms y se ajustan solo las features de
+    tiempo: duración bidireccional (+r), duración src2dst (+r si tiene 2 o más
+    paquetes), max/mean del tiempo entre paquetes y, en flujos de 2 paquetes,
+    min=r y stddev=0. El resto de columnas no cambia. Solo para el train.
+    """
+    cols = list(feature_columns)
+    missing = [c for c in _LAT_COLUMNS if c not in cols]
+    if missing:
+        raise ValueError(f"faltan columnas para el aumento de latencia: {missing}")
+    j = {c: cols.index(c) for c in _LAT_COLUMNS}
+    out = np.array(X, dtype=np.float32, copy=True)
+    n = len(out)
+    chosen = rng.random(n) < p
+    r_all = np.exp(rng.uniform(np.log(LAT_MIN_RTT_MS), np.log(max_rtt_ms), size=n)).astype(np.float32)
+    s2d = out[:, j["src2dst_packets"]]
+    d2s = out[:, j["dst2src_packets"]]
+    rows = np.flatnonzero(chosen & (s2d >= 1) & (d2s >= 1))
+    if len(rows) == 0:
+        return out
+    r = r_all[rows]
+    bp = out[rows, j["bidirectional_packets"]]
+
+    dur = out[rows, j["bidirectional_duration_ms"]] + r
+    out[rows, j["bidirectional_duration_ms"]] = dur
+    s2d_rows = rows[s2d[rows] >= 2]
+    out[s2d_rows, j["src2dst_duration_ms"]] += r_all[s2d_rows]
+    out[rows, j["bidirectional_max_piat_ms"]] = np.maximum(out[rows, j["bidirectional_max_piat_ms"]], r)
+    out[rows, j["bidirectional_mean_piat_ms"]] = dur / np.maximum(bp - 1, 1)
+    two = rows[bp == 2]
+    out[two, j["bidirectional_min_piat_ms"]] = r_all[two]
+    out[two, j["bidirectional_stddev_piat_ms"]] = 0.0
     return out
 
 
@@ -228,6 +292,7 @@ def train_model(
     batch_size: int = 1024,
     patience: int = 5,
     seed: int = 0,
+    augment: Callable[[np.ndarray, np.random.Generator], np.ndarray] | None = None,
 ) -> dict:
     """Entrena `model` y lo deja con los pesos de la mejor época.
 
@@ -238,6 +303,10 @@ def train_model(
       validación; si no mejora en `patience` épocas seguidas se para, y se
       restauran los pesos de la mejor época.
 
+    - Si hay `augment`, al empezar cada época se aplica al train crudo con
+      `np.random.default_rng(seed + época)` y se preprocesa con la media/
+      desviación del train SIN aumentar. La validación nunca se aumenta.
+
     `y_*` son índices de `config.CLASSES`.
     """
     torch.manual_seed(seed)
@@ -245,17 +314,21 @@ def train_model(
     names = np.array(_class_names(n_classes))
 
     mean, std = fit_scaler(X_train)
-    Z_train = preprocess(X_train, mean, std)
     Z_val = preprocess(X_val, mean, std)
     y_train = np.asarray(y_train, dtype=np.int64)
     y_val = np.asarray(y_val, dtype=np.int64)
+    y_train_t = torch.from_numpy(y_train)
+    shuffle_gen = torch.Generator().manual_seed(seed)
 
-    loader = DataLoader(
-        TensorDataset(torch.from_numpy(Z_train), torch.from_numpy(y_train)),
-        batch_size=batch_size,
-        shuffle=True,
-        generator=torch.Generator().manual_seed(seed),
-    )
+    def make_loader(Z: np.ndarray) -> DataLoader:
+        return DataLoader(
+            TensorDataset(torch.from_numpy(Z), y_train_t),
+            batch_size=batch_size,
+            shuffle=True,
+            generator=shuffle_gen,
+        )
+
+    loader = None if augment is not None else make_loader(preprocess(X_train, mean, std))
     loss_fn = nn.CrossEntropyLoss(weight=torch.from_numpy(class_weights(y_train, n_classes)))
     opt = torch.optim.AdamW(model.parameters(), lr=lr, weight_decay=1e-4)
 
@@ -263,6 +336,13 @@ def train_model(
     history: list[dict] = []
     stale = 0
     for epoch in range(1, epochs + 1):
+        if augment is not None:
+            loader = None  # libera la copia aumentada de la época anterior
+            X_aug = augment(X_train, np.random.default_rng(seed + epoch))
+            Z_aug = preprocess(X_aug, mean, std)
+            del X_aug
+            loader = make_loader(Z_aug)
+            del Z_aug
         model.train()
         total, seen = 0.0, 0
         for xb, yb in loader:

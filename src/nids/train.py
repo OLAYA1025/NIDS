@@ -34,6 +34,7 @@ from nids.models import (
     ARCHS,
     PS_CAP_BYTES,
     Artifact,
+    augment_latency,
     cap_packet_sizes,
     save_artifact,
     train_model,
@@ -159,6 +160,11 @@ def _parser() -> argparse.ArgumentParser:
         action="store_true",
         help=f"topar las features de tamaño de paquete a {PS_CAP_BYTES} bytes (paridad con la captura en vivo)",
     )
+    p.add_argument(
+        "--augment-latency",
+        action="store_true",
+        help="aumento de datos: simular un retardo de red aleatorio en el train (nunca val/test)",
+    )
     return p
 
 
@@ -183,7 +189,11 @@ def main(argv: Sequence[str] | None = None) -> int:
         )
         return 1
 
-    suffix = ("_dstport" if args.use_dst_port else "") + ("_cap" if args.cap_packet_size else "")
+    suffix = (
+        ("_dstport" if args.use_dst_port else "")
+        + ("_cap" if args.cap_packet_size else "")
+        + ("_lat" if args.augment_latency else "")
+    )
     out = Path(args.out)
     out.mkdir(parents=True, exist_ok=True)
 
@@ -208,6 +218,8 @@ def main(argv: Sequence[str] | None = None) -> int:
     cols = feature_columns(args.use_dst_port)
     if args.cap_packet_size:  # mismo tope para todos los modelos, RF incluido
         X_tr, X_va, X_te = (cap_packet_sizes(X, cols) for X in (X_tr, X_va, X_te))
+    # El aumento va después del tope y solo sobre el train.
+    augment = (lambda X, rng: augment_latency(X, cols, rng)) if args.augment_latency else None
 
     results: dict[str, dict] = {}
     val_f1: dict[str, float] = {}
@@ -217,13 +229,16 @@ def main(argv: Sequence[str] | None = None) -> int:
         print(f"entrenando {name}...")
         extra: dict = {}
         if name == "rf":
-            rf = train_random_forest(X_tr, names[y_tr], random_state=args.seed)
+            # Una sola copia aumentada (sustituye al train: mismo tamaño).
+            X_rf = augment(X_tr, np.random.default_rng(args.seed)) if augment is not None else X_tr
+            rf = train_random_forest(X_rf, names[y_tr], random_state=args.seed)
+            del X_rf
             val_f1[name] = evaluate(names[y_va], rf.predict(X_va), CLASSES)["macro_f1"] if len(X_va) else 0.0
             pred_te = rf.predict(X_te) if len(X_te) else np.array([], dtype=str)
         else:
             torch.manual_seed(args.seed)
             model = ARCHS[name](X_tr.shape[1], len(CLASSES))
-            fit = train_model(model, X_tr, y_tr, X_va, y_va, epochs=args.epochs, seed=args.seed)
+            fit = train_model(model, X_tr, y_tr, X_va, y_va, epochs=args.epochs, seed=args.seed, augment=augment)
             val_f1[name] = fit["best_macro_f1"]
             extra = {"best_epoch": fit["best_epoch"], "history": fit["history"]}
             # X_* ya están topados si hace falta: cap_ps=False evita topar dos veces.
@@ -242,6 +257,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             "model": name,
             "use_dst_port": args.use_dst_port,
             "cap_packet_size": args.cap_packet_size,
+            "augment_latency": args.augment_latency,
             "val_macro_f1": val_f1[name],
             **extra,
             **res,
@@ -253,7 +269,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     if results:
         text += "\n" + format_parity_section(results)
     text += "\n"
-    flags = f"use_dst_port={args.use_dst_port}, cap_packet_size={args.cap_packet_size}"
+    flags = f"use_dst_port={args.use_dst_port}, cap_packet_size={args.cap_packet_size}, augment_latency={args.augment_latency}"
     if best_name is not None:
         model, mean, std = best_payload
         best_path = out / f"best{suffix}.pt"
