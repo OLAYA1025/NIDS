@@ -1,0 +1,218 @@
+{
+  "data/attack_schedule.yaml": {
+    "mtime": 1796265205.7903626,
+    "seen": 1796265484.8478074,
+    "ast_hash": "772fb8c6d640038214bccec5536e6dbd",
+    "semantic_hash": "772fb8c6d640038214bccec5536e6dbd"
+  },
+  "pyproject.toml": {
+    "mtime": 1796265205.7922838,
+    "seen": 1796265484.8478131,
+    "ast_hash": "157f7da214b86096cd5cf5b8aa7de84d",
+    "semantic_hash": "157f7da214b86096cd5cf5b8aa7de84d"
+  },
+  "scripts/attacker-ns.sh": {
+    "mtime": 1796265205.792372,
+    "seen": 1796265484.8478155,
+    "ast_hash": "85ad77df435fb7d1a9498fbda08ecaaf",
+    "semantic_hash": "85ad77df435fb7d1a9498fbda08ecaaf"
+  },
+  "scripts/net-down.sh": {
+    "mtime": 1796265205.7925518,
+    "seen": 1796265484.847817,
+    "ast_hash": "b2054e21d615e9dab1f2349662045503",
+    "semantic_hash": "b2054e21d615e9dab1f2349662045503"
+  },
+  "scripts/net-up.sh": {
+    "mtime": 1796265205.792708,
+    "seen": 1796265484.847818,
+    "ast_hash": "d153e00e5766edf8af434cd65f1a735b",
+    "semantic_hash": "d153e00e5766edf8af434cd65f1a735b"
+  },
+  "src/nids/__init__.py": {
+    "mtime": 1796265205.793034,
+    "seen": 1796265484.847819,
+    "ast_hash": "a67654cc4a0903ed112ef51f080c296b",
+    "semantic_hash": "a67654cc4a0903ed112ef51f080c296b"
+  },
+  "src/nids/aggregate.py": {
+    "mtime": 1796265205.7931244,
+    "seen": 1796265484.8478203,
+    "ast_hash": "d65336ee90b5583ce94860b6d1f7d024",
+    "semantic_hash": "d65336ee90b5583ce94860b6d1f7d024"
+  },
+  "src/nids/alerts.py": {
+    "mtime": 1796265205.7931838,
+    "seen": 1796265484.847821,
+    "ast_hash": "d3a17563bcf25ce7fedc7f894434f50b",
+    "semantic_hash": "d3a17563bcf25ce7fedc7f894434f50b"
+  },
+  "src/nids/config.py": {
+    "mtime": 1796265205.7933176,
+    "seen": 1796265484.8478222,
+    "ast_hash": "50b7e05f9beee7185a2f6958e9d52bf6",
+    "semantic_hash": "50b7e05f9beee7185a2f6958e9d52bf6"
+  },
+  "src/nids/dataset.py": {
+    "mtime": 1796265205.7937243,
+    "seen": 1796265484.8478231,
+    "ast_hash": "56446f4fc5c3b651d060b5d18b0e6d47",
+    "semantic_hash": "56446f4fc5c3b651d060b5d18b0e6d47"
+  },
+  "src/nids/evaluate.py": {
+    "mtime": 1796265205.794095,
+    "seen": 1796265484.8478239,
+    "ast_hash": "b204a481a5cadeb072d7116a3a8fd1d4",
+    "semantic_hash": "b204a481a5cadeb072d7116a3a8fd1d4"
+  },
+  "src/nids/features.py": {
+    "mtime": 1796265205.7943304,
+    "seen": 1796265484.847825,
+    "ast_hash": "9a478a69ef19143085cf124e7d3e2e56",
+    "semantic_hash": "9a478a69ef19143085cf124e7d3e2e56"
+  },
+  "src/nids/labeling.py": {
+    "mtime": 1796265205.794489,
+    "seen": 1796265484.8478262,
+    "ast_hash": "1f6c7015eac23277e66899353c8e4fa8",
+    "semantic_hash": "1f6c7015eac23277e66899353c8e4fa8"
+  },
+  "src/nids/live.py": {
+    "mtime": 1796265205.794595,
+    "seen": 1796265484.847827,
+    "ast_hash": "e51fb966aaf561fa8503f1b8191afb18",
+    "semantic_hash": "e51fb966aaf561fa8503f1b8191afb18"
+  },
+  "src/nids/models.py": {
+    "mtime": 1796265205.7947056,
+    "seen": 1796265484.847828,
+    "ast_hash": "3a95fe8b8f951a96dd15ff63442324b9",
+    "semantic_hash": "3a95fe8b8f951a96dd15ff63442324b9"
+  },
+  "src/nids/train.py": {
+    "mtime": 1796265205.7949755,
+    "seen": 1796265484.847829,
+    "ast_hash": "68bdab0303bfba732ca55ed4abe563e9",
+    "semantic_hash": "68bdab0303bfba732ca55ed4abe563e9"
+  },
+  "tests/conftest.py": {
+    "mtime": 1796265205.7950575,
+    "seen": 1796265484.84783,
+    "ast_hash": "9dd283ef76742e70ad17abf935f179d1",
+    "semantic_hash": "9dd283ef76742e70ad17abf935f179d1"
+  },
+  "tests/test_aggregate.py": {
+    "mtime": 1796265205.7953005,
+    "seen": 1796265484.8478308,
+    "ast_hash": "62a6eee187b04022e7f96bd118597e52",
+    "semantic_hash": "62a6eee187b04022e7f96bd118597e52"
+  },
+  "tests/test_config.py": {
+    "mtime": 1796265205.7953863,
+    "seen": 1796265484.8478317,
+    "ast_hash": "d45117276898349890a36452c5a1e996",
+    "semantic_hash": "d45117276898349890a36452c5a1e996"
+  },
+  "tests/test_dataset.py": {
+    "mtime": 1796265205.7955546,
+    "seen": 1796265484.8478327,
+    "ast_hash": "8147aa699cae59412426ac0b1c5bc033",
+    "semantic_hash": "8147aa699cae59412426ac0b1c5bc033"
+  },
+  "tests/test_evaluate.py": {
+    "mtime": 1796265205.795713,
+    "seen": 1796265484.8478336,
+    "ast_hash": "b175ad9fd29a5433b35fab3adbc59644",
+    "semantic_hash": "b175ad9fd29a5433b35fab3adbc59644"
+  },
+  "tests/test_features.py": {
+    "mtime": 1796265205.7958336,
+    "seen": 1796265484.8478346,
+    "ast_hash": "084f5f1e2cfe0df33ef570af184cbea7",
+    "semantic_hash": "084f5f1e2cfe0df33ef570af184cbea7"
+  },
+  "tests/test_labeling.py": {
+    "mtime": 1796265205.7959764,
+    "seen": 1796265484.847836,
+    "ast_hash": "fdb631fb5db651775c732c0aa7ab61dc",
+    "semantic_hash": "fdb631fb5db651775c732c0aa7ab61dc"
+  },
+  "tests/test_live.py": {
+    "mtime": 1796265205.7960835,
+    "seen": 1796265484.847837,
+    "ast_hash": "5ae8569b1983649726a21646506b607b",
+    "semantic_hash": "5ae8569b1983649726a21646506b607b"
+  },
+  "tests/test_models.py": {
+    "mtime": 1796265205.7961574,
+    "seen": 1796265484.847838,
+    "ast_hash": "c00779d49c0a3fd9c149752621b133da",
+    "semantic_hash": "c00779d49c0a3fd9c149752621b133da"
+  },
+  "tests/test_net_scripts.py": {
+    "mtime": 1796265205.796322,
+    "seen": 1796265484.8478386,
+    "ast_hash": "704662037e69ac8d7c7970712d72598a",
+    "semantic_hash": "704662037e69ac8d7c7970712d72598a"
+  },
+  "tests/test_train.py": {
+    "mtime": 1796265205.7964551,
+    "seen": 1796265484.8478398,
+    "ast_hash": "1379eb7bc6c3194b891e843bb7349cc4",
+    "semantic_hash": "1379eb7bc6c3194b891e843bb7349cc4"
+  },
+  "AGENTS.md": {
+    "mtime": 1796265205.7901704,
+    "seen": 1796265484.8478405,
+    "ast_hash": "ba0bbcb4d5b8fbe4cf0645e5c7f9818c",
+    "semantic_hash": "ba0bbcb4d5b8fbe4cf0645e5c7f9818c"
+  },
+  "README.md": {
+    "mtime": 1796265205.7902951,
+    "seen": 1796265484.8478415,
+    "ast_hash": "765f8b96bfca24024016e14aba288565",
+    "semantic_hash": "765f8b96bfca24024016e14aba288565"
+  },
+  "docs/dataset-howto.md": {
+    "mtime": 1796265205.7907214,
+    "seen": 1796265484.8478422,
+    "ast_hash": "9cab1f6023f001d5b5dac9263ccce97d",
+    "semantic_hash": "9cab1f6023f001d5b5dac9263ccce97d"
+  },
+  "docs/references/cic-ids2017-schedule-notes.md": {
+    "mtime": 1796265205.7907214,
+    "seen": 1796265484.8478434,
+    "ast_hash": "2882739e75af0818f7ed2eda3b2c9af9",
+    "semantic_hash": "2882739e75af0818f7ed2eda3b2c9af9"
+  },
+  "docs/runbook-live-validation.md": {
+    "mtime": 1796265205.7912076,
+    "seen": 1796265484.8478444,
+    "ast_hash": "7917ff15220f2c7b2061bc66cd6a3f0a",
+    "semantic_hash": "7917ff15220f2c7b2061bc66cd6a3f0a"
+  },
+  "docs/superpowers/plans/2026-11-30-nids-phase1.md": {
+    "mtime": 1796076632.2032645,
+    "seen": 1796265484.847845,
+    "ast_hash": "718bdf9a3baa84812b86a3ff88dc5e0d",
+    "semantic_hash": "718bdf9a3baa84812b86a3ff88dc5e0d"
+  },
+  "docs/superpowers/plans/2026-12-01-nids-phase1b.md": {
+    "mtime": 1796265205.7912893,
+    "seen": 1796265484.8478465,
+    "ast_hash": "aec30492098e2d5d34a52de1a5fef8ab",
+    "semantic_hash": "aec30492098e2d5d34a52de1a5fef8ab"
+  },
+  "docs/superpowers/plans/2026-12-02-nids-phase1c.md": {
+    "mtime": 1796265205.791733,
+    "seen": 1796265484.8478475,
+    "ast_hash": "b931c4393acba1c77388bd35ba73e100",
+    "semantic_hash": "b931c4393acba1c77388bd35ba73e100"
+  },
+  "docs/superpowers/specs/2026-11-30-nids-capture-and-model-design.md": {
+    "mtime": 1796265205.7920372,
+    "seen": 1796265484.8478484,
+    "ast_hash": "ce7a2be7f763dc6e20ccf2c507d6875e",
+    "semantic_hash": "ce7a2be7f763dc6e20ccf2c507d6875e"
+  }
+}
