@@ -55,10 +55,12 @@ uv run pytest tests/test_features.py -v   # un módulo
 uv run python -m nids.dataset build --day tuesday
 uv run python -m nids.train                       # -> artifacts/best.pt
 uv run python -m nids.train --cap-packet-size     # -> artifacts/best_cap.pt (tope de 1514 B)
-sudo .venv/bin/python -m nids.live --source br-nids --model artifacts/best_cap.pt --alerts alerts.jsonl   # (captura: necesita root; solo lo ejecuta el usuario)
-uv run python -m nids.live --source ~/movil.pcap --model artifacts/best_cap.pt --alerts /tmp/movil-alerts.jsonl   # falsos positivos: 0 alertas agregadas
+uv run python -m nids.train --cap-packet-size --augment-latency   # -> artifacts/best_cap_lat.pt (+ retraso simulado 0,1-300 ms en train)
+sudo .venv/bin/python -m nids.live --source br-nids --model artifacts/best_cap_lat.pt --alerts alerts.jsonl   # (captura: necesita root; solo lo ejecuta el usuario)
+uv run python -m nids.live --source ~/movil.pcap --model artifacts/best_cap_lat.pt --alerts /tmp/movil-alerts.jsonl   # falsos positivos: 0 alertas agregadas
 # nids.live: alerts.jsonl = agregadas; detalle en alerts.flows.jsonl y alerts.lowconf.jsonl; --agg-window 60 --agg-min-flows 20
-# modelo recomendado en vivo: artifacts/best_cap.pt; alternativa sin tope: artifacts/best.pt
+# FuerzaBruta tiene ajuste propio (120 s / 10 flujos, por origen y destino): --agg-class FuerzaBruta=120:10; --agg-window/--agg-min-flows no le afectan
+# modelo recomendado en vivo: artifacts/best_cap_lat.pt; alternativa anterior: artifacts/best_cap.pt
 sudo scripts/net-up.sh --dry-run --pass <clave>   # solo lo ejecuta el usuario
 ```
 

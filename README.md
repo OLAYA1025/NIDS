@@ -12,23 +12,29 @@ uv run pytest -v
 ## Guías
 
 1. **Preparar el dataset**: [docs/dataset-howto.md](docs/dataset-howto.md). Descarga de los PCAP de CIC-IDS2017 y construcción de cada día con `uv run python -m nids.dataset build --day <día>`.
-2. **Entrenar**: con los días ya construidos, entrena con y sin tope de tamaño de paquete:
+2. **Entrenar**: con los días ya construidos, entrena el modelo recomendado:
+
+   ```bash
+   uv run python -m nids.train --cap-packet-size --augment-latency
+   ```
+
+   Deja `best_cap_lat.pt` y `report_comparison_cap_lat.md` en `artifacts/`. `--augment-latency` es un *aumento de datos* (modificar los ejemplos de entrenamiento para que el modelo vea variantes que el dataset no tiene): suma a los flujos un retraso de red simulado al azar, de 0,1 a 300 ms, para que el modelo detecte también ataques contra equipos que tardan en contestar, como un móvil por Wi-Fi. Para comparar, las variantes anteriores son:
 
    ```bash
    uv run python -m nids.train
    uv run python -m nids.train --cap-packet-size
    ```
 
-   El dataset tiene "super-paquetes" (varios paquetes unidos por la tarjeta de red al grabar, de más de 1514 bytes) que en vivo no aparecen. `--cap-packet-size` limita las medidas de tamaño de paquete a 1514 bytes para que el modelo no dependa de ellos. El primero deja `best.pt` y `report_comparison.md` en `artifacts/`; el segundo, `best_cap.pt` y `report_comparison_cap.md`. Para elegir, compara en los dos informes la tabla "Test sin super-paquetes (paridad con la captura en vivo)" y la de "Recall por herramienta de ataque". La separación entre entrenamiento y prueba es por tiempo y por herramienta de ataque, según `data/attack_schedule.yaml` (`--schedule` para otra ruta). Si falta memoria, añade `--max-rows-per-class 300000`. Más detalles en la guía del dataset, apartado "Entrenar".
+   El dataset tiene "super-paquetes" (varios paquetes unidos por la tarjeta de red al grabar, de más de 1514 bytes) que en vivo no aparecen. `--cap-packet-size` limita las medidas de tamaño de paquete a 1514 bytes para que el modelo no dependa de ellos. El primero deja `best.pt` y `report_comparison.md` en `artifacts/`; el segundo, `best_cap.pt` y `report_comparison_cap.md`. Para comparar variantes, mira en los informes la tabla "Test sin super-paquetes (paridad con la captura en vivo)" y la de "Recall por herramienta de ataque". La separación entre entrenamiento y prueba es por tiempo y por herramienta de ataque, según `data/attack_schedule.yaml` (`--schedule` para otra ruta). Si falta memoria, añade `--max-rows-per-class 300000`. Más detalles en la guía del dataset, apartado "Entrenar".
 3. **Validar en vivo**: [docs/runbook-live-validation.md](docs/runbook-live-validation.md). Levantar la red, abrir ufw a la LAN del laboratorio, lanzar ataques de prueba contra el propio PC y medir alertas y falsas alarmas, también de forma reproducible con la grabación `movil.pcap`.
 
-   El modelo recomendado en vivo es `best_cap.pt` (tras la calibración con datos reales; la alerta agregada salta con 20 flujos de la misma clase en 60 segundos):
+   El modelo recomendado en vivo es `best_cap_lat.pt` (tras la calibración con datos reales). La alerta agregada salta con 20 flujos de la misma clase en 60 segundos; la fuerza bruta, con 10 flujos en 120 segundos contra el mismo equipo (se cambia con `--agg-class FuerzaBruta=VENTANA:FLUJOS`). El atacante de cada alerta es el cliente de la conexión (el extremo con puerto efímero, 32768 o más):
 
    ```bash
-   sudo .venv/bin/python -m nids.live --source br-nids --model artifacts/best_cap.pt --alerts alerts.jsonl
+   sudo .venv/bin/python -m nids.live --source br-nids --model artifacts/best_cap_lat.pt --alerts alerts.jsonl
    ```
 
-   La alternativa sin tope de tamaño es `--model artifacts/best.pt`.
+   La alternativa anterior es `--model artifacts/best_cap.pt`; detecta peor los escaneos contra equipos lentos (ver "Resultados de calibración" en la guía de validación).
 
 ## Seguridad
 

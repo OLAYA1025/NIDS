@@ -90,7 +90,13 @@ Si una clase sale con 0 flujos:
 
 ## 5. Entrenar
 
-Con los cuatro días construidos, entrena dos veces, una sin tope de tamaño de paquete y otra con él:
+Con los cuatro días construidos, entrena el modelo recomendado:
+
+```bash
+uv run python -m nids.train --cap-packet-size --augment-latency
+```
+
+Para comparar, puedes entrenar también las variantes anteriores, sin tope de tamaño de paquete y con él pero sin retraso simulado:
 
 ```bash
 uv run python -m nids.train
@@ -101,24 +107,25 @@ Sin `--days`, se usan los cuatro días (`monday tuesday wednesday friday`). El e
 
 **Qué son los super-paquetes y por qué dos entrenamientos.** Una parte de CIC-IDS2017 se grabó con la tarjeta de red juntando varios paquetes en uno (los *offloads* del requisito 4 de [la guía de validación en vivo](runbook-live-validation.md)). Por eso el dataset tiene "super-paquetes" de más de 1514 bytes, el tamaño máximo de un paquete Ethernet normal: aparecen en el 85 % de los flujos DoS, el 99 % de los DDoS y el 12 % de los benignos. En vivo los offloads están apagados y esos paquetes no aparecen nunca. Un modelo podría aprender "paquete enorme = DoS" y luego fallar en vivo. Con `--cap-packet-size`, las *features* (las medidas de cada flujo que recibe el modelo) de tamaño de paquete se limitan a 1514 bytes (la desviación típica, a 757) antes de entrenar, y el modelo guardado aplica el mismo límite en vivo.
 
+**Qué hace `--augment-latency`.** En CIC-IDS2017 las víctimas estaban por cable y contestaban en unos 0 ms; un móvil por Wi-Fi tarda de 100 a 240 ms. Sin esta opción el modelo aprendió "escaneo = flujo instantáneo" y no veía un escaneo contra el móvil. Con ella, en cada *época* (cada pasada completa por los datos de entrenamiento) se elige al azar más o menos la mitad de los flujos que tienen respuesta y se les suma un retraso simulado de 0,1 a 300 ms: se alargan la duración y los tiempos entre paquetes, y el resto de medidas no cambia. Es un *aumento de datos* (*data augmentation*, modificar los ejemplos de entrenamiento para que el modelo vea variantes que el dataset no tiene), aplicado como *aleatorización de dominio* (variar al azar lo que cambia entre el dataset y la red real). Solo se aplica al train; la validación y el test se quedan como están. Los resultados están en "Resultados de calibración" de [la guía de validación en vivo](runbook-live-validation.md).
+
 Al empezar imprime dos tablas con cuántos flujos hay en train, validación y test: una por clase y otra por herramienta de ataque. Revísalas: cada clase y cada herramienta deberían tener flujos en las tres columnas. La **validación** es una parte del train, separada por tiempo, que sirve para elegir el mejor modelo sin mirar el test.
 
 Si el entrenamiento se queda sin memoria (el PC se vuelve muy lento o el proceso muere con `Killed`), lo primero es limitar las filas por clase del train:
 
 ```bash
-uv run python -m nids.train --max-rows-per-class 300000
-uv run python -m nids.train --max-rows-per-class 300000 --cap-packet-size
+uv run python -m nids.train --max-rows-per-class 300000 --cap-packet-size --augment-latency
 ```
 
 Esto toma como mucho 300 000 flujos de cada clase para entrenar (elegidos al azar con semilla fija). El test no se recorta, así que las métricas siguen midiéndose sobre todos los datos de prueba.
 
 Los resultados quedan en `artifacts/`. Cada entrenamiento sobrescribe los ficheros de su variante:
 
-| Sin tope | Con `--cap-packet-size` | Qué es |
-|---|---|---|
-| `report_comparison.md` | `report_comparison_cap.md` | Informe con la comparación de modelos |
-| `report_<modelo>.json` | `report_<modelo>_cap.json` | Métricas detalladas de cada modelo |
-| `best.pt` | `best_cap.pt` | La mejor red, lista para `nids.live` |
+| Sin tope | Con `--cap-packet-size` | Con `--cap-packet-size --augment-latency` (recomendado) | Qué es |
+|---|---|---|---|
+| `report_comparison.md` | `report_comparison_cap.md` | `report_comparison_cap_lat.md` | Informe con la comparación de modelos |
+| `report_<modelo>.json` | `report_<modelo>_cap.json` | `report_<modelo>_cap_lat.json` | Métricas detalladas de cada modelo |
+| `best.pt` | `best_cap.pt` | `best_cap_lat.pt` | La mejor red, lista para `nids.live` |
 
 ### Cómo leer el informe y elegir el modelo
 
@@ -129,7 +136,7 @@ Los resultados quedan en `artifacts/`. Cada entrenamiento sobrescribe los ficher
 - **Test sin super-paquetes (paridad con la captura en vivo)**: las mismas métricas, pero solo con los flujos de test que no tienen ningún paquete de más de 1514 bytes, que son los únicos que se parecen a lo que se ve en vivo.
 - Una matriz de confusión por modelo (qué clase real se confunde con cuál).
 
-Para elegir entre `best.pt` y `best_cap.pt`, compara la tabla "Test sin super-paquetes" de los dos informes, sobre todo la macro-F1 y el recall de `DoS` y `DDoS`, y mira que en "Recall por herramienta de ataque" ninguna herramienta quede cerca de 0. Gana el que mejor resultado da en esa tabla, porque es la que mejor predice el comportamiento en vivo. La validación en vivo usa el elegido.
+El test no lleva retraso simulado, así que no mide la mejora en redes lentas. En él, la macro-F1 de `best_cap_lat.pt` es 0,985 en el test completo (0,988 con `best_cap.pt`) y 0,856 en el test sin super-paquetes (0,840 con `best_cap.pt`). La mejora con retrasos se mide aparte, con el escaneo sintético de la guía de validación. Para elegir entre las variantes, compara la tabla "Test sin super-paquetes" de los informes, sobre todo la macro-F1 y el recall de `DoS` y `DDoS`, y mira que en "Recall por herramienta de ataque" ninguna herramienta quede cerca de 0. Gana el que mejor resultado da en esa tabla, porque es la que mejor predice el comportamiento en vivo. La validación en vivo usa el elegido.
 
 ## Cómo se separan entrenamiento y prueba
 
@@ -149,6 +156,8 @@ Engelen et al. (2021) revisaron este dataset y encontraron problemas que tambié
 
 - **DoS Hulk domina la clase `DoS`.** Hulk produce unos 158 000 flujos, frente a unos pocos miles de las otras herramientas DoS (slowloris, Slowhttptest, GoldenEye). Además, por un fallo de la herramienta, buena parte de ese ataque fue poco efectivo. El modelo verá sobre todo flujos de Hulk como ejemplo de DoS.
 - **No filtramos los intentos fallidos.** Engelen marca como "Attempted" los flujos de ataque TCP sin datos en la ida (por ejemplo, conexiones que no llegaron a enviar nada) y los pasa a benignos. Nosotros no aplicamos ese filtro: todo flujo entre atacante y víctima en la ventana del ataque se etiqueta como ataque. Eso puede meter algo de ruido en las clases de ataque.
+- **Los ataques DoS lentos del dataset son trozos de conexión.** En slowloris y Slowhttptest, el ataque original enviaba cada cabecera tras más de 15 segundos, el *idle timeout* con el que cerramos los flujos. Por eso cada conexión lenta queda cortada en trozos de 1 o 2 paquetes y 0 ms, y esos trozos son los flujos etiquetados como ataque. En nuestro laboratorio, `slowhttptest -i 10` envía cada 10 segundos y la conexión llega entera (unos 118 segundos y 33 paquetes), así que el modelo la ve como tráfico normal y solo detecta la ráfaga final del ataque. Corregirlo necesita *features* por conexión de larga duración o sumadas por servidor; queda para la siguiente fase.
+- **No hay inundación SYN.** El dataset no tiene un ataque de inundación SYN etiquetado, así que una inundación con `hping3 -S` sale como `PortScan`, la clase más parecida.
 - Las ventanas horarias son las afinadas por Engelen et al., no las oficiales, porque las oficiales no reproducen los recuentos originales. Siguen siendo aproximadas.
 
 Fuentes: página oficial del dataset (https://www.unb.ca/cic/datasets/ids-2017.html) y Engelen, Rimmer y Joosen, "Troubleshooting an Intrusion Detection Dataset: the CICIDS2017 Case Study", WTMC 2021 (https://intrusion-detection.distrinet-research.be/WTMC2021/extended_doc.html).
