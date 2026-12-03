@@ -11,6 +11,10 @@ reproducir un PCAP da el mismo resultado que capturarlo. "Ahora" es el mayor
 `ts` visto: nfstream emite los flujos al expirar, de modo que llegan algo
 desordenados. Un flujo atrasado cuenta si cae dentro de la ventana actual de su
 clave; uno más antiguo que la ventana se ignora.
+
+Cada clase puede tener su propia ventana y umbral (`per_class`): hydra genera
+unos 13 flujos FuerzaBruta por minuto y nunca llegaría a 20 en 60 s, así que
+por defecto FuerzaBruta usa 120 s y 10 flujos.
 """
 
 from __future__ import annotations
@@ -20,10 +24,13 @@ import math
 from collections.abc import Iterable
 from datetime import datetime
 
+from nids.config import CLASSES
+
 ORIGIN = "origen"
 DEST = "destino"
 MAX_PORTS = 10
 SWEEP_INTERVAL_MS = 1000  # barrido global de claves como mucho una vez por segundo de flujo
+DEFAULT_PER_CLASS: dict[str, tuple[float, int]] = {"FuerzaBruta": (120.0, 10)}
 
 
 def _ts_ms(ts: str) -> int:
@@ -97,26 +104,61 @@ class AlertAggregator:
       ceil(min_flows / min_sources_dst) flujos por origen. Así un atacante con
       casi `min_flows` flujos más dos falsos positivos sueltos no dispara el
       destino antes que su propio origen.
+
+    `per_class[label] = (window_s, min_flows)` sustituye, para esa clase, la
+    ventana, el umbral, el tope por origen de la regla de destino y el
+    enfriamiento. `None` usa `DEFAULT_PER_CLASS`; `{}` desactiva los ajustes.
     """
 
-    def __init__(self, window_s: float = 60.0, min_flows: int = 20, min_sources_dst: int = 3):
-        if not window_s > 0:
-            raise ValueError("window_s debe ser > 0")
-        if min_flows < 1:
-            raise ValueError("min_flows debe ser >= 1")
+    def __init__(
+        self,
+        window_s: float = 60.0,
+        min_flows: int = 20,
+        min_sources_dst: int = 3,
+        per_class: dict[str, tuple[float, int]] | None = None,
+    ):
         if min_sources_dst < 1:
             raise ValueError("min_sources_dst debe ser >= 1")
         self.window_s = window_s
         self.min_flows = int(min_flows)
         self.min_sources_dst = int(min_sources_dst)
-        self._src_cap = math.ceil(self.min_flows / self.min_sources_dst)
-        self._window_ms = window_s * 1000
+        self._default = self._params(window_s, min_flows)
+        if per_class is None:
+            per_class = DEFAULT_PER_CLASS
+        self.per_class: dict[str, tuple[float, int]] = {}
+        self._class_params: dict[str, tuple[float, int, int]] = {}
+        for label, value in per_class.items():
+            if label not in CLASSES:
+                raise ValueError(f"clase desconocida en per_class: {label!r}")
+            try:
+                w, n = value
+            except (TypeError, ValueError):
+                raise ValueError(f"per_class[{label!r}] debe ser (window_s, min_flows)") from None
+            self._class_params[label] = self._params(w, n)
+            self.per_class[label] = (float(w), int(n))
         self._now: int | None = None
         self._now_iso = ""
         self._next_id = 0
         self._last_sweep: int | None = None
         self._windows: dict[tuple, _Window] = {}
         self._cooldown: dict[tuple, float] = {}  # clave -> fin del enfriamiento (ms)
+
+    def _params(self, window_s: float, min_flows: int) -> tuple[float, int, int]:
+        """Valida y devuelve (ventana en ms, min_flows, tope por origen)."""
+        if not window_s > 0:
+            raise ValueError("window_s debe ser > 0")
+        if min_flows < 1 or int(min_flows) != min_flows:
+            raise ValueError("min_flows debe ser un entero >= 1")
+        n = int(min_flows)
+        return float(window_s) * 1000, n, math.ceil(n / self.min_sources_dst)
+
+    def _settings(self, label: str) -> tuple[float, int, int]:
+        """(ventana en ms, min_flows, tope por origen) de la clase `label`."""
+        return self._class_params.get(label, self._default)
+
+    def window_s_for(self, label: str) -> float:
+        """Ventana (s) que usa la clase `label`; sirve para mostrarla en consola."""
+        return self._settings(label)[0] / 1000
 
     def n_keys(self) -> int:
         """Número de claves con estado (ventana o enfriamiento)."""
@@ -130,10 +172,11 @@ class AlertAggregator:
         fid = self._next_id
         self._next_id += 1
         self._maybe_sweep()
-        if ts < self._now - self._window_ms:
-            return []  # más antiguo que cualquier ventana: no cuenta
-
         label = alert["label"]
+        window_ms, min_flows, src_cap = self._settings(label)
+        if ts < self._now - window_ms:
+            return []  # más antiguo que la ventana de su clase: no cuenta
+
         k_src = (ORIGIN, alert["src_ip"], label)
         k_dst = (DEST, alert["dst_ip"], label)
 
@@ -143,7 +186,7 @@ class AlertAggregator:
         if win is None:
             win = self._windows[k_src] = _Window()
         win.add(fid, ts, alert)
-        if len(win.entries) >= self.min_flows:
+        if len(win.entries) >= min_flows:
             fired, entries = self._fire(k_src)
             # Los flujos de ese origen ya están en su alerta: fuera de los destinos.
             self._remove_elsewhere(entries, DEST, "dst_ip", label)
@@ -153,9 +196,9 @@ class AlertAggregator:
             return []
         win = self._windows.get(k_dst)
         if win is None:
-            win = self._windows[k_dst] = _Window(cap=self._src_cap)
+            win = self._windows[k_dst] = _Window(cap=src_cap)
         win.add(fid, ts, alert)
-        if win.capped >= self.min_flows and len(win.per_src) >= self.min_sources_dst:
+        if win.capped >= min_flows and len(win.per_src) >= self.min_sources_dst:
             fired, entries = self._fire(k_dst)
             self._remove_elsewhere(entries, ORIGIN, "src_ip", label)
             return [fired]
@@ -186,7 +229,9 @@ class AlertAggregator:
         return True
 
     def _prune(self, key: tuple, win: _Window) -> None:
-        win.prune(self._now - self._window_ms)
+        # Cada clave se poda con la ventana de su clase (key[2] es la etiqueta):
+        # una clase de ventana larga no pierde flujos por el barrido global.
+        win.prune(self._now - self._settings(key[2])[0])
         if not win.entries:
             del self._windows[key]
 
@@ -208,7 +253,7 @@ class AlertAggregator:
         alerts = [a for _, a in sorted(win.entries.values(), key=lambda e: e[0])]
         other = "dst_ip" if role == ORIGIN else "src_ip"
         # "Ahora" (mayor ts visto): la alerta nunca es anterior a su último flujo.
-        self._cooldown[key] = self._now + self._window_ms
+        self._cooldown[key] = self._now + self._settings(label)[0]
         alert = {
             "ts": self._now_iso,
             "type": "agregada",
@@ -226,14 +271,18 @@ class AlertAggregator:
 
 
 def replay_aggregation(
-    alerts: Iterable[dict], window_s: float = 60.0, min_flows: int = 20, min_sources_dst: int = 3
+    alerts: Iterable[dict],
+    window_s: float = 60.0,
+    min_flows: int = 20,
+    min_sources_dst: int = 3,
+    per_class: dict[str, tuple[float, int]] | None = None,
 ) -> list[dict]:
     """Pasa `alerts` en orden por un agregador nuevo y devuelve lo que emite.
 
     Función pura (sin estado compartido), pensada para calibrar los parámetros
     con alertas por flujo ya guardadas.
     """
-    agg = AlertAggregator(window_s, min_flows, min_sources_dst)
+    agg = AlertAggregator(window_s, min_flows, min_sources_dst, per_class)
     out: list[dict] = []
     for a in alerts:
         out.extend(agg.add(a))

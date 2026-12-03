@@ -253,3 +253,69 @@ def test_calibrated_defaults():
     assert [(a["role"], a["peers"]) for a in out] == [("destino", 3)]
     params = inspect.signature(replay_aggregation).parameters
     assert params["min_flows"].default == 20 and params["window_s"].default == 60.0
+
+
+# --- umbrales por clase -----------------------------------------------------------
+
+
+def test_per_class_threshold_fires_bruteforce_slowly():
+    # hydra en vivo: unos 13 flujos FuerzaBruta por minuto (uno cada 4,6 s).
+    brute = [_flow(i * 4.6, src="192.168.50.66", dst="192.168.50.1", dport=22,
+                   label="FuerzaBruta") for i in range(60)]
+    # Con los valores globales (60 s, 20 flujos) nunca llega a avisar.
+    assert _feed(AlertAggregator(per_class={}), brute) == []
+    # Por defecto FuerzaBruta usa 120 s y 10 flujos: avisa en el décimo flujo.
+    agg = AlertAggregator()
+    out = [agg.add(f) for f in brute]
+    fired = [i for i, o in enumerate(out) if o]
+    assert fired[0] == 9 and out[9][0]["flows"] == 10 and out[9][0]["role"] == "origen"
+    # Enfriamiento de 120 s (no 60 s): el siguiente aviso no llega antes.
+    assert len(fired) >= 2
+    assert brute[fired[1]]["ts"] >= _iso(T0 + 9 * 4.6 + 120)
+    assert replay_aggregation(brute) == _feed(AlertAggregator(), brute)
+
+
+def test_per_class_long_window_not_pruned_by_other_classes():
+    # Un PortScan rápido hace avanzar "ahora" y el barrido global; los flujos
+    # FuerzaBruta de hace más de 60 s (pero menos de 120 s) siguen contando.
+    flows = [_flow(i * 11.0, src="10.0.9.1", label="FuerzaBruta") for i in range(10)]
+    flows += [_flow(i * 0.5, src="10.0.9.2", dst="10.0.9.3", label="PortScan", conf=0.5)
+              for i in range(0, 200, 7)]
+    flows.sort(key=lambda f: f["ts"])
+    out = _feed(AlertAggregator(min_flows=1000), flows)  # global alto: PortScan no avisa
+    assert [(a["label"], a["flows"]) for a in out] == [("FuerzaBruta", 10)]
+
+
+def test_per_class_destination_cap_and_window():
+    # Regla de destino con los valores de la clase: tope ceil(10 / 3) = 4 por origen.
+    flows = [_flow(i * 5.0 + s * 0.1, src=f"10.0.10.{s}", dst="10.0.0.9", label="FuerzaBruta")
+             for s in range(3) for i in range(4)]
+    flows.sort(key=lambda f: f["ts"])
+    out = _feed(AlertAggregator(), flows)
+    assert [(a["role"], a["peers"]) for a in out] == [("destino", 3)]
+    assert out[0]["flows"] == 10
+
+
+def test_default_class_unchanged():
+    agg = AlertAggregator()
+    assert agg.per_class == {"FuerzaBruta": (120.0, 10)}
+    assert agg.window_s_for("PortScan") == 60.0 and agg.window_s_for("FuerzaBruta") == 120.0
+    # Una clase sin umbral propio usa los globales: 19 flujos no avisan, 20 sí.
+    flows = [_flow(i, dport=1000 + i) for i in range(20)]
+    out = [agg.add(f) for f in flows]
+    assert all(o == [] for o in out[:19]) and out[19][0]["flows"] == 20
+    # Cambiar otra clase no altera PortScan.
+    agg = AlertAggregator(per_class={"DoS": (10.0, 2)})
+    assert agg.per_class == {"DoS": (10.0, 2)}
+    out = [agg.add(f) for f in flows]
+    assert all(o == [] for o in out[:19]) and out[19][0]["flows"] == 20
+    # El dict por defecto no se comparte entre instancias.
+    AlertAggregator().per_class["FuerzaBruta"] = (1.0, 1)
+    assert AlertAggregator().per_class == {"FuerzaBruta": (120.0, 10)}
+
+
+def test_per_class_invalid_rejected():
+    for bad in ({"FuerzaBruta": (0.0, 10)}, {"FuerzaBruta": (60.0, 0)},
+                {"Inventada": (60.0, 10)}, {"DoS": (60.0,)}):
+        with pytest.raises(ValueError):
+            AlertAggregator(per_class=bad)

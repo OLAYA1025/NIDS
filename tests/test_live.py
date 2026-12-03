@@ -105,6 +105,59 @@ def test_alert_has_exact_keys_and_types(artifact, tiny_rows):
     json.dumps(alert)  # serializable
 
 
+# --- orientación ------------------------------------------------------------------
+
+
+def _row(src_ip, src_port, dst_ip, dst_port, **extra):
+    return dict(src_ip=src_ip, src_port=src_port, dst_ip=dst_ip, dst_port=dst_port,
+                protocol=6, bidirectional_last_seen_ms=1_700_000_000_000, **extra)
+
+
+def test_orient_swaps_server_first_flow():
+    # Fragmento de conexión cuyo primer paquete fue la respuesta del servidor.
+    row = _row("192.168.50.1", 80, "192.168.50.66", 45000)
+    assert live.orient_endpoints(row) == ("192.168.50.66", 45000, "192.168.50.1", 80)
+    assert live.EPHEMERAL_MIN == 32768
+    # Límite exacto: 32768 ya es efímero.
+    row = _row("192.168.50.1", 22, "192.168.50.66", 32768)
+    assert live.orient_endpoints(row) == ("192.168.50.66", 32768, "192.168.50.1", 22)
+
+
+def test_orient_keeps_when_both_ephemeral_or_both_low():
+    cases = [
+        _row("10.0.0.1", 40000, "10.0.0.2", 50000),   # ambos efímeros
+        _row("10.0.0.1", 53, "10.0.0.2", 123),        # ambos bajos
+        _row("10.0.0.1", 45000, "10.0.0.2", 80),      # ya orientado (cliente -> servidor)
+        _row("10.0.0.1", 32767, "10.0.0.2", 32767),   # justo por debajo del límite
+    ]
+    for row in cases:
+        expected = (row["src_ip"], row["src_port"], row["dst_ip"], row["dst_port"])
+        assert live.orient_endpoints(row) == expected
+    # Puertos ausentes (ICMP o filas raras): cuentan como 0 y son int.
+    out = live.orient_endpoints(_row("10.0.0.1", None, "10.0.0.2", float("nan")))
+    assert out == ("10.0.0.1", 0, "10.0.0.2", 0)
+    out = live.orient_endpoints(_row("10.0.0.1", np.int64(443), "10.0.0.2", np.int64(50000)))
+    assert out == ("10.0.0.2", 50000, "10.0.0.1", 443)
+    assert all(type(v) is int for v in (out[1], out[3]))
+
+
+def test_alert_uses_oriented_endpoints(artifact, tiny_rows):
+    row = _row("192.168.50.1", 80, "192.168.50.66", 45000)
+    before = dict(row)
+    a = live._make_alert(row, "DoS", 0.9)
+    assert (a["src_ip"], a["src_port"], a["dst_ip"], a["dst_port"]) == (
+        "192.168.50.66", 45000, "192.168.50.1", 80)
+    assert row == before  # la fila (y por tanto las features) no cambia
+    # classify_rows: la alerta sale orientada, la predicción no depende del orden.
+    scan = _scan_row(tiny_rows)
+    flipped = dict(scan, src_ip=scan["dst_ip"], dst_ip=scan["src_ip"],
+                   src_port=scan["dst_port"], dst_port=scan["src_port"])
+    plain = classify_flow(artifact, scan, 0.0)
+    swapped = classify_flow(artifact, flipped, 0.0)
+    assert swapped == plain
+    assert plain["src_ip"] == SCANNER and plain["src_port"] == 55555
+
+
 # --- AlertWriter ------------------------------------------------------------------
 
 
@@ -140,6 +193,20 @@ def test_alert_writer_prints_aggregated_alerts(tmp_path, capsys):
     assert out[0] == ("[ATAQUE] 2023-11-14T22:13:20.000Z PortScan desde 1.1.1.1: "
                       "42 flujos en 60s (confianza media 0.91, puertos 22, 80)")
     assert out[1].startswith("[ATAQUE] 2023-11-14T22:13:20.000Z PortScan hacia 2.2.2.2: ")
+
+
+def test_alert_writer_uses_class_window(tmp_path, capsys):
+    agg = {"ts": "2023-11-14T22:13:20.000Z", "type": "agregada", "label": "FuerzaBruta",
+           "role": "origen", "ip": "1.1.1.1", "flows": 10, "confidence": 0.9,
+           "first_ts": "2023-11-14T22:12:00.000Z", "last_ts": "2023-11-14T22:13:20.000Z",
+           "dst_ports": [22], "peers": 1}
+    windows = {"FuerzaBruta": 120.0}
+    with AlertWriter(str(tmp_path / "a.jsonl"), window_s=lambda lb: windows.get(lb, 60.0)) as w:
+        w.write(agg)
+        w.write(dict(agg, label="DoS"))
+    out = capsys.readouterr().out.splitlines()
+    assert "FuerzaBruta desde 1.1.1.1: 10 flujos en 120s" in out[0]
+    assert "DoS desde 1.1.1.1: 10 flujos en 60s" in out[1]
 
 
 def test_alert_writer_without_echo_prints_nothing(tmp_path, capsys):
@@ -278,6 +345,37 @@ def test_cli_rejects_invalid_aggregation(tiny_pcap, artifact_path, tmp_path, cap
             live.main(["--source", tiny_pcap, "--model", artifact_path,
                        "--alerts", str(tmp_path / "a.jsonl"), flag, value])
     capsys.readouterr()
+
+
+def test_cli_agg_class_parsing(monkeypatch, tmp_path, capsys):
+    seen: list[dict] = []
+    monkeypatch.setattr(live, "run_live", lambda *a, **kw: seen.append(kw) or {})
+    base = ["--source", "x.pcap", "--model", "m.pt", "--alerts", str(tmp_path / "a.jsonl")]
+    live.main(base)
+    assert seen[-1]["agg_per_class"] is None  # sin la opción: el dict por defecto
+    live.main(base + ["--agg-class", "DoS=30:5"])
+    assert seen[-1]["agg_per_class"] == {"FuerzaBruta": (120.0, 10), "DoS": (30.0, 5)}
+    live.main(base + ["--agg-class", "FuerzaBruta=90.5:8", "--agg-class", "PortScan=10:3"])
+    assert seen[-1]["agg_per_class"] == {"FuerzaBruta": (90.5, 8), "PortScan": (10.0, 3)}
+    for bad in ("FuerzaBruta", "FuerzaBruta=120", "FuerzaBruta=a:10", "FuerzaBruta=120:x",
+                "Inventada=60:10", "DoS=0:10", "DoS=60:0", "DoS=60:1.5", "=60:10"):
+        with pytest.raises(SystemExit):
+            live.main(base + ["--agg-class", bad])
+    assert len(seen) == 3
+    capsys.readouterr()
+
+
+def test_run_live_passes_per_class(tiny_pcap, artifact_path, tmp_path, capsys):
+    # PortScan a 5 flujos: el barrido de 20 da una alerta de 5 con su propia ventana.
+    alerts_path = tmp_path / "alerts.jsonl"
+    run_live(tiny_pcap, artifact_path, str(alerts_path), 0.5,
+             agg_per_class={"PortScan": (30.0, 5)})
+    a = json.loads(alerts_path.read_text().splitlines()[0])
+    assert a["flows"] == 5
+    assert f"desde {SCANNER}: 5 flujos en 30s" in capsys.readouterr().out
+    with pytest.raises(ValueError):
+        run_live(tiny_pcap, artifact_path, str(tmp_path / "b.jsonl"),
+                 agg_per_class={"PortScan": (0.0, 5)})
 
 
 def _scope_pcap(path) -> str:

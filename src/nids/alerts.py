@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 from datetime import datetime
+from collections.abc import Callable
 from pathlib import Path
 
 
@@ -15,14 +16,20 @@ class AlertWriter:
     - Por flujo: claves `ts`, `src_ip`, `src_port`, `dst_ip`, `dst_port`,
       `protocol`, `label` y `confidence`.
     - Agregada (`type == "agregada"`, ver `nids.aggregate`): se muestra como
-      `[ATAQUE] ...`. `window_s` es la ventana de agregación que se imprime; si
+      `[ATAQUE] ...`. `window_s` es la ventana de agregación que se imprime:
+      un número, o una función `etiqueta -> segundos` (ventana por clase). Si
       no se da, se usa el tiempo entre el primer y el último flujo.
 
     Se vuelca a disco tras cada escritura para que otro proceso (p. ej.
     `tail -f`) la vea al momento.
     """
 
-    def __init__(self, path: str, echo: bool = True, window_s: float | None = None):
+    def __init__(
+        self,
+        path: str,
+        echo: bool = True,
+        window_s: float | Callable[[str], float] | None = None,
+    ):
         p = Path(path)
         p.parent.mkdir(parents=True, exist_ok=True)
         self._file = p.open("a", encoding="utf-8")
@@ -46,7 +53,8 @@ class AlertWriter:
 
     def _format_aggregated(self, a: dict) -> str:
         if self._window_s is not None:
-            window = f"{self._window_s:g}"
+            w = self._window_s(a["label"]) if callable(self._window_s) else self._window_s
+            window = f"{w:g}"
         else:
             span = datetime.fromisoformat(a["last_ts"]) - datetime.fromisoformat(a["first_ts"])
             window = f"{span.total_seconds():.1f}"

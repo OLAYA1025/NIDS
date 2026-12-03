@@ -9,6 +9,8 @@ código es el mismo en ambos casos porque `iter_flows` acepta los dos.
 - El hilo principal saca flujos en lotes, descarta los fuera de alcance
   (`in_scope`: IGMP, multicast, broadcast) y clasifica el resto con
   `classify_rows`.
+- Los extremos de cada alerta se orientan cliente -> servidor
+  (`orient_endpoints`); las features no cambian.
 - Las alertas por flujo se guardan como detalle (sin eco) y pasan por
   `AlertAggregator`; solo las alertas agregadas (ataques) van al archivo de
   alertas y a la consola.
@@ -19,6 +21,7 @@ from __future__ import annotations
 import argparse
 import json
 import logging
+import math
 import queue
 import threading
 import time
@@ -29,8 +32,9 @@ from typing import Any
 import numpy as np
 import pandas as pd
 
-from nids.aggregate import AlertAggregator
+from nids.aggregate import DEFAULT_PER_CLASS, AlertAggregator
 from nids.alerts import AlertWriter
+from nids.config import CLASSES
 from nids.features import in_scope, iter_flows, to_feature_matrix
 from nids.models import Artifact, load_artifact
 
@@ -40,6 +44,7 @@ BENIGN = "Benigno"
 GET_TIMEOUT_S = 0.5  # espera máxima por el primer flujo de un lote
 DROP_LOG_INTERVAL_S = 1.0  # como mucho un aviso de descartes por segundo
 _SENTINEL = object()
+EPHEMERAL_MIN = 32768  # primer puerto efímero (rango por defecto de Linux)
 
 
 def _ts_iso(ms) -> str:
@@ -48,13 +53,43 @@ def _ts_iso(ms) -> str:
     return dt.isoformat(timespec="milliseconds").replace("+00:00", "Z")
 
 
+def _port(value) -> int:
+    """Puerto como int; None o NaN (ICMP, filas raras) -> 0."""
+    if value is None:
+        return 0
+    try:
+        if math.isnan(value):
+            return 0
+    except TypeError:
+        pass
+    return int(value)
+
+
+def orient_endpoints(row: dict[str, Any]) -> tuple[str, int, str, int]:
+    """Extremos de la alerta orientados cliente -> servidor.
+
+    nfstream toma como origen el emisor del primer paquete que ve; si un
+    fragmento de conexión empieza con la respuesta del servidor, el servidor
+    (la víctima) sale como origen. El cliente es el que usa puerto efímero: si
+    `src_port < EPHEMERAL_MIN <= dst_port`, se intercambian los extremos. En
+    otro caso (ambos efímeros, ambos bajos o ya orientado) se deja el orden de
+    nfstream. Solo afecta a la alerta, nunca a las features.
+    """
+    src_ip, dst_ip = str(row["src_ip"]), str(row["dst_ip"])
+    src_port, dst_port = _port(row["src_port"]), _port(row["dst_port"])
+    if src_port < EPHEMERAL_MIN <= dst_port:
+        return dst_ip, dst_port, src_ip, src_port
+    return src_ip, src_port, dst_ip, dst_port
+
+
 def _make_alert(row: dict[str, Any], label: str, confidence: float) -> dict:
+    src_ip, src_port, dst_ip, dst_port = orient_endpoints(row)
     return {
         "ts": _ts_iso(row["bidirectional_last_seen_ms"]),
-        "src_ip": str(row["src_ip"]),
-        "src_port": int(row["src_port"]),
-        "dst_ip": str(row["dst_ip"]),
-        "dst_port": int(row["dst_port"]),
+        "src_ip": src_ip,
+        "src_port": src_port,
+        "dst_ip": dst_ip,
+        "dst_port": dst_port,
         "protocol": int(row["protocol"]),
         "label": label,
         "confidence": round(float(confidence), 4),
@@ -107,6 +142,7 @@ def run_live(
     agg_window_s: float = 60.0,
     agg_min_flows: int = 20,
     flows_path: str | None = None,
+    agg_per_class: dict[str, tuple[float, int]] | None = None,
     _classify: Callable[..., tuple[list[dict], list[dict]]] = classify_rows,
 ) -> dict:
     """Captura de `source`, clasifica y escribe alertas hasta que acaba la
@@ -114,8 +150,9 @@ def run_live(
 
     Las alertas por flujo (confianza >= umbral) se escriben en `flows_path`
     (por defecto `<alerts>.flows.jsonl`, sin eco) y se agregan con
-    `AlertAggregator(agg_window_s, agg_min_flows)`; las alertas agregadas van a
-    `alerts_path` y a la consola.
+    `AlertAggregator(agg_window_s, agg_min_flows, per_class=agg_per_class)`
+    (`None` = `DEFAULT_PER_CLASS`); las alertas agregadas van a `alerts_path` y
+    a la consola, con la ventana de su clase.
 
     Devuelve `{"flows", "flow_alerts", "alerts", "lowconf", "dropped",
     "out_of_scope"}`: flujos clasificados (solo los que están en alcance),
@@ -128,7 +165,7 @@ def run_live(
     if batch_size < 1 or queue_size < 1:
         raise ValueError("batch_size y queue_size deben ser >= 1")
     # Valida los parámetros de agregación antes de cargar nada.
-    aggregator = AlertAggregator(agg_window_s, agg_min_flows)
+    aggregator = AlertAggregator(agg_window_s, agg_min_flows, per_class=agg_per_class)
     # Primero el artefacto: si no encaja con el extractor, falla antes de capturar.
     artifact = load_artifact(artifact_path)
 
@@ -170,7 +207,7 @@ def run_live(
 
     stats = {"flows": 0, "flow_alerts": 0, "alerts": 0, "lowconf": 0, "dropped": 0,
              "out_of_scope": 0}
-    writer = AlertWriter(alerts_path, window_s=agg_window_s)
+    writer = AlertWriter(alerts_path, window_s=aggregator.window_s_for)
     flow_writer = AlertWriter(flows_path or _default_flows(alerts_path), echo=False)
     low_writer = AlertWriter(lowconf_path, echo=False) if lowconf_path else None
     producer = threading.Thread(target=produce, name="nids-capture", daemon=True)
@@ -246,6 +283,21 @@ def _default_flows(alerts_path: str) -> str:
     return _sibling(alerts_path, ".flows.jsonl")
 
 
+def _parse_agg_class(value: str) -> tuple[str, tuple[float, int]]:
+    """`CLASE=VENTANA:FLUJOS` -> (clase, (ventana_s, flujos)); ValueError si no es válido."""
+    label, sep, rest = value.partition("=")
+    window, sep2, flows = rest.partition(":")
+    if not sep or not sep2 or label not in CLASSES:
+        raise ValueError(f"formato CLASE=VENTANA:FLUJOS con CLASE en {CLASSES}: {value!r}")
+    try:
+        w, n = float(window), int(flows)
+    except ValueError:
+        raise ValueError(f"VENTANA debe ser un número y FLUJOS un entero: {value!r}") from None
+    if not (w > 0 and math.isfinite(w)) or n < 1:
+        raise ValueError(f"VENTANA debe ser > 0 y FLUJOS >= 1: {value!r}")
+    return label, (w, n)
+
+
 def main(argv: list[str] | None = None) -> None:
     parser = argparse.ArgumentParser(
         prog="python -m nids.live",
@@ -270,17 +322,29 @@ def main(argv: list[str] | None = None) -> None:
                         help="ventana de agregación en segundos (por defecto 60)")
     parser.add_argument("--agg-min-flows", type=int, default=20,
                         help="flujos mínimos en la ventana para una alerta agregada (por defecto 20)")
+    parser.add_argument("--agg-class", action="append", default=None, metavar="CLASE=VENTANA:FLUJOS",
+                        help="ventana (s) y umbral propios de una clase; repetible "
+                             "(por defecto FuerzaBruta=120:10)")
     args = parser.parse_args(argv)
     if not args.agg_window > 0:
         parser.error("--agg-window debe ser > 0")
     if args.agg_min_flows < 1:
         parser.error("--agg-min-flows debe ser >= 1")
+    per_class = None
+    if args.agg_class:
+        per_class = dict(DEFAULT_PER_CLASS)
+        for value in args.agg_class:
+            try:
+                label, params = _parse_agg_class(value)
+            except ValueError as e:
+                parser.error(f"--agg-class: {e}")
+            per_class[label] = params
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
     stats = run_live(
         args.source, args.model, args.alerts, args.threshold, args.queue_size,
         lowconf_path=args.lowconf or _default_lowconf(args.alerts),
         agg_window_s=args.agg_window, agg_min_flows=args.agg_min_flows,
-        flows_path=args.flows,
+        flows_path=args.flows, agg_per_class=per_class,
     )
     print(json.dumps(stats))
 
