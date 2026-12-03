@@ -18,7 +18,8 @@ class AlertWriter:
     - Agregada (`type == "agregada"`, ver `nids.aggregate`): se muestra como
       `[ATAQUE] ...`. `window_s` es la ventana de agregación que se imprime:
       un número, o una función `etiqueta -> segundos` (ventana por clase). Si
-      no se da, se usa el tiempo entre el primer y el último flujo.
+      no se da, se usa el tiempo entre el primer y el último flujo. Si la
+      alerta lleva `target`, se muestra "desde <ip> contra <target>".
 
     Se vuelca a disco tras cada escritura para que otro proceso (p. ej.
     `tail -f`) la vea al momento.
@@ -59,9 +60,10 @@ class AlertWriter:
             span = datetime.fromisoformat(a["last_ts"]) - datetime.fromisoformat(a["first_ts"])
             window = f"{span.total_seconds():.1f}"
         direction = "desde" if a["role"] == "origen" else "hacia"
+        who = f"{a['ip']} contra {a['target']}" if "target" in a else a["ip"]
         ports = ", ".join(str(p) for p in a["dst_ports"])
         return (
-            f"[ATAQUE] {a['ts']} {a['label']} {direction} {a['ip']}: {a['flows']} flujos "
+            f"[ATAQUE] {a['ts']} {a['label']} {direction} {who}: {a['flows']} flujos "
             f"en {window}s (confianza media {a['confidence']:.2f}, puertos {ports})"
         )
 

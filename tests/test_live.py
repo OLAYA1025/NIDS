@@ -424,3 +424,15 @@ def test_run_live_skips_out_of_scope_flows(artifact_path, tmp_path):
              + lowconf_path.read_text().splitlines())
     assert all(json.loads(line)["dst_ip"] != "224.0.0.251" for line in lines)
     assert stats["flow_alerts"] + stats["lowconf"] <= len(SCAN_PORTS)
+
+
+def test_alert_writer_prints_target(tmp_path, capsys):
+    agg = {"ts": "2023-11-14T22:13:20.000Z", "type": "agregada", "label": "FuerzaBruta",
+           "role": "origen", "ip": "1.1.1.1", "target": "2.2.2.2", "flows": 10,
+           "confidence": 0.9, "first_ts": "2023-11-14T22:12:00.000Z",
+           "last_ts": "2023-11-14T22:13:20.000Z", "dst_ports": [2222], "peers": 1}
+    with AlertWriter(str(tmp_path / "a.jsonl"), window_s=120.0) as w:
+        w.write(agg)
+    out = capsys.readouterr().out.splitlines()
+    assert out[0] == ("[ATAQUE] 2023-11-14T22:13:20.000Z FuerzaBruta desde 1.1.1.1 contra "
+                      "2.2.2.2: 10 flujos en 120s (confianza media 0.90, puertos 2222)")

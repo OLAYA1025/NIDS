@@ -319,3 +319,60 @@ def test_per_class_invalid_rejected():
                 {"Inventada": (60.0, 10)}, {"DoS": (60.0,)}):
         with pytest.raises(ValueError):
             AlertAggregator(per_class=bad)
+
+
+# --- fuerza bruta: mismo origen contra el mismo destino --------------------------
+
+
+def test_bruteforce_spread_over_many_targets_no_alert():
+    # Tráfico HTTPS normal de un móvil: flujos FuerzaBruta a servidores distintos.
+    flows = [_flow(i * 8.0, src="192.168.50.30", dst=f"10.20.0.{i}", dport=443,
+                   label="FuerzaBruta") for i in range(15)]
+    assert _feed(AlertAggregator(), flows) == []
+    assert replay_aggregation(flows) == []
+
+
+def test_bruteforce_same_target_fires():
+    flows = [_flow(i * 12.0, src="192.168.50.66", dst="192.168.50.1", dport=2222,
+                   label="FuerzaBruta") for i in range(10)]
+    agg = AlertAggregator()
+    out = [agg.add(f) for f in flows]
+    assert all(o == [] for o in out[:9]) and len(out[9]) == 1
+    a = out[9][0]
+    assert set(a) == AGG_KEYS | {"target"}
+    assert a["role"] == "origen" and a["ip"] == "192.168.50.66"
+    assert a["target"] == "192.168.50.1" and a["peers"] == 1 and a["flows"] == 10
+    assert replay_aggregation(flows) == out[9]
+    # Otras clases no llevan "target".
+    ps = _feed(AlertAggregator(), [_flow(i, dport=1000 + i) for i in range(20)])
+    assert len(ps) == 1 and "target" not in ps[0]
+
+
+def test_same_target_disabled_restores_old_key():
+    flows = [_flow(i * 8.0, src="192.168.50.30", dst=f"10.20.0.{i}", dport=443,
+                   label="FuerzaBruta") for i in range(15)]
+    for out in (_feed(AlertAggregator(same_target_classes=set()), flows),
+                replay_aggregation(flows, same_target_classes=frozenset())):
+        assert len(out) == 1
+        a = out[0]
+        assert set(a) == AGG_KEYS and a["role"] == "origen" and a["ip"] == "192.168.50.30"
+        assert a["flows"] == 10 and a["peers"] == 10
+    assert AlertAggregator().same_target_classes == frozenset({"FuerzaBruta"})
+    # Puede aplicarse a otra clase.
+    dos = [_flow(i, dst=f"10.30.0.{i}", label="DoS") for i in range(25)]
+    assert _feed(AlertAggregator(same_target_classes={"DoS"}), dos) == []
+    with pytest.raises(ValueError):
+        AlertAggregator(same_target_classes={"Inventada"})
+
+
+def test_same_target_destination_fire_removes_flows_from_origins():
+    # Al disparar el destino, los flujos salen también de las claves (origen, destino).
+    agg = AlertAggregator(min_sources_dst=3)
+    flows = [_flow(i * 5.0 + s * 0.1, src=f"10.0.11.{s}", dst="10.0.0.9", label="FuerzaBruta")
+             for s in range(3) for i in range(4)]
+    flows.sort(key=lambda f: f["ts"])
+    out = _feed(agg, flows)
+    assert [a["role"] for a in out] == ["destino"]
+    # Sin la limpieza, 10.0.11.0 tendría 4 + 6 = 10 flujos contra 10.0.0.9.
+    more = [_flow(30 + i, src="10.0.11.0", dst="10.0.0.9", label="FuerzaBruta") for i in range(6)]
+    assert _feed(agg, more) == []
