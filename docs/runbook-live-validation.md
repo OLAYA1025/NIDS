@@ -293,7 +293,7 @@ seq -f 'pass%g' 1 200 > /tmp/wordlist-lab.txt
 
 ### Paso 6. Lanzar los ataques
 
-Todos se lanzan desde el namespace `atk` (terminal C), así el tráfico sale del atacante y entra por el bridge. Haz **un ataque cada vez** y espera al paso 7 entre uno y otro. Espera además **al menos 60 segundos** entre dos ataques de la misma clase (**120 segundos** si es `FuerzaBruta`): tras una alerta agregada, ese atacante no vuelve a generar otra de esa clase durante una ventana, para que un ataque largo no dé decenas de alertas repetidas.
+Todos se lanzan desde el namespace `atk` (terminal C), así el tráfico sale del atacante y entra por el bridge. Haz **un ataque cada vez** y espera al paso 7 entre uno y otro. Espera además **al menos 60 segundos** entre dos ataques de la misma clase (**120 segundos** si es `FuerzaBruta`): tras una alerta agregada, ese atacante no vuelve a generar otra de esa clase durante una ventana (en `FuerzaBruta`, la ventana se aplica por pareja de atacante y objetivo, así que el mismo atacante sí puede dar otra alerta contra un objetivo distinto), para que un ataque largo no dé decenas de alertas repetidas.
 
 **6.1. Escaneo de puertos (PortScan).** Revisa los puertos 1 a 1000 del PC con un escaneo SYN:
 
@@ -384,7 +384,7 @@ Cómo leerla:
 - `dst_ports`: los puertos de destino que tocaron esos flujos (ordenados de menor a mayor; si hay más de 10, solo los 10 más bajos). En un escaneo verás muchos puertos distintos; en un ataque a un servicio, uno solo (8080 o 2222).
 - `peers`: con cuántos equipos distintos habló: destinos distintos si `role` es `origen`, orígenes distintos si es `destino`.
 
-**Alertas por flujo (`alerts.flows.jsonl`).** Es el detalle: una línea por flujo marcado como ataque con confianza alta. Sirve para entender una alerta agregada o para ver ataques que no llegaron a 20 flujos en un minuto. Resumen por clase:
+**Alertas por flujo (`alerts.flows.jsonl`).** Es el detalle: una línea por flujo marcado como ataque con confianza alta. Sirve para entender una alerta agregada o para ver ataques que no llegaron al umbral de agregación de su clase. Resumen por clase:
 
 ```bash
 jq -r '.label' alerts.flows.jsonl | sort | uniq -c
@@ -548,22 +548,22 @@ Prueba con un escaneo sintético (generado por programa) de 1.000 puertos, con l
 
 | Retraso de la víctima | `best_cap.pt` (anterior) | `best_cap_lat.pt` (nuevo) |
 |---|---|---|
-| 0,03 ms | detectado | 1.000 / 1.000 `PortScan` |
-| 1 ms | detectado | 1.000 / 1.000 `PortScan` |
-| 5 ms | no detectado | 1.000 / 1.000 `PortScan` |
-| 20 ms | 0: todo `Benigno` | 1.000 / 1.000 `PortScan` |
-| 50 ms | 0: todo `Benigno` | 1.000 / 1.000 `PortScan` |
-| 100 ms | 0: todo `Benigno` | 1.000 / 1.000 `PortScan` |
-| 240 ms | 0: todo `Benigno` | 1.000 / 1.000 `PortScan` |
+| 0,03 ms | 1.000 / 1.000 `PortScan` | 1.000 / 1.000 `PortScan` |
+| 1 ms | 1.000 / 1.000 `PortScan` | 1.000 / 1.000 `PortScan` |
+| 5 ms | no detectado con confianza alta (1.000 `PortScan`, todos con confianza < 0,8; aparecen en `alerts.lowconf.jsonl`) | 1.000 / 1.000 `PortScan` |
+| 20 ms | 0 (los 1.000 como `Benigno`) | 1.000 / 1.000 `PortScan` |
+| 50 ms | 0 (los 1.000 como `Benigno`) | 1.000 / 1.000 `PortScan` |
+| 100 ms | 0 (los 1.000 como `Benigno`) | 1.000 / 1.000 `PortScan` |
+| 240 ms | 0 (los 1.000 como `Benigno`) | 1.000 / 1.000 `PortScan` |
 
-El modelo anterior solo detecta el escaneo hasta 1 ms de retraso; desde 20 ms lo clasifica todo como `Benigno`. El nuevo detecta los 1.000 flujos con todos los retrasos, siempre con confianza de 0,8 o más.
+El modelo anterior solo detecta el escaneo con confianza alta hasta 1 ms de retraso; a 5 ms ya lo ve como `PortScan`, pero con confianza baja, así que no genera alertas normales; desde 20 ms lo clasifica todo como `Benigno`. El nuevo detecta los 1.000 flujos con todos los retrasos, siempre con confianza de 0,8 o más.
 
 #### Modelo recomendado: `best_cap_lat.pt`
 
-- **Test de CIC-IDS2017.** Macro-F1: 0,985 (el anterior, `best_cap.pt`: 0,988). En el test sin super-paquetes (el más parecido al tráfico en vivo): 0,856 (antes 0,840). Recall por clase en ese test: Benigno 0,994, PortScan 0,998, DoS 0,901, DDoS 0,932, FuerzaBruta 0,985. La pequeña bajada en el test completo es el precio de no depender del retraso; en el test más parecido al vivo, mejora.
+- **Test de CIC-IDS2017.** Macro-F1: 0,985 (el anterior, `best_cap.pt`: 0,988). En el test sin super-paquetes (el más parecido al tráfico en vivo): 0,856 (antes 0,840). Recall por clase en ese test: Benigno 0,994, PortScan 0,998, DoS 0,901, DDoS 0,932, FuerzaBruta 0,985. La pequeña bajada en el test completo probablemente es el precio de no depender del retraso; en el test más parecido al vivo, mejora.
 - **Captura del móvil** (`movil.pcap`, 23 minutos): 0 alertas agregadas. Con el modelo anterior también eran 0 (61 flujos marcados como ataque de 1.745, todos descartados por la agregación).
 - **Grabación del laboratorio** (`lab-ataques.pcap`, ataques propios desde `atk` contra el PC): el escaneo `nmap` da 1 alerta `PortScan`, `hydra` da 1 alerta `FuerzaBruta` y `slowhttptest` da 1 alerta `DoS` (solo la ráfaga final, ver "Limitaciones"). Las tres señalan como atacante a `192.168.50.200`. Antes de la Fase 1c, la alerta de `slowhttptest` salía con el PC (`192.168.50.1`) como origen, y `hydra` no llegaba al umbral de 20 flujos en 60 s (produce unos 13 flujos de fuerza bruta por minuto); por eso `FuerzaBruta` tiene ahora su propio umbral.
 - **Escaneo al móvil en vivo: pendiente.** La grabación `lab-ataques.pcap` empezó a las 20:12 y el escaneo al móvil se hizo a las 20:11, así que no quedó grabado. Hay que repetirlo en la próxima sesión en vivo (paso 6.5) y anotar el resultado.
-- **Test de CIC-IDS2017 por herramienta (medido con `best_cap.pt`):** todas las herramientas de ataque (PortScan, DoS Hulk, GoldenEye, slowloris, Slowhttptest, DDoS LOIT, FTP-Patator y SSH-Patator) generan alertas agregadas con 20 flujos.
+- **Test de CIC-IDS2017 por herramienta (medido con `best_cap.pt`; no repetido con `best_cap_lat.pt`):** todas las herramientas de ataque (PortScan, DoS Hulk, GoldenEye, slowloris, Slowhttptest, DDoS LOIT, FTP-Patator y SSH-Patator) generan alertas agregadas con 20 flujos.
 
 La macro-F1 baja en el test sin super-paquetes sobre todo por la precisión. En ese subconjunto quedan pocos flujos de ataque, así que unos pocos flujos benignos mal clasificados pesan mucho frente a ellos y la precisión de las clases de ataque cae. El recall sigue alto: el modelo sigue encontrando casi todos los ataques.
