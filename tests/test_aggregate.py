@@ -1,9 +1,11 @@
 """Tests de la agregación de alertas por flujo en alertas de ataque."""
 
 import inspect
+import json
 import math
 import time
 from datetime import UTC, datetime
+from pathlib import Path
 
 import pytest
 
@@ -133,10 +135,11 @@ def test_labels_are_separate_keys():
 
 def test_memory_is_bounded():
     agg = AlertAggregator(window_s=10, min_flows=1000)
-    for i in range(2000):
+    for i in range(6000):
         agg.add(_flow(i * 0.1, src=f"10.1.{i // 256}.{i % 256}", dst=f"10.2.{i // 256}.{i % 256}"))
-    # Solo quedan claves con flujos de los últimos 10 s (unos 100 flujos).
-    assert agg.n_keys() <= 2 * 110
+    # Solo quedan claves con flujos de los últimos 10 + 300 s (margen para
+    # flujos tardíos): unos 3100 flujos de 6000, dos claves por flujo.
+    assert agg.n_keys() <= 2 * 3120
 
 
 def test_invalid_parameters_rejected():
@@ -376,3 +379,49 @@ def test_same_target_destination_fire_removes_flows_from_origins():
     # Sin la limpieza, 10.0.11.0 tendría 4 + 6 = 10 flujos contra 10.0.0.9.
     more = [_flow(30 + i, src="10.0.11.0", dst="10.0.0.9", label="FuerzaBruta") for i in range(6)]
     assert _feed(agg, more) == []
+
+
+# --- reloj por clave ---------------------------------------------------------------
+
+
+def test_late_flows_not_dropped_by_other_keys():
+    # Sesión real: 18 flujos DoS de A, luego hydra (B) 70 s más tarde, y después
+    # los 5 flujos DoS restantes de A, atrasados. La actividad de B no los descarta.
+    a, b = "192.168.50.200", "192.168.50.201"
+    flows = [_flow(i * 0.01, src=a, dst="192.168.50.1", dport=8080, label="DoS")
+             for i in range(18)]
+    flows += [_flow(70 + i, src=b, dst="192.168.50.1", dport=2222, label="FuerzaBruta")
+              for i in range(3)]
+    flows += [_flow(0.5 + i * 0.01, src=a, dst="192.168.50.1", dport=8080, label="DoS")
+              for i in range(5)]
+    out = _feed(AlertAggregator(), flows)
+    assert [(x["label"], x["role"], x["ip"], x["flows"]) for x in out] == [
+        ("DoS", "origen", a, 20)]
+    # El ts de la alerta es el reloj de su clave, no el de hydra.
+    assert out[0]["ts"] == _flow(0.51)["ts"] >= out[0]["last_ts"]  # 20.º flujo: 0,51 s
+
+
+SESSION3 = Path("/tmp/nidsdbg/session3.flows.jsonl")
+
+
+@pytest.mark.skipif(not SESSION3.exists(), reason="sesión real no disponible")
+def test_replay_real_session_detects_slowhttptest():
+    with SESSION3.open() as fh:
+        flows = [json.loads(line) for line in fh if line.strip()]
+    out = replay_aggregation(flows)
+    assert any(x["label"] == "DoS" and x["ip"] == "192.168.50.200" for x in out)
+
+
+def test_memory_sweep_uses_late_margin():
+    # Una clave PortScan (ventana 60 s) con un flujo en t=0; otra clase en otro
+    # equipo hace avanzar el "ahora" global.
+    def run(idle_until: float) -> list[dict]:
+        agg = AlertAggregator()
+        agg.add(_flow(0, src="10.0.12.1", dst="10.0.12.2"))
+        agg.add(_flow(idle_until, src="10.0.13.1", dst="10.0.13.2", label="DoS"))
+        # 19 flujos tardíos de la clave: si se conservó, suman 20 y avisa.
+        return _feed(agg, [_flow(1 + i * 0.01, src="10.0.12.1", dst="10.0.12.2")
+                           for i in range(19)])
+    kept = run(60 + 100)
+    assert len(kept) == 1 and kept[0]["flows"] == 20
+    assert run(60 + 301) == []  # la clave se borró: el primer flujo ya no cuenta

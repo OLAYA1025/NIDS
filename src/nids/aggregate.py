@@ -7,10 +7,16 @@ clase desde el mismo origen (o hacia el mismo destino desde al menos
 `min_sources_dst` orígenes distintos) en `window_s` segundos".
 
 El tiempo es el del flujo (`alert["ts"]`), nunca el reloj del sistema, así que
-reproducir un PCAP da el mismo resultado que capturarlo. "Ahora" es el mayor
-`ts` visto: nfstream emite los flujos al expirar, de modo que llegan algo
-desordenados. Un flujo atrasado cuenta si cae dentro de la ventana actual de su
-clave; uno más antiguo que la ventana se ignora.
+reproducir un PCAP da el mismo resultado que capturarlo. nfstream emite los
+flujos al expirar (varios procesos medidores, expiración perezosa), así que
+llegan desordenados, a veces más de un minuto. Por eso cada clave tiene su
+propio reloj: su "ahora" es el mayor `ts` de los flujos que han entrado en
+ella. Un flujo atrasado cuenta si cae dentro de la ventana de su clave según ese
+reloj; la actividad de otros equipos o clases nunca hace que se descarte.
+
+El "ahora" global (mayor `ts` visto) solo sirve para liberar memoria: una clave
+cuyo flujo más nuevo es anterior a "ahora" − (ventana de su clase +
+`LATE_MARGIN_S`) se borra en el barrido periódico.
 
 Cada clase puede tener su propia ventana y umbral (`per_class`): hydra genera
 unos 13 flujos FuerzaBruta por minuto y nunca llegaría a 20 en 60 s, así que
@@ -35,6 +41,8 @@ ORIGIN = "origen"
 DEST = "destino"
 MAX_PORTS = 10
 SWEEP_INTERVAL_MS = 1000  # barrido global de claves como mucho una vez por segundo de flujo
+LATE_MARGIN_S = 300  # margen para flujos tardíos antes de liberar una clave inactiva
+LATE_MARGIN_MS = LATE_MARGIN_S * 1000
 DEFAULT_PER_CLASS: dict[str, tuple[float, int]] = {"FuerzaBruta": (120.0, 10)}
 DEFAULT_SAME_TARGET: frozenset[str] = frozenset({"FuerzaBruta"})
 
@@ -56,9 +64,11 @@ class _Window:
     los caducados sin recorrer la ventana entera (borrado perezoso: un id que ya
     no está en `entries` se salta). En las claves de destino, `per_src` cuenta
     flujos por origen y `capped` es la suma de esos conteos con tope `cap`.
+    `now`/`now_iso` es el reloj de la clave: el mayor `ts` de los flujos que
+    han entrado (no baja aunque esos flujos se quiten después).
     """
 
-    __slots__ = ("entries", "heap", "per_src", "capped", "cap")
+    __slots__ = ("entries", "heap", "per_src", "capped", "cap", "now", "now_iso")
 
     def __init__(self, cap: int | None = None):
         self.entries: dict[int, tuple[int, dict]] = {}
@@ -66,8 +76,12 @@ class _Window:
         self.cap = cap
         self.per_src: dict[str, int] = {}
         self.capped = 0
+        self.now: int | None = None
+        self.now_iso = ""
 
     def add(self, fid: int, ts: int, alert: dict) -> None:
+        if self.now is None or ts > self.now:
+            self.now, self.now_iso = ts, alert["ts"]
         self.entries[fid] = (ts, alert)
         heapq.heappush(self.heap, (ts, fid))
         if self.cap is not None:
@@ -104,8 +118,14 @@ class AlertAggregator:
     clases de `same_target_classes` la de origen es (`origen`, src_ip, dst_ip,
     label) y su alerta lleva además `target` = dst_ip. Al disparar
     una clave se emite la alerta, se vacía su ventana y la clave queda en
-    enfriamiento `window_s` segundos desde "ahora" (los flujos que llegan
-    entretanto se descartan para esa clave).
+    enfriamiento hasta el reloj de la clave + `window_s`. Un flujo cuyo propio
+    `ts` es anterior a ese fin se descarta para esa clave, llegue cuando llegue
+    (lo cubre la alerta ya emitida); uno con `ts` posterior empieza una
+    ventana nueva.
+
+    Cada clave decide con su propio reloj: un flujo más antiguo que el reloj de
+    la clave − ventana no entra en esa clave, pero puede entrar en la otra
+    (origen o destino) si cae dentro de la ventana de ésta.
 
     Para que un ataque dé una sola alerta:
     - Al disparar el origen, sus flujos salen de las ventanas de destino; y
@@ -160,8 +180,7 @@ class AlertAggregator:
         if unknown:
             raise ValueError(f"clase desconocida en same_target_classes: {unknown!r}")
         self.same_target_classes = same
-        self._now: int | None = None
-        self._now_iso = ""
+        self._now: int | None = None  # "ahora" global: solo para liberar memoria
         self._next_id = 0
         self._last_sweep: int | None = None
         self._windows: dict[tuple, _Window] = {}
@@ -198,36 +217,35 @@ class AlertAggregator:
         """Añade una alerta por flujo y devuelve las alertas agregadas que dispara."""
         ts = _ts_ms(alert["ts"])
         if self._now is None or ts > self._now:
-            self._now, self._now_iso = ts, alert["ts"]
+            self._now = ts
         fid = self._next_id
         self._next_id += 1
         self._maybe_sweep()
         label = alert["label"]
         window_ms, min_flows, src_cap = self._settings(label)
-        if ts < self._now - window_ms:
-            return []  # más antiguo que la ventana de su clase: no cuenta
 
         k_src = self._origin_key(alert, label)
         k_dst = (DEST, alert["dst_ip"], label)
 
-        if not self._accept(k_src):
+        if self._in_cooldown(k_src, ts):
             return []  # origen en enfriamiento: el flujo tampoco cuenta para el destino
-        win = self._windows.get(k_src)
-        if win is None:
-            win = self._windows[k_src] = _Window()
-        win.add(fid, ts, alert)
-        if len(win.entries) >= min_flows:
-            fired, entries = self._fire(k_src)
-            # Los flujos de ese origen ya están en su alerta: fuera de los destinos.
-            self._remove_elsewhere(entries, DEST, label)
-            return [fired]  # el flujo que dispara no cuenta para el destino
+        win = self._admit(k_src, ts, window_ms, None)
+        if win is not None:
+            win.add(fid, ts, alert)
+            win.prune(win.now - window_ms)
+            if len(win.entries) >= min_flows:
+                fired, entries = self._fire(k_src)
+                # Los flujos de ese origen ya están en su alerta: fuera de los destinos.
+                self._remove_elsewhere(entries, DEST, label)
+                return [fired]  # el flujo que dispara no cuenta para el destino
 
-        if not self._accept(k_dst):
+        if self._in_cooldown(k_dst, ts):
             return []
-        win = self._windows.get(k_dst)
+        win = self._admit(k_dst, ts, window_ms, src_cap)
         if win is None:
-            win = self._windows[k_dst] = _Window(cap=src_cap)
+            return []
         win.add(fid, ts, alert)
+        win.prune(win.now - window_ms)
         if win.capped >= min_flows and len(win.per_src) >= self.min_sources_dst:
             fired, entries = self._fire(k_dst)
             self._remove_elsewhere(entries, ORIGIN, label)
@@ -242,38 +260,49 @@ class AlertAggregator:
             key = self._origin_key(a, label) if role == ORIGIN else (DEST, a["dst_ip"], label)
             w = self._windows.get(key)
             if w is not None:
+                # La ventana puede quedar vacía; se conserva para no perder el
+                # reloj de la clave (el barrido la libera).
                 w.remove(fid)
-                if not w.entries:
-                    del self._windows[key]
 
-    def _accept(self, key: tuple) -> bool:
-        """Poda la ventana de `key` y dice si la clave admite flujos (sin enfriamiento)."""
+    def _in_cooldown(self, key: tuple, ts: int) -> bool:
+        """¿Cae el `ts` del flujo antes del fin del enfriamiento de `key`?
+
+        El enfriamiento no se borra al vencer aquí: un flujo tardío con `ts`
+        anterior al fin sigue cubierto por la alerta. Lo libera el barrido.
+        """
         until = self._cooldown.get(key)
-        if until is not None:
-            if self._now < until:
-                return False
-            del self._cooldown[key]
-        win = self._windows.get(key)
-        if win is not None:
-            self._prune(key, win)
-        return True
+        return until is not None and ts < until
 
-    def _prune(self, key: tuple, win: _Window) -> None:
-        # Cada clave se poda con la ventana de su clase: una clase de ventana
-        # larga no pierde flujos por el barrido global.
-        win.prune(self._now - self._settings(_label(key))[0])
-        if not win.entries:
-            del self._windows[key]
+    def _admit(self, key: tuple, ts: int, window_ms: float, cap: int | None) -> _Window | None:
+        """Ventana de `key` donde debe entrar el flujo, o None si es demasiado viejo.
+
+        "Demasiado viejo" según el reloj de la propia clave: ts < reloj − ventana.
+        """
+        win = self._windows.get(key)
+        if win is None:
+            win = self._windows[key] = _Window(cap=cap)
+        elif win.now is not None and ts < win.now - window_ms:
+            return None
+        return win
 
     def _maybe_sweep(self) -> None:
-        """Poda todas las claves y borra las vacías o con el enfriamiento vencido."""
+        """Libera claves inactivas y enfriamientos vencidos según el "ahora" global.
+
+        Una clave se borra si su flujo más nuevo es anterior a "ahora" −
+        (ventana de su clase + `LATE_MARGIN_S`); un enfriamiento, si terminó
+        antes de "ahora" − `LATE_MARGIN_S`. El margen deja sitio a flujos
+        tardíos; las ventanas ya se podan con su propio reloj al añadir.
+        """
         if self._last_sweep is not None and self._now - self._last_sweep < SWEEP_INTERVAL_MS:
             return
         self._last_sweep = self._now
         for key, win in list(self._windows.items()):
-            self._prune(key, win)
+            limit = self._now - self._settings(_label(key))[0] - LATE_MARGIN_MS
+            if win.now is None or win.now < limit:
+                del self._windows[key]
+        limit = self._now - LATE_MARGIN_MS
         for key, until in list(self._cooldown.items()):
-            if self._now >= until:
+            if until < limit:
                 del self._cooldown[key]
 
     def _fire(self, key: tuple) -> tuple[dict, dict[int, tuple[int, dict]]]:
@@ -282,10 +311,11 @@ class AlertAggregator:
         win = self._windows.pop(key)
         alerts = [a for _, a in sorted(win.entries.values(), key=lambda e: e[0])]
         other = "dst_ip" if role == ORIGIN else "src_ip"
-        # "Ahora" (mayor ts visto): la alerta nunca es anterior a su último flujo.
-        self._cooldown[key] = self._now + self._settings(label)[0]
+        # Reloj de la clave (mayor ts que ha entrado): la alerta nunca es
+        # anterior a su último flujo.
+        self._cooldown[key] = win.now + self._settings(label)[0]
         alert = {
-            "ts": self._now_iso,
+            "ts": win.now_iso,
             "type": "agregada",
             "label": label,
             "role": role,
