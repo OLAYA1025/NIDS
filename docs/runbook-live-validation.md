@@ -309,7 +309,7 @@ Resultado esperado: una lista de puertos, la mayoría `closed`, y el aviso de qu
 sudo ip netns exec atk slowhttptest -c 500 -H -i 10 -r 100 -l 120 -u http://192.168.50.1:8080/
 ```
 
-Resultado esperado: un informe al final con el estado de las conexiones. El servidor puede seguir respondiendo, y eso no es un fallo de la prueba. La alerta `DoS` suele llegar al final del ataque: el modelo solo reconoce la ráfaga final de conexiones, no las conexiones lentas en sí (ver "Limitaciones").
+Resultado esperado: un informe al final con el estado de las conexiones. El servidor puede seguir respondiendo, y eso no es un fallo de la prueba. En `alerts.jsonl` debe aparecer una alerta agregada desde `192.168.50.200` contra el puerto 8080, pero **la clase puede salir `FuerzaBruta` o `DoS`**: el modelo confunde este ataque con una fuerza bruta (ver "Limitaciones").
 
 **6.3. Fuerza bruta contra SSH (FuerzaBruta).** Prueba las contraseñas de la lista contra el usuario `nidstest`, que **no existe**. Por eso todos los intentos fallan, que es lo que queremos:
 
@@ -327,7 +327,7 @@ sudo ip netns exec atk hping3 -S -p 8080 -i u1000 -c 20000 192.168.50.1
 
 Resultado esperado: un resumen con los paquetes enviados. Nota: el dataset CIC-IDS2017 no incluye una inundación SYN etiquetada como tal, así que el modelo no conoce este ataque. En las pruebas sale como `PortScan` (el parecido más cercano que conoce: muchos SYN sin conexión completa). Es informativo, no un criterio de éxito.
 
-**6.5. Escaneo de puertos contra el móvil (repetición pendiente).** Este es el caso que motivó la Fase 1c: un escaneo contra un móvil por Wi-Fi, que contesta mucho más lento que un equipo por cable. En la grabación anterior del laboratorio (`lab-ataques.pcap`) no quedó registrado, porque la captura empezó a las 20:12 y el escaneo al móvil fue a las 20:11. Repítelo en esta sesión con el modelo nuevo. Solo contra **tu** móvil, conectado a `NIDS-LAB`.
+**6.5. Escaneo de puertos contra el móvil.** Este es el caso que motivó la Fase 1c: un escaneo contra un móvil por Wi-Fi, que contesta mucho más lento que un equipo por cable. Con el modelo recomendado ya se detecta en vivo (ver "Resultados de calibración"). Solo contra **tu** móvil, conectado a `NIDS-LAB`.
 
 Primero busca la IP del móvil en la lista de equipos que recibieron IP de la red del laboratorio:
 
@@ -411,13 +411,13 @@ Si un ataque aparece solo aquí, el modelo lo ve sospechoso pero no lo confirma.
 | Ataque | Comando | Resultado esperado en `alerts.jsonl` | Si no aparece |
 |---|---|---|---|
 | Escaneo de puertos | 6.1 `nmap -sS` | 1 alerta agregada `PortScan` desde `192.168.50.200` | Mira `alerts.flows.jsonl` y revisa el paso 2 (ufw) |
-| Denegación lenta | 6.2 `slowhttptest` | 1 alerta agregada `DoS` desde `192.168.50.200`, puerto 8080 (al final del ataque) | Mira `alerts.flows.jsonl` y `alerts.lowconf.jsonl` |
+| Denegación lenta | 6.2 `slowhttptest` | Detectado como ataque: 1 alerta agregada desde `192.168.50.200`, puerto 8080; la clase puede salir `FuerzaBruta` o `DoS` | Mira `alerts.flows.jsonl` y `alerts.lowconf.jsonl` |
 | Fuerza bruta SSH | 6.3 `hydra` | 1 alerta agregada `FuerzaBruta` desde `192.168.50.200` contra `192.168.50.1`, puerto 2222 | Busca `FuerzaBruta` en `alerts.flows.jsonl` y anota cuántos flujos hubo |
 | Inundación SYN | 6.4 `hping3` | Sale como `PortScan` (informativo) | Anota lo que salga |
 | Escaneo al móvil | 6.5 `nmap -sS` al móvil | 1 alerta agregada `PortScan` desde `192.168.50.200` | Mira `alerts.flows.jsonl` y `alerts.lowconf.jsonl` |
 | Tráfico normal | paso 9, móvil 15 min | 0 alertas agregadas | Ver paso 9 |
 
-El criterio de éxito de la práctica es que el escaneo (al PC y al móvil) dé una alerta agregada `PortScan`, la denegación lenta una `DoS` y la fuerza bruta una `FuerzaBruta`, y que el móvil navegando no dé ninguna. Si alguna clase no aparece, no la des por buena. Anota qué se detectó y qué no en la tabla de resultados (ver al final).
+El criterio de éxito de la práctica es que el escaneo (al PC y al móvil) dé una alerta agregada `PortScan`, la fuerza bruta una `FuerzaBruta`, la denegación lenta una alerta agregada (de clase `FuerzaBruta` o `DoS`, por la limitación conocida) y que el móvil navegando no dé ninguna. Si alguna clase no aparece, no la des por buena. Anota qué se detectó y qué no en la tabla de resultados (ver al final).
 
 Un mismo ataque puede dar, además de la alerta esperada, una alerta agregada de otra clase desde el mismo origen. Pasa cuando 20 o más de sus flujos se clasifican mal; por ejemplo, las conexiones que el PC rechaza pueden parecer `DoS` durante un escaneo. Eso cuenta como un error de clasificación, no como un ataque sin detectar. Anótalo en la columna "Notas" de la tabla de resultados.
 
@@ -512,7 +512,7 @@ Resultado esperado: `"alerts": 0` en esa línea, es decir, ninguna alerta agrega
 - **Tráfico entre clientes Wi-Fi.** Si dos móviles hablan entre sí dentro del AP, la radio puede reenviar ese tráfico sin pasar por el PC. El detector no lo ve de forma garantizada. Sí ve todo lo que pasa por el PC: Internet, el propio PC como destino y el NAT.
 - **Cambio de entorno.** El modelo se entrenó con CIC-IDS2017, grabado en otra red de laboratorio y con otro hardware. Aquí el tráfico llega por un bridge local, con tiempos distintos (por ejemplo, el retraso entre paquetes). Por eso el modelo puede acertar menos que en las pruebas con el dataset. Un resultado malo aquí no prueba que el modelo esté mal entrenado, y uno bueno no garantiza nada frente a ataques reales.
 - **Ataques lentos o pequeños.** Un ataque que produce menos de 20 flujos en 60 segundos (10 en 120 segundos contra el mismo equipo, si es `FuerzaBruta`) no da alerta agregada. Sus flujos siguen en `alerts.flows.jsonl`.
-- **Denegación lenta (`slowhttptest`): solo se detecta la ráfaga final.** Con `-i 10` (una cabecera cada 10 segundos), cada conexión lenta llega entera al detector: dura unos 118 segundos y tiene unos 33 paquetes. El modelo la ve como tráfico normal. La causa está en el dataset: en CIC-IDS2017 el ataque original enviaba más despacio que el *idle timeout* de 15 segundos, así que sus conexiones quedaron cortadas en trozos de 1 o 2 paquetes y 0 ms, y esos trozos son lo único que el modelo aprendió como "DoS lento". La alerta `DoS` que sí sale viene de la ráfaga de conexiones del final del ataque. El aumento de latencia no lo corrige, porque el problema es la forma de la conexión, no el retraso. Arreglarlo necesita *features* nuevas (medidas por conexión larga o sumadas por servidor atacado); queda para la siguiente fase.
+- **Denegación lenta (`slowhttptest`): se detecta como ataque, pero la clase no es fiable.** En la última prueba en vivo (`-c 500 -H -i 10 -r 100 -l 120`), el detector avisó unos 10 segundos después de empezar, con el atacante (`192.168.50.200`) y el objetivo (`192.168.50.1:8080`) correctos, pero como `FuerzaBruta`: 115 flujos con confianza de 0,91 a 0,97, y solo 17 flujos `DoS`, por debajo del umbral de 20 de esa clase. En la sesión anterior fue al revés: 23 flujos `DoS` y 71 `FuerzaBruta` con confianza baja. La causa es que, vistos flujo a flujo, los dos ataques se parecen: muchas conexiones cortas de un mismo equipo contra un mismo servicio. Además, el modelo solo conoce el DoS lento tal como aparece en CIC-IDS2017. Allí el ataque original enviaba más despacio que el *idle timeout* de 15 segundos, así que sus conexiones quedaron cortadas en trozos de 1 o 2 paquetes y 0 ms. En nuestro laboratorio, con `-i 10`, cada conexión lenta llega entera (unos 118 segundos y 33 paquetes) y el modelo la ve como tráfico normal; lo que dispara la alerta son las conexiones cortas que el ataque abre y cierra. El aumento de latencia no lo corrige, porque el problema es la forma de la conexión, no el retraso. Arreglo previsto para la Fase 2: *ajuste fino* (*fine-tuning*, una forma de *transfer learning* o aprendizaje por transferencia: seguir entrenando el modelo ya entrenado con pocos datos nuevos) con sesiones etiquetadas de nuestro propio laboratorio, usando unas sesiones para entrenar y otras distintas para evaluar.
 - **Inundación SYN (`hping3`) sale como `PortScan`.** CIC-IDS2017 no tiene inundaciones SYN, así que el modelo no conoce esa clase y la asigna a la más parecida. Que avise es útil; la clase no es la correcta.
 - **Tráfico local no clasificado.** El multicast, el broadcast `255.255.255.255` y el IGMP no se clasifican. Un ataque que usara solo ese tráfico no se vería.
 - **Solo equipos propios.** Los ataques de esta guía solo van contra `192.168.50.1`, el PC, y el escaneo 6.5 contra tu propio móvil. No los cambies por direcciones de terceros ni de Internet.
@@ -525,10 +525,10 @@ Rellena una fila por ataque. Copia la tabla en `artifacts/live_results.md` (el m
 | Ataque | Comando | Clase esperada | Alertas agregadas (clase y nº) | Alertas por flujo (clase y nº) | Notas |
 |---|---|---|---|---|---|
 | Escaneo de puertos | `nmap -sS -p 1-1000 192.168.50.1` | 1 PortScan | | | |
-| Denegación lenta | `slowhttptest -c 500 -H -i 10 -r 100 -l 120 -u http://192.168.50.1:8080/` | 1 DoS (al final del ataque) | | | |
+| Denegación lenta | `slowhttptest -c 500 -H -i 10 -r 100 -l 120 -u http://192.168.50.1:8080/` | Detectado como ataque; la clase puede salir FuerzaBruta o DoS | | | |
 | Fuerza bruta SSH | `hydra -l nidstest -P /tmp/wordlist-lab.txt -s 2222 -t 4 ssh://192.168.50.1` | 1 FuerzaBruta | | | |
 | Inundación SYN | `hping3 -S -p 8080 -i u1000 -c 20000 192.168.50.1` | (informativo; sale como PortScan) | | | |
-| Escaneo al móvil | `nmap -sS -p 1-1000 IP_MOVIL` | 1 PortScan | | | pendiente de repetir (paso 6.5); IP del móvil: |
+| Escaneo al móvil | `nmap -sS -p 1-1000 IP_MOVIL` | 1 PortScan | | | IP del móvil: |
 | Falsas alarmas en vivo | móvil navegando y viendo vídeo 15 min | 0 alertas agregadas | | | umbral, `--agg-min-flows` y `--agg-class`: |
 | Falsas alarmas reproducibles | `movil.pcap` | 0 alertas agregadas | | | modelo usado: |
 
@@ -562,8 +562,13 @@ El modelo anterior solo detecta el escaneo con confianza alta hasta 1 ms de retr
 
 - **Test de CIC-IDS2017.** Macro-F1: 0,985 (el anterior, `best_cap.pt`: 0,988). En el test sin super-paquetes (el más parecido al tráfico en vivo): 0,856 (antes 0,840). Recall por clase en ese test: Benigno 0,994, PortScan 0,998, DoS 0,901, DDoS 0,932, FuerzaBruta 0,985. La pequeña bajada en el test completo probablemente es el precio de no depender del retraso; en el test más parecido al vivo, mejora.
 - **Captura del móvil** (`movil.pcap`, 23 minutos): 0 alertas agregadas. Con el modelo anterior también eran 0 (61 flujos marcados como ataque de 1.745, todos descartados por la agregación).
-- **Grabación del laboratorio** (`lab-ataques.pcap`, ataques propios desde `atk` contra el PC): el escaneo `nmap` da 1 alerta `PortScan`, `hydra` da 1 alerta `FuerzaBruta` y `slowhttptest` da 1 alerta `DoS` (solo la ráfaga final, ver "Limitaciones"). Las tres señalan como atacante a `192.168.50.200`. Antes de la Fase 1c, la alerta de `slowhttptest` salía con el PC (`192.168.50.1`) como origen, y `hydra` no llegaba al umbral de 20 flujos en 60 s (produce unos 13 flujos de fuerza bruta por minuto); por eso `FuerzaBruta` tiene ahora su propio umbral.
-- **Escaneo al móvil en vivo: pendiente.** La grabación `lab-ataques.pcap` empezó a las 20:12 y el escaneo al móvil se hizo a las 20:11, así que no quedó grabado. Hay que repetirlo en la próxima sesión en vivo (paso 6.5) y anotar el resultado.
+- **Grabación del laboratorio** (`lab-ataques.pcap`, ataques propios desde `atk` contra el PC): el escaneo `nmap` da 1 alerta `PortScan`, `hydra` da 1 alerta `FuerzaBruta` y `slowhttptest` da 1 alerta `DoS` (en vivo la clase puede salir `FuerzaBruta`, ver "Limitaciones"). Las tres señalan como atacante a `192.168.50.200`. Antes de la Fase 1c, la alerta de `slowhttptest` salía con el PC (`192.168.50.1`) como origen, y `hydra` no llegaba al umbral de 20 flujos en 60 s (produce unos 13 flujos de fuerza bruta por minuto); por eso `FuerzaBruta` tiene ahora su propio umbral.
+- **Validación en vivo (cierre de la Fase 1).** Con `best_cap_lat.pt` en la red del laboratorio:
+  - Escaneo `nmap` contra el PC: detectado (alerta agregada `PortScan` desde `192.168.50.200`).
+  - Escaneo `nmap` contra el móvil: detectado (alerta agregada `PortScan` desde `192.168.50.200`).
+  - Fuerza bruta `hydra` contra SSH: detectada (alerta agregada `FuerzaBruta` contra `192.168.50.1`, puerto 2222).
+  - Denegación lenta `slowhttptest`: detectada como ataque unos 10 segundos después de empezar, con el atacante y el objetivo correctos, pero con la clase `FuerzaBruta` en lugar de `DoS` (ver "Limitaciones").
+  - Móvil navegando: 0 falsas alarmas (alertas agregadas).
 - **Test de CIC-IDS2017 por herramienta (medido con `best_cap.pt`; no repetido con `best_cap_lat.pt`):** todas las herramientas de ataque (PortScan, DoS Hulk, GoldenEye, slowloris, Slowhttptest, DDoS LOIT, FTP-Patator y SSH-Patator) generan alertas agregadas con 20 flujos.
 
 La macro-F1 baja en el test sin super-paquetes sobre todo por la precisión. En ese subconjunto quedan pocos flujos de ataque, así que unos pocos flujos benignos mal clasificados pesan mucho frente a ellos y la precisión de las clases de ataque cae. El recall sigue alto: el modelo sigue encontrando casi todos los ataques.

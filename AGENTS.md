@@ -2,6 +2,8 @@
 
 Guía para los agentes que trabajan en este repositorio. Léela completa antes de actuar.
 
+> **Si eres el asistente de un compañero del equipo**, empieza por `README.md`, el diseño (`docs/superpowers/specs/2026-11-30-nids-capture-and-model-design.md`) y `graphify-out/GRAPH_REPORT.md` (resumen del grafo de conocimiento del proyecto). Las reglas de seguridad y las reglas técnicas de este fichero son obligatorias para todos.
+
 ## Proyecto
 
 NIDS (sistema de detección de intrusiones en red) para una asignatura de deep learning. El PC actúa de AP y router, captura el tráfico con nfstream, lo clasifica con modelos de PyTorch y escribe alertas en JSONL.
@@ -26,7 +28,9 @@ Reglas del método:
 - Ninguna tarea se da por terminada con hallazgos Critical o Important sin resolver.
 - Solo se detiene la ejecución ante: una operación irreversible o destructiva, una acción de seguridad, un efecto fuera del repositorio (push, publicación) o un plan tan roto que todo camino es una suposición.
 
-## Roles y modelos
+## Roles y modelos (configuración usada durante el desarrollo)
+
+Esta es la configuración con la que se desarrolló la Fase 1. Es orientativa: otros miembros del equipo pueden usar otros modelos, siempre que respeten las reglas de seguridad y técnicas.
 
 | Rol | Modelo | Responsabilidad |
 |---|---|---|
