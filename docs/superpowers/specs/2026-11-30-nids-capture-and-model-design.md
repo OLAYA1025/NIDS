@@ -158,3 +158,28 @@ Aprobado por el usuario el 2026-12-01 ("impleméntalos").
 - Recall de test mayor que 0 en todas las clases, informado también por herramienta de ataque.
 - Reproducir `movil.pcap` con `nids.live` produce 0 alertas agregadas.
 - En vivo, con ufw abierto: nmap produce una alerta agregada PortScan y slowhttptest una DoS.
+
+## Fase 1c (2026-12-02): latencia Wi-Fi, orientación y fuerza bruta lenta
+
+Aprobado por el usuario el 2026-12-02 ("implementa los cambios").
+
+### Evidencia
+
+- Un escaneo nmap contra el móvil (Wi-Fi) no genera alertas. El móvil responde a los SYN con 100–240 ms de retraso; los flujos PortScan de CIC-IDS2017 duran 0 ms (víctima por cable). Con el mismo escaneo sintético, `best_cap.pt` predice PortScan con RTT ≤ 1 ms y Benigno con RTT ≥ 20 ms.
+- `br-nids` sí ve el tráfico entre equipos de la red (modo promiscuo); no hace falta una interfaz espejo.
+- slowhttptest produjo una alerta DoS con origen 192.168.50.1: los trozos de conexión que empiezan con un paquete del servidor quedan con el servidor como origen.
+- hydra produce ~13 flujos FuerzaBruta por minuto; nunca llega a 20 en 60 s.
+- slowhttptest con `-i 10` produce conexiones enteras de ~118 s y 33 paquetes, que se clasifican como Benigno. Los flujos etiquetados como slowhttptest/slowloris en CIC-IDS2017 son trozos de 1–2 paquetes y 0 ms (el intervalo de envío del ataque original superaba el idle timeout de 15 s). Es una diferencia de dominio que el aumento de latencia no corrige.
+
+### Decisiones
+
+1. Aumento de datos de latencia en el entrenamiento (detalles en el plan de la Fase 1c), solo en train.
+2. Orientación cliente/servidor de cada alerta por puerto efímero (≥ 32768).
+3. Umbrales de agregación por clase; FuerzaBruta con ventana más larga y menos flujos.
+4. La limitación de slow-DoS se documenta; su corrección (features por conexión de larga duración o agregadas por servidor) queda para la siguiente fase.
+
+### Criterios de éxito
+
+- El escaneo sintético con RTT de 20–240 ms se clasifica como PortScan con confianza alta.
+- `movil.pcap` sigue dando 0 alertas agregadas; el test de CIC no empeora más de 0,02 de macro-F1.
+- En `lab-ataques.pcap`, el escaneo al PC y hydra generan alertas agregadas con el atacante 192.168.50.200.
