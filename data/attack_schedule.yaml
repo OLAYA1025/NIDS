@@ -1,0 +1,115 @@
+# Tabla de ataques de CIC-IDS2017 para etiquetar flujos (nids.labeling).
+#
+# Fuentes:
+#   [S1] UNB CIC, página oficial del dataset (horario, IPs, NAT):
+#        https://www.unb.ca/cic/datasets/ids-2017.html
+#   [S2] Engelen, Rimmer, Joosen, "Troubleshooting an Intrusion Detection
+#        Dataset: the CICIDS2017 Case Study", WTMC 2021, documentación extendida:
+#        https://intrusion-detection.distrinet-research.be/WTMC2021/extended_doc.html
+#   [S3] Código de etiquetado de Engelen et al. (ventanas exactas, pares de IP):
+#        https://raw.githubusercontent.com/GintsEngelen/WTMC2021-Code/main/labelling_CSV_flows.py
+#
+# Decisiones (rulings del orquestador):
+#   - Se usan las ventanas afinadas de Engelen [S2/S3], no las oficiales de [S1],
+#     porque las oficiales no reproducen los recuentos de flujos originales.
+#   - Excepción: DoS slowloris empieza a las 09:00:00 (inicio de la captura), no
+#     a las 02:23:00 que figura en [S2/S3] (posible errata / cota inferior laxa).
+#   - Las horas son hora local del laboratorio (Fredericton, NB). En julio es ADT
+#     (UTC-3): zona "America/Moncton". Los timestamps de nfstream son epoch UTC.
+#   - En el PCAP los ataques externos aparecen con origen 172.16.0.1 (interfaz
+#     interna del firewall, por NAT) y víctima 192.168.10.50 [S1, S3].
+#   - Los ataques fuera del alcance de la Fase 1 (Heartbleed, Botnet ARES) llevan
+#     la etiqueta "Excluir": sus flujos no deben etiquetarse como Benigno y la
+#     construcción del dataset (Tarea 5) los descarta.
+#   - Ventanas inclusivas en ambos extremos. Si varias encajan, gana la primera
+#     en el orden de este archivo.
+#
+# Formato: attacker_ip / victim_ip aceptan una cadena o una lista; se genera una
+# ventana por cada par (atacante, víctima). Fechas y horas entre comillas para
+# que YAML no las convierta.
+
+timezone: America/Moncton
+
+attacks:
+  # --- Martes 2017-07-04: fuerza bruta ---
+  - name: FTP-Patator
+    label: FuerzaBruta
+    date: "2017-07-04"
+    start: "09:17:00"
+    end: "10:30:00"
+    attacker_ip: 172.16.0.1
+    victim_ip: 192.168.10.50
+
+  - name: SSH-Patator
+    label: FuerzaBruta
+    date: "2017-07-04"
+    start: "13:00:00"
+    end: "16:11:00"
+    attacker_ip: 172.16.0.1
+    victim_ip: 192.168.10.50
+
+  # --- Miércoles 2017-07-05: DoS ---
+  - name: DoS slowloris
+    label: DoS
+    date: "2017-07-05"
+    start: "09:00:00"  # ruling: no 02:23:00 de [S2/S3]
+    end: "10:12:59"
+    attacker_ip: 172.16.0.1
+    victim_ip: 192.168.10.50
+
+  - name: DoS Slowhttptest
+    label: DoS
+    date: "2017-07-05"
+    start: "10:13:00"
+    end: "10:38:00"
+    attacker_ip: 172.16.0.1
+    victim_ip: 192.168.10.50
+
+  - name: DoS Hulk
+    label: DoS
+    date: "2017-07-05"
+    start: "10:39:00"
+    end: "11:09:00"
+    attacker_ip: 172.16.0.1
+    victim_ip: 192.168.10.50
+
+  - name: DoS GoldenEye
+    label: DoS
+    date: "2017-07-05"
+    start: "11:10:00"
+    end: "11:23:00"
+    attacker_ip: 172.16.0.1
+    victim_ip: 192.168.10.50
+
+  - name: Heartbleed  # fuera de alcance
+    label: Excluir
+    date: "2017-07-05"
+    start: "15:11:00"
+    end: "15:33:00"
+    attacker_ip: 172.16.0.1
+    victim_ip: 192.168.10.51
+
+  # --- Viernes 2017-07-07: botnet (excluido), PortScan, DDoS ---
+  - name: Botnet ARES  # fuera de alcance
+    label: Excluir
+    date: "2017-07-07"
+    start: "09:30:00"
+    end: "12:59:59"
+    attacker_ip: 205.174.165.73
+    victim_ip: [192.168.10.15, 192.168.10.9, 192.168.10.14, 192.168.10.5, 192.168.10.8]
+
+  - name: PortScan
+    label: PortScan
+    date: "2017-07-07"
+    start: "12:30:00"
+    end: "15:40:00"
+    attacker_ip: 172.16.0.1
+    victim_ip: 192.168.10.50
+
+  - name: DDoS LOIT
+    label: DDoS
+    date: "2017-07-07"
+    start: "15:40:00"
+    end: "16:30:00"
+    attacker_ip: 172.16.0.1
+    victim_ip: 192.168.10.50

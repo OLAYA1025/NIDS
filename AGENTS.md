@@ -2,6 +2,8 @@
 
 Guía para los agentes que trabajan en este repositorio. Léela completa antes de actuar.
 
+> **Si eres el asistente de un compañero del equipo**, empieza por `README.md`, el diseño (`docs/superpowers/specs/2026-11-30-nids-capture-and-model-design.md`) y `graphify-out/GRAPH_REPORT.md` (resumen del grafo de conocimiento del proyecto). Las reglas de seguridad y las reglas técnicas de este fichero son obligatorias para todos.
+
 ## Proyecto
 
 NIDS (sistema de detección de intrusiones en red) para una asignatura de deep learning. El PC actúa de AP y router, captura el tráfico con nfstream, lo clasifica con modelos de PyTorch y escribe alertas en JSONL.
@@ -26,7 +28,9 @@ Reglas del método:
 - Ninguna tarea se da por terminada con hallazgos Critical o Important sin resolver.
 - Solo se detiene la ejecución ante: una operación irreversible o destructiva, una acción de seguridad, un efecto fuera del repositorio (push, publicación) o un plan tan roto que todo camino es una suposición.
 
-## Roles y modelos
+## Roles y modelos (configuración usada durante el desarrollo)
+
+Esta es la configuración con la que se desarrolló la Fase 1. Es orientativa: otros miembros del equipo pueden usar otros modelos, siempre que respeten las reglas de seguridad y técnicas.
 
 | Rol | Modelo | Responsabilidad |
 |---|---|---|
@@ -53,7 +57,14 @@ uv sync                                   # instalar dependencias
 uv run pytest -v                          # todos los tests
 uv run pytest tests/test_features.py -v   # un módulo
 uv run python -m nids.dataset build --day tuesday
-uv run python -m nids.live --source br-nids --model artifacts/best.pt --alerts alerts.jsonl
+uv run python -m nids.train                       # -> artifacts/best.pt
+uv run python -m nids.train --cap-packet-size     # -> artifacts/best_cap.pt (tope de 1514 B)
+uv run python -m nids.train --cap-packet-size --augment-latency   # -> artifacts/best_cap_lat.pt (+ retraso simulado 0,1-300 ms en train)
+sudo .venv/bin/python -m nids.live --source br-nids --model artifacts/best_cap_lat.pt --alerts alerts.jsonl   # (captura: necesita root; solo lo ejecuta el usuario)
+uv run python -m nids.live --source ~/movil.pcap --model artifacts/best_cap_lat.pt --alerts /tmp/movil-alerts.jsonl   # falsos positivos: 0 alertas agregadas
+# nids.live: alerts.jsonl = agregadas; detalle en alerts.flows.jsonl y alerts.lowconf.jsonl; --agg-window 60 --agg-min-flows 20
+# FuerzaBruta tiene ajuste propio (120 s / 10 flujos, por origen y destino): --agg-class FuerzaBruta=120:10; --agg-window/--agg-min-flows no le afectan
+# modelo recomendado en vivo: artifacts/best_cap_lat.pt; alternativa anterior: artifacts/best_cap.pt
 sudo scripts/net-up.sh --dry-run --pass <clave>   # solo lo ejecuta el usuario
 ```
 

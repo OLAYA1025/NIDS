@@ -14,4 +14,12 @@ data/processed/
 artifacts/
 *.pcap
 *.pcapng
-alerts.jsonl
+alerts*.jsonl
+
+# Sesiones de prueba en vivo (alertas guardadas a mano)
+sesiones/
+
+# graphify: internos (se versionan graph.json, graph.html, GRAPH_REPORT.md y los ficheros de manifiesto y coste)
+graphify-out/cache/
+graphify-out/.graphify_*
+graphify-out/obsidian/
