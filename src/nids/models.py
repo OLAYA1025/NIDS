@@ -145,8 +145,9 @@ def augment_latency(
     tiene respuesta (al menos un paquete en cada sentido), se sortea un RTT `r`
     log-uniforme en [0.1, max_rtt_ms] ms y se ajustan solo las features de
     tiempo: duración bidireccional (+r), duración src2dst (+r si tiene 2 o más
-    paquetes), max/mean del tiempo entre paquetes y, en flujos de 2 paquetes,
-    min=r y stddev=0. El resto de columnas no cambia. Solo para el train.
+    paquetes), mean del tiempo entre paquetes y max = max(max, r, mean); en
+    flujos de 2 paquetes (un solo hueco) min = mean = max = nueva duración y
+    stddev = 0. El resto de columnas no cambia. Solo para el train.
     """
     cols = list(feature_columns)
     missing = [c for c in _LAT_COLUMNS if c not in cols]
@@ -169,10 +170,18 @@ def augment_latency(
     out[rows, j["bidirectional_duration_ms"]] = dur
     s2d_rows = rows[s2d[rows] >= 2]
     out[s2d_rows, j["src2dst_duration_ms"]] += r_all[s2d_rows]
-    out[rows, j["bidirectional_max_piat_ms"]] = np.maximum(out[rows, j["bidirectional_max_piat_ms"]], r)
-    out[rows, j["bidirectional_mean_piat_ms"]] = dur / np.maximum(bp - 1, 1)
-    two = rows[bp == 2]
-    out[two, j["bidirectional_min_piat_ms"]] = r_all[two]
+    mean = dur / np.maximum(bp - 1, 1)
+    out[rows, j["bidirectional_mean_piat_ms"]] = mean
+    many = bp > 2
+    m_rows = rows[many]
+    out[m_rows, j["bidirectional_max_piat_ms"]] = np.maximum.reduce(
+        [out[m_rows, j["bidirectional_max_piat_ms"]], r[many], mean[many]]
+    )
+    # 2 paquetes = un solo hueco: min = mean = max = duración, stddev = 0.
+    is_two = bp == 2
+    two = rows[is_two]
+    for k in ("bidirectional_min_piat_ms", "bidirectional_mean_piat_ms", "bidirectional_max_piat_ms"):
+        out[two, j[k]] = dur[is_two]
     out[two, j["bidirectional_stddev_piat_ms"]] = 0.0
     return out
 

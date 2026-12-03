@@ -368,9 +368,9 @@ def test_augment_latency_two_packet_flow_shifts_duration_and_piat():
     r = out[:, c["bidirectional_duration_ms"]] - 0.5
     assert (r >= 0.1 - 1e-4).all() and (r <= 300.0 + 1e-3).all()
     assert len(np.unique(r)) > 1  # cada fila su propio retardo
-    np.testing.assert_allclose(out[:, c["bidirectional_min_piat_ms"]], r, rtol=1e-5)
-    np.testing.assert_allclose(out[:, c["bidirectional_max_piat_ms"]], np.maximum(0.5, r), rtol=1e-5)
-    np.testing.assert_allclose(out[:, c["bidirectional_mean_piat_ms"]], 0.5 + r, rtol=1e-5)
+    # Un solo hueco entre paquetes: min = mean = max = nueva duración.
+    for k in ("bidirectional_min_piat_ms", "bidirectional_mean_piat_ms", "bidirectional_max_piat_ms"):
+        np.testing.assert_allclose(out[:, c[k]], 0.5 + r, rtol=1e-5)
     assert (out[:, c["bidirectional_stddev_piat_ms"]] == 0).all()
     # src2dst solo tiene 1 paquete: su duración no cambia.
     assert (out[:, c["src2dst_duration_ms"]] == 0).all()
@@ -435,6 +435,38 @@ def test_augment_latency_never_negative_or_nan():
     assert np.isfinite(out).all()
     assert (out >= 0).all()
     np.testing.assert_array_equal(out[:10], X[:10])
+
+
+def test_augment_latency_keeps_piat_stats_consistent():
+    from nids.models import augment_latency
+
+    cols = feature_columns()
+    c = {k: cols.index(k) for k in cols}
+    rng = np.random.default_rng(0)
+    n = 1000
+    X = np.zeros((n, len(cols)), dtype=np.float32)
+    for i in range(n):
+        s2d = int(rng.integers(1, 10))
+        d2s = int(rng.integers(1, 10))
+        gaps = rng.exponential(rng.uniform(0.01, 200.0), s2d + d2s - 1)
+        X[i, c["src2dst_packets"]] = s2d
+        X[i, c["dst2src_packets"]] = d2s
+        X[i, c["bidirectional_packets"]] = s2d + d2s
+        X[i, c["bidirectional_duration_ms"]] = gaps.sum()
+        X[i, c["bidirectional_min_piat_ms"]] = gaps.min()
+        X[i, c["bidirectional_mean_piat_ms"]] = gaps.mean()
+        X[i, c["bidirectional_max_piat_ms"]] = gaps.max()
+        X[i, c["bidirectional_stddev_piat_ms"]] = gaps.std()
+    out = augment_latency(X, cols, np.random.default_rng(1), p=1.0)
+    lo = out[:, c["bidirectional_min_piat_ms"]]
+    mean = out[:, c["bidirectional_mean_piat_ms"]]
+    hi = out[:, c["bidirectional_max_piat_ms"]]
+    tol = 1e-4 * np.maximum(mean, 1.0)
+    assert (lo <= mean + tol).all()
+    assert (mean <= hi + tol).all()
+    two = out[:, c["bidirectional_packets"]] == 2
+    assert two.any()
+    assert (out[two, c["bidirectional_stddev_piat_ms"]] == 0).all()
 
 
 def test_augment_latency_missing_column_raises():
