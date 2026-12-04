@@ -66,6 +66,27 @@ def test_parse_query_and_reply_lines():
     assert nd.value == "NODATA-IPv6"
 
 
+def test_parse_local_sources_are_config():
+    # dnsmasq pone como origen DHCP, la ruta del fichero hosts o auth en vez de
+    # reply/cached/config; se tratan como config (respuesta local, cached=True).
+    lines = {
+        "DHCP": "Dec  3 18:20:06 dnsmasq[812]: 8 192.168.50.9/40001 DHCP movil.lan is 192.168.50.23",
+        "hosts": "Dec  3 18:20:06 dnsmasq[812]: 8 192.168.50.9/40001 /etc/hosts nids.lan is 192.168.50.1",
+        "auth": "Dec  3 18:20:06 dnsmasq[812]: 8 192.168.50.9/40001 auth zona.lan is 192.168.50.2",
+    }
+    for source, line in lines.items():
+        ev = parse_dnsmasq_line(line, NOW)
+        assert ev is not None, source
+        assert ev.kind == "config", source
+        assert ev.value.startswith("192.168.50."), source
+        a = DnsAssembler(quiet_ms=1000)
+        a.feed(_q(8, ev.qname, client="192.168.50.9"), 0)
+        a.feed(ev, 0)
+        (rec,) = a.flush(0, force=True)
+        assert (rec["cached"], rec["result"], rec["answers"]) == (True, "respuesta", [ev.value])
+        validate_record(FILES["dns"], rec)
+
+
 def test_parse_ignores_other_lines():
     others = [
         F1,

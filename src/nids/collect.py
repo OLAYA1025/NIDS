@@ -59,7 +59,8 @@ _QUERY = re.compile(
     r"^(?P<serial>\d+) (?P<ip>[0-9A-Fa-f:.]+)/\d+ query\[(?P<qtype>[^\]]+)\] (?P<name>\S+)"
     r" from \S+$")
 _ANSWER = re.compile(
-    r"^(?P<serial>\d+) (?P<ip>[0-9A-Fa-f:.]+)/\d+ (?P<kind>reply|cached|cached-stale|config)"
+    r"^(?P<serial>\d+) (?P<ip>[0-9A-Fa-f:.]+)/\d+"
+    r" (?P<kind>reply|cached|cached-stale|config|DHCP|auth|/\S+)"
     r" (?P<name>\S+) is (?P<value>.+)$")
 # Sufijos que añade log-queries=extra al final de la línea, tras el valor.
 _EXTRA = re.compile(r" \((?:DNSSEC signed|EDE: [^)]*)\)$")
@@ -133,9 +134,12 @@ def parse_dnsmasq_line(line: str, now: datetime) -> DnsEvent | None:
       se quitan.
     - `cached-stale` (respuesta caducada servida desde la caché) se trata como
       `cached`.
+    - Las respuestas locales cuyo origen es `DHCP` (nombre de una concesión),
+      la ruta de un fichero hosts (`/etc/hosts`) o `auth` (zona autoritativa)
+      se tratan como `config` (`cached=True`).
 
     Se ignoran (devuelven `None`) `forwarded`, `dnssec-query`, `validation`,
-    las líneas de arranque, las de DHCP y cualquier otra cosa.
+    las líneas de arranque, las de `dnsmasq-dhcp` y cualquier otra cosa.
     """
     m = _HEADER.match(line.rstrip("\r\n"))
     if m is None or m["func"]:
@@ -153,7 +157,11 @@ def parse_dnsmasq_line(line: str, now: datetime) -> DnsEvent | None:
     if q:
         return DnsEvent(ts=ts, serial=int(q["serial"]), client_ip=q["ip"], kind="query",
                         qname=q["name"], qtype=q["qtype"], value=None)
-    kind = "cached" if a["kind"] == "cached-stale" else a["kind"]
+    kind = a["kind"]
+    if kind == "cached-stale":
+        kind = "cached"
+    elif kind in ("DHCP", "auth") or kind.startswith("/"):
+        kind = "config"
     value = _EXTRA.sub("", a["value"])
     return DnsEvent(ts=ts, serial=int(a["serial"]), client_ip=a["ip"], kind=kind,
                     qname=a["name"], qtype=None, value=value)
