@@ -66,6 +66,15 @@ uv run python -m nids.live --source ~/movil.pcap --model artifacts/best_cap_lat.
 # FuerzaBruta tiene ajuste propio (120 s / 10 flujos, por origen y destino): --agg-class FuerzaBruta=120:10; --agg-window/--agg-min-flows no le afectan
 # modelo recomendado en vivo: artifacts/best_cap_lat.pt; alternativa anterior: artifacts/best_cap.pt
 sudo scripts/net-up.sh --dry-run --pass <clave>   # solo lo ejecuta el usuario
+# Fase 2 (panel): ficheros del contrato en un directorio (docs/fase2/contrato.md)
+sudo .venv/bin/python -m nids.live --source br-nids --model artifacts/best_cap_lat.pt --out-dir data/live   # alerts*.jsonl (3) + traffic.flows.jsonl; solo lo ejecuta el usuario
+sudo .venv/bin/python -m nids.collect --out-dir data/live   # dns.jsonl y leases.jsonl desde /run/nids (root); solo lo ejecuta el usuario
+uv run python -m nids.live --source ~/movil.pcap --model artifacts/best_cap_lat.pt --out-dir /tmp/movil-out   # contrato desde un PCAP, sin sudo
+uv run python -m nids.contract check data/live    # valida los ficheros del contrato presentes en DIR
+uv run python -m nids.fakedata --out-dir data/sample --days 7 --seed 1   # datos inventados (~125 MB); nunca en data/live
+uv run python -m nids.fakedata --out-dir data/sample/directo --live --speed 10   # en directo hasta Ctrl-C
+uv run python -m nids.fakedata examples           # regenera contract/v1/examples/
+docker compose up -d                              # PostgreSQL 17 en 127.0.0.1:5432; solo lo ejecuta el usuario
 ```
 
 ## Reglas de seguridad (obligatorias)
@@ -73,8 +82,10 @@ sudo scripts/net-up.sh --dry-run --pass <clave>   # solo lo ejecuta el usuario
 - Los agentes no ejecutan `hostapd`, `dnsmasq`, `nft` ni scripts de red en modo real. Escriben los scripts, los prueban con `--dry-run` y los ejecuta el usuario con `sudo`.
 - Las reglas `nft` van solo en la tabla `inet nids`. Nunca `flush ruleset`, `iptables` ni cambios en reglas de Docker, libvirt o Tailscale.
 - Los scripts de red tienen reversión completa y son idempotentes.
+- Los agentes no ejecutan `docker compose up` (cambia las reglas de red de Docker). Lo ejecuta el usuario.
 - Los ataques de prueba (nmap, hping3, hydra) solo se lanzan desde el namespace `atk` contra equipos propios del usuario, nunca contra terceros.
 - No se descargan ni procesan datasets sin que el usuario haya confirmado la descarga. Los datos van a `data/raw/` y `data/processed/`, fuera de git.
+- Ningún dato real del laboratorio (IPs, MACs, dominios, horas de `data/live/` o de las grabaciones) entra en git. `data/live/` y `data/sample/` están fuera de git, y `nids.fakedata` no escribe nunca en `data/live/`.
 - No se hace push ni se publica nada sin permiso del usuario.
 
 ## Reglas técnicas del proyecto

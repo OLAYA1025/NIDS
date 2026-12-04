@@ -26,6 +26,8 @@ El detector escribe tres ficheros:
 | `alerts.flows.jsonl` | Todas las alertas por flujo (el detalle de cada flujo marcado). |
 | `alerts.lowconf.jsonl` | Flujos que el modelo cree sospechosos pero con confianza menor que el umbral. |
 
+Para el panel web de la Fase 2, el detector se arranca con `--out-dir data/live` en lugar de `--alerts`: escribe esos tres ficheros en `data/live/` y uno más, `traffic.flows.jsonl`, con **todo** el tráfico (también el normal). Otro programa, `nids.collect`, escribe allí las consultas DNS (`dns.jsonl`) y los dispositivos conectados (`leases.jsonl`). Esos seis ficheros forman el *contrato* con el backend del panel, descrito en [docs/fase2/contrato.md](fase2/contrato.md). El paso 4 explica cómo arrancarlo.
+
 El tráfico multicast, broadcast e IGMP (avisos automáticos de la red local, como mDNS o la búsqueda de impresoras) no se clasifica. Ningún ataque de los que conoce el modelo usa ese tráfico, y en las pruebas era una fuente de falsas alarmas.
 
 ## Requisitos previos
@@ -125,7 +127,7 @@ Curiosamente, parte del dataset CIC-IDS2017 sí se grabó con offloads activos y
 
 ## Pasos
 
-Sigue el orden. Cada paso dice qué deberías ver. Necesitas tres terminales: **A** para el detector, **B** para los servicios de prueba y **C** para los ataques. Todos los comandos se escriben desde la carpeta del proyecto.
+Sigue el orden. Cada paso dice qué deberías ver. Necesitas tres terminales: **A** para el detector, **B** para los servicios de prueba y **C** para los ataques. Si generas datos para el panel (paso 4, "Para el panel"), una cuarta, **D**, para el colector. Todos los comandos se escriben desde la carpeta del proyecto.
 
 ### Paso 1. Levantar la red del laboratorio
 
@@ -140,6 +142,15 @@ Cambia `CLAVE_DEL_WIFI_DEL_LAB` por una contraseña propia de 8 a 63 caracteres.
 Antes verás líneas `+ ethtool -K ... off`, que desactivan los offloads (requisito 4). Algún `AVISO: no se pudo desactivar el offload ...` es normal si la tarjeta no admite ese cambio.
 
 Aviso: mientras el AP esté activo, el PC **deja de conectarse a tu Wi-Fi habitual**. Sigue saliendo a Internet por el cable (WAN).
+
+`net-up.sh` también configura el DNS de la red del laboratorio. El DNS es el servicio que traduce nombres (`www.ejemplo.com`) a IPs, y en esta red lo da `dnsmasq`:
+
+- **Registro de consultas.** `dnsmasq` apunta cada consulta y su respuesta en `/run/nids/dnsmasq.log` (`log-queries=extra`). De ahí saca `nids.collect` el fichero `dns.jsonl` del panel.
+- **Redirección del DNS.** Una regla `nft` en la tabla `inet nids` desvía a `dnsmasq` (`192.168.50.1`, puerto 53) toda consulta DNS normal que un dispositivo envíe a otro servidor, por ejemplo a `8.8.8.8`. El dispositivo recibe la respuesta como si viniera del servidor que eligió. Así esas consultas también quedan registradas.
+- **El DNS cifrado no se ve.** DoT (DNS sobre TLS, puerto 853) y DoH (DNS sobre HTTPS) van cifrados y no se pueden redirigir ni leer. Muchos móviles y navegadores los usan (en Android, la opción "DNS privado"). Sus consultas no aparecen en `dns.jsonl`, aunque su tráfico sí aparece en `traffic.flows.jsonl`.
+- `net-down.sh` quita la regla y borra `/run/nids/dnsmasq.log`.
+
+**Aviso de privacidad.** El registro DNS y `traffic.flows.jsonl` guardan la actividad de quien se conecte a `NIDS-LAB`: qué webs consulta, con quién habla, cuándo y cuántos datos. Si alguien más se conecta (un compañero, un familiar), avísale antes. Estos datos se quedan en tu PC: `data/live/` está en `.gitignore` y no se sube nunca a git.
 
 ### Paso 2. Abrir el cortafuegos (ufw) a la LAN del laboratorio
 
@@ -252,6 +263,28 @@ Opciones de la agregación, por si las necesitas (los valores por defecto sirven
 - `--agg-min-flows 20`: flujos de la misma clase necesarios dentro de la ventana para emitir una alerta agregada.
 - `--agg-class CLASE=VENTANA:FLUJOS`: ventana (en segundos) y número de flujos propios de una clase. Se puede repetir para varias clases. Por defecto ya está `FuerzaBruta=120:10`. Por ejemplo, `--agg-class FuerzaBruta=120:20` pide 20 flujos de fuerza bruta en 120 s. **Ojo:** `--agg-window` y `--agg-min-flows` no cambian `FuerzaBruta`, que tiene su propio ajuste; para cambiarlo usa `--agg-class`.
 - `--flows RUTA`: dónde guardar las alertas por flujo (por defecto, `alerts.flows.jsonl` junto a `alerts.jsonl`).
+
+**Para el panel (Fase 2): `--out-dir` y el colector.** Si vas a generar datos para el backend del panel, arranca el detector así, en lugar del comando de arriba (terminal A):
+
+```bash
+sudo .venv/bin/python -m nids.live --source br-nids --model artifacts/best_cap_lat.pt --out-dir data/live
+```
+
+Escribe en `data/live/` los ficheros `alerts.jsonl`, `alerts.flows.jsonl`, `alerts.lowconf.jsonl` y `traffic.flows.jsonl`, con los nombres fijos del contrato. Con `--out-dir` no se admiten `--flows` ni `--lowconf`; las demás opciones son las mismas. Las alertas se ven en pantalla igual que antes; en los comandos de los pasos 8 y 9, cambia `alerts.jsonl` por `data/live/alerts.jsonl` (y lo mismo con los otros dos ficheros). Si la escritura de `traffic.flows.jsonl` falla (por ejemplo, disco lleno), el detector lo avisa y sigue con las alertas.
+
+En una terminal nueva (**D**), arranca el colector de DNS y DHCP. También necesita `sudo`, porque `/run/nids/` solo lo puede leer root:
+
+```bash
+sudo .venv/bin/python -m nids.collect --out-dir data/live
+```
+
+Resultado esperado: `Colector: /run/nids/dnsmasq.log y /run/nids/dnsmasq.leases -> data/live (Ctrl-C para parar)` y el programa se queda esperando. Escribe `dns.jsonl` (una línea por consulta DNS) y `leases.jsonl` (una línea por cada dispositivo que recibe, renueva o pierde su IP; al arrancar, una por cada dispositivo ya conectado). Por defecto empieza a leer el registro DNS desde el final; para incluir las consultas de antes de arrancarlo, añade `--from-start`. El colector y el detector son independientes: puedes arrancar uno sin el otro. No cierres esta terminal hasta el paso 10.
+
+Los ficheros de `data/live/` se crean con permisos de lectura para todos, así que tu usuario y el backend los pueden leer aunque los escriba un proceso con `sudo`. Igual que con `alerts.jsonl`, el detector y el colector añaden líneas al final. Para empezar una sesión limpia, aparta la carpeta anterior antes de arrancar (`sesiones/` está en `.gitignore`; si `data/live` no existe, el comando dirá `No such file` y no pasa nada):
+
+```bash
+mkdir -p sesiones && sudo mv data/live "sesiones/live-$(date +%Y%m%d-%H%M)"
+```
 
 ### Paso 5. Arrancar los servicios de prueba
 
@@ -455,13 +488,20 @@ Registra los resultados en `artifacts/live_results.md` (créalo si no existe). A
 
 Haz los pasos en este orden:
 
-1. Terminal A: detén el detector con `Ctrl+C`. Al salir imprime una línea JSON con los contadores:
+1. Terminal A: detén el detector con `Ctrl+C`. Si usaste el colector, detenlo también con `Ctrl+C` en la terminal D. Al salir, el detector imprime una línea JSON con los contadores:
    - `flows`: flujos clasificados.
    - `flow_alerts`: alertas por flujo (líneas nuevas en `alerts.flows.jsonl`).
    - `alerts`: alertas agregadas (líneas nuevas en `alerts.jsonl`).
    - `lowconf`: sospechosos de confianza baja.
    - `dropped`: flujos descartados porque el modelo no daba abasto (debería ser 0).
    - `out_of_scope`: flujos multicast, broadcast o IGMP, que no se clasifican.
+   Si arrancaste con `--out-dir data/live`, comprueba los ficheros del contrato (sin `sudo`):
+
+   ```bash
+   uv run python -m nids.contract check data/live
+   ```
+
+   Resultado esperado: seis líneas, una por fichero, como `traffic.flows.jsonl: 12345 líneas OK`, y en `dns.jsonl` un número mayor que 0 si navegaste con el móvil. Los ficheros que no existen se saltan sin avisar: si falta alguno de los seis, revisa que el detector y el colector estuvieran en marcha. Si dice `JSON inválido` en la última línea de un fichero, es que lo comprobaste mientras se escribía; repítelo con los dos programas parados. Para ver algunos dominios: `jq -r '.qname' data/live/dns.jsonl | sort | uniq -c | sort -rn | head`.
 2. Terminal B y B2: detén el servidor web y el SSH con `Ctrl+C`.
 3. Terminal C: elimina el atacante y la red:
 
@@ -512,8 +552,9 @@ Resultado esperado: `"alerts": 0` en esa línea, es decir, ninguna alerta agrega
 - **Tráfico entre clientes Wi-Fi.** Si dos móviles hablan entre sí dentro del AP, la radio puede reenviar ese tráfico sin pasar por el PC. El detector no lo ve de forma garantizada. Sí ve todo lo que pasa por el PC: Internet, el propio PC como destino y el NAT.
 - **Cambio de entorno.** El modelo se entrenó con CIC-IDS2017, grabado en otra red de laboratorio y con otro hardware. Aquí el tráfico llega por un bridge local, con tiempos distintos (por ejemplo, el retraso entre paquetes). Por eso el modelo puede acertar menos que en las pruebas con el dataset. Un resultado malo aquí no prueba que el modelo esté mal entrenado, y uno bueno no garantiza nada frente a ataques reales.
 - **Ataques lentos o pequeños.** Un ataque que produce menos de 20 flujos en 60 segundos (10 en 120 segundos contra el mismo equipo, si es `FuerzaBruta`) no da alerta agregada. Sus flujos siguen en `alerts.flows.jsonl`.
-- **Denegación lenta (`slowhttptest`): se detecta como ataque, pero la clase no es fiable.** En la última prueba en vivo (`-c 500 -H -i 10 -r 100 -l 120`), el detector avisó unos 10 segundos después de empezar, con el atacante (`192.168.50.200`) y el objetivo (`192.168.50.1:8080`) correctos, pero como `FuerzaBruta`: 115 flujos con confianza de 0,91 a 0,97, y solo 17 flujos `DoS`, por debajo del umbral de 20 de esa clase. En la sesión anterior fue al revés: 23 flujos `DoS` y 71 `FuerzaBruta` con confianza baja. La causa es que, vistos flujo a flujo, los dos ataques se parecen: muchas conexiones cortas de un mismo equipo contra un mismo servicio. Además, el modelo solo conoce el DoS lento tal como aparece en CIC-IDS2017. Allí el ataque original enviaba más despacio que el *idle timeout* de 15 segundos, así que sus conexiones quedaron cortadas en trozos de 1 o 2 paquetes y 0 ms. En nuestro laboratorio, con `-i 10`, cada conexión lenta llega entera (unos 118 segundos y 33 paquetes) y el modelo la ve como tráfico normal; lo que dispara la alerta son las conexiones cortas que el ataque abre y cierra. El aumento de latencia no lo corrige, porque el problema es la forma de la conexión, no el retraso. Arreglo previsto para la Fase 2: *ajuste fino* (*fine-tuning*, una forma de *transfer learning* o aprendizaje por transferencia: seguir entrenando el modelo ya entrenado con pocos datos nuevos) con sesiones etiquetadas de nuestro propio laboratorio, usando unas sesiones para entrenar y otras distintas para evaluar.
+- **Denegación lenta (`slowhttptest`): se detecta como ataque, pero la clase no es fiable.** En la última prueba en vivo (`-c 500 -H -i 10 -r 100 -l 120`), el detector avisó unos 10 segundos después de empezar, con el atacante (`192.168.50.200`) y el objetivo (`192.168.50.1:8080`) correctos, pero como `FuerzaBruta`: 115 flujos con confianza de 0,91 a 0,97, y solo 17 flujos `DoS`, por debajo del umbral de 20 de esa clase. En la sesión anterior fue al revés: 23 flujos `DoS` y 71 `FuerzaBruta` con confianza baja. La causa es que, vistos flujo a flujo, los dos ataques se parecen: muchas conexiones cortas de un mismo equipo contra un mismo servicio. Además, el modelo solo conoce el DoS lento tal como aparece en CIC-IDS2017. Allí el ataque original enviaba más despacio que el *idle timeout* de 15 segundos, así que sus conexiones quedaron cortadas en trozos de 1 o 2 paquetes y 0 ms. En nuestro laboratorio, con `-i 10`, cada conexión lenta llega entera (unos 118 segundos y 33 paquetes) y el modelo la ve como tráfico normal; lo que dispara la alerta son las conexiones cortas que el ataque abre y cierra. El aumento de latencia no lo corrige, porque el problema es la forma de la conexión, no el retraso. Arreglo previsto para una fase posterior: *ajuste fino* (*fine-tuning*, una forma de *transfer learning* o aprendizaje por transferencia: seguir entrenando el modelo ya entrenado con pocos datos nuevos) con sesiones etiquetadas de nuestro propio laboratorio, usando unas sesiones para entrenar y otras distintas para evaluar.
 - **Inundación SYN (`hping3`) sale como `PortScan`.** CIC-IDS2017 no tiene inundaciones SYN, así que el modelo no conoce esa clase y la asigna a la más parecida. Que avise es útil; la clase no es la correcta.
+- **DNS cifrado.** Las consultas DNS cifradas (DoT y DoH) no se pueden redirigir ni leer, así que no aparecen en `dns.jsonl`. El ranking de dominios del panel es incompleto para los dispositivos que las usan.
 - **Tráfico local no clasificado.** El multicast, el broadcast `255.255.255.255` y el IGMP no se clasifican. Un ataque que usara solo ese tráfico no se vería.
 - **Solo equipos propios.** Los ataques de esta guía solo van contra `192.168.50.1`, el PC, y el escaneo 6.5 contra tu propio móvil. No los cambies por direcciones de terceros ni de Internet.
 - **Ataques parciales.** `hping3` y `slowhttptest` no reproducen los ataques exactos del dataset. Sirven para comprobar el comportamiento, no para medir una tasa de acierto oficial.

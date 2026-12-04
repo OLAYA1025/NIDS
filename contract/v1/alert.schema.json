@@ -7,7 +7,7 @@
   "additionalProperties": true,
   "required": ["alert_id", "ts", "type", "label", "role", "ip", "flows", "confidence", "first_ts", "last_ts", "dst_ports", "peers", "flow_ids"],
   "properties": {
-    "alert_id": {"$ref": "#/$defs/uuid", "description": "Identificador único de la alerta (UUID versión 4). Los flujos en enfriamiento de alerts.flows.jsonl lo repiten en su campo alert_id."},
+    "alert_id": {"$ref": "#/$defs/uuid", "description": "Identificador único de la alerta (UUID versión 4). En alerts.flows.jsonl lo repiten, en su campo alert_id, el flujo que la disparó y los flujos que llegan durante su enfriamiento."},
     "ts": {"$ref": "#/$defs/ts", "description": "Hora de emisión de la alerta: la del flujo más reciente de su clave (no la del reloj del sistema)."},
     "type": {"const": "agregada", "description": "Tipo de alerta. En v1 siempre \"agregada\"."},
     "label": {"enum": ["PortScan", "DoS", "DDoS", "FuerzaBruta"], "description": "Clase de ataque detectada."},
