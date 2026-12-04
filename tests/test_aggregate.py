@@ -4,15 +4,17 @@ import inspect
 import json
 import math
 import time
+import uuid
 from datetime import UTC, datetime
 from pathlib import Path
 
 import pytest
 
 from nids.aggregate import AlertAggregator, replay_aggregation
+from nids.contract import validate_record
 
 AGG_KEYS = {"ts", "type", "label", "role", "ip", "flows", "confidence",
-            "first_ts", "last_ts", "dst_ports", "peers"}
+            "first_ts", "last_ts", "dst_ports", "peers", "alert_id", "flow_ids"}
 T0 = 1_700_000_000.0  # segundos desde epoch
 
 
@@ -25,6 +27,11 @@ def _flow(t: float, src="10.0.0.1", dst="10.0.0.2", dport=80, label="PortScan",
           conf=0.9) -> dict:
     return {"ts": _iso(T0 + t), "src_ip": src, "src_port": 40000, "dst_ip": dst,
             "dst_port": dport, "protocol": 6, "label": label, "confidence": conf}
+
+
+def _no_id(alerts: list[dict]) -> list[dict]:
+    """Alertas sin `alert_id` (UUID aleatorio) para comparar dos ejecuciones."""
+    return [{k: v for k, v in a.items() if k != "alert_id"} for a in alerts]
 
 
 def _feed(agg: AlertAggregator, flows) -> list[dict]:
@@ -159,8 +166,9 @@ def test_replay_aggregation_matches_incremental():
     agg = AlertAggregator(window_s=30, min_flows=8)
     expected = _feed(agg, flows)
     assert expected  # el escenario dispara algo
-    assert replay_aggregation(flows, window_s=30, min_flows=8) == expected
-    assert replay_aggregation(flows, window_s=30, min_flows=8) == expected  # sin estado
+    expected = _no_id(expected)
+    assert _no_id(replay_aggregation(flows, window_s=30, min_flows=8)) == expected
+    assert _no_id(replay_aggregation(flows, window_s=30, min_flows=8)) == expected  # sin estado
 
 
 def test_one_attacker_plus_noise_gives_one_alert():
@@ -275,7 +283,7 @@ def test_per_class_threshold_fires_bruteforce_slowly():
     # Enfriamiento de 120 s (no 60 s): el siguiente aviso no llega antes.
     assert len(fired) >= 2
     assert brute[fired[1]]["ts"] >= _iso(T0 + 9 * 4.6 + 120)
-    assert replay_aggregation(brute) == _feed(AlertAggregator(), brute)
+    assert _no_id(replay_aggregation(brute)) == _no_id(_feed(AlertAggregator(), brute))
 
 
 def test_per_class_long_window_not_pruned_by_other_classes():
@@ -345,7 +353,7 @@ def test_bruteforce_same_target_fires():
     assert set(a) == AGG_KEYS | {"target"}
     assert a["role"] == "origen" and a["ip"] == "192.168.50.66"
     assert a["target"] == "192.168.50.1" and a["peers"] == 1 and a["flows"] == 10
-    assert replay_aggregation(flows) == out[9]
+    assert _no_id(replay_aggregation(flows)) == _no_id(out[9])
     # Otras clases no llevan "target".
     ps = _feed(AlertAggregator(), [_flow(i, dport=1000 + i) for i in range(20)])
     assert len(ps) == 1 and "target" not in ps[0]
@@ -425,3 +433,110 @@ def test_memory_sweep_uses_late_margin():
     kept = run(60 + 100)
     assert len(kept) == 1 and kept[0]["flows"] == 20
     assert run(60 + 301) == []  # la clave se borró: el primer flujo ya no cuenta
+
+
+# --- Identificadores (Fase 2): alert_id y flow_ids ---------------------------
+
+def _idflow(t: float, n: int, **kw) -> dict:
+    """Flujo con `flow_id` determinista para poder comprobar el enlace."""
+    f = _flow(t, **kw)
+    f["flow_id"] = f"flow-{n}"
+    return f
+
+
+def _ids(prefix: str = "alert"):
+    """`id_factory` determinista: alert-0, alert-1, ..."""
+    counter = iter(range(10_000))
+    return lambda: f"{prefix}-{next(counter)}"
+
+
+def test_default_id_factory_is_uuid4():
+    agg = AlertAggregator(window_s=60, min_flows=2)
+    out = _feed(agg, [_idflow(0, 0), _idflow(1, 1)])
+    assert len(out) == 1
+    assert uuid.UUID(out[0]["alert_id"]).version == 4
+    assert str(uuid.UUID(out[0]["alert_id"])) == out[0]["alert_id"]
+
+
+def test_fired_alert_has_alert_id_and_flow_ids():
+    agg = AlertAggregator(id_factory=_ids())
+    # Llegan desordenados: flow_ids debe ir en orden de ts, como _fire.
+    flows = [_idflow(i * 0.5, i, dport=1000 + i) for i in range(20)]
+    order = list(range(20))
+    order[3], order[7] = order[7], order[3]
+    fired, link = [], []
+    for i in order:
+        out, alert_id = agg.add_linked(flows[i])
+        fired.extend(out)
+        link.append(alert_id)
+    assert len(fired) == 1
+    a = fired[0]
+    assert a["alert_id"] == "alert-0"
+    assert a["flow_ids"] == [f"flow-{i}" for i in range(20)]
+    assert link[:-1] == [None] * 19 and link[-1] == "alert-0"
+
+
+def test_fired_alert_validates_against_contract():
+    agg = AlertAggregator()
+    flows = []
+    for i in range(20):
+        f = _flow(i * 0.5, dport=1000 + i)
+        f["flow_id"] = str(uuid.uuid4())
+        flows.append(f)
+    out = _feed(agg, flows)
+    assert len(out) == 1
+    validate_record("alerts.jsonl", out[0])
+
+
+def test_cooldown_flows_get_alert_id():
+    agg = AlertAggregator(id_factory=_ids())
+    fired = _feed(agg, [_idflow(i * 0.5, i) for i in range(20)])
+    assert len(fired) == 1
+    # Flujo 21 del mismo origen dentro de la ventana: cubierto por la alerta.
+    assert agg.add_linked(_idflow(11, 20)) == ([], "alert-0")
+    # También uno tardío (ts anterior a la alerta).
+    assert agg.add_linked(_idflow(0.2, 21)) == ([], "alert-0")
+
+
+def test_destination_cooldown_links_to_destination_alert():
+    agg = AlertAggregator(window_s=60, min_flows=6, min_sources_dst=3, id_factory=_ids())
+    flows = [_idflow(i, i, src=f"10.0.1.{i % 3}", label="DDoS") for i in range(6)]
+    fired = _feed(agg, flows)
+    assert len(fired) == 1 and fired[0]["role"] == "destino"
+    assert fired[0]["alert_id"] == "alert-0"
+    # Un origen nuevo contra la misma víctima: su origen no está en
+    # enfriamiento, pero el destino sí.
+    assert agg.add_linked(_idflow(7, 6, src="10.0.1.99", label="DDoS")) == ([], "alert-0")
+
+
+def test_unrelated_flow_has_no_link():
+    agg = AlertAggregator(id_factory=_ids())
+    _feed(agg, [_idflow(i * 0.5, i) for i in range(20)])
+    other = _idflow(11, 99, src="10.0.9.1", dst="10.0.9.2")
+    assert agg.add_linked(other) == ([], None)
+    # Otra clase desde el mismo origen tampoco está cubierta.
+    assert agg.add_linked(_idflow(11, 100, label="DoS")) == ([], None)
+
+
+def test_missing_flow_id_is_tolerated():
+    agg = AlertAggregator(window_s=60, min_flows=4, id_factory=_ids())
+    flows = [_flow(0), _idflow(1, 1), _flow(2), _idflow(3, 3)]
+    fired = _feed(agg, flows)
+    assert len(fired) == 1 and fired[0]["flows"] == 4
+    assert fired[0]["flow_ids"] == ["flow-1", "flow-3"]
+    assert agg.add_linked(_flow(4)) == ([], "alert-0")
+
+
+def test_cooldown_link_released_by_sweep():
+    agg = AlertAggregator(id_factory=_ids())
+    _feed(agg, [_idflow(i * 0.5, i) for i in range(20)])
+    assert agg.add_linked(_idflow(10, 20)) == ([], "alert-0")
+    # Un flujo de otro equipo mucho después hace avanzar el "ahora" global:
+    # el barrido libera ventanas, enfriamiento y su alert_id.
+    other = _idflow(9.5 + 60 + 301, 21, src="10.0.9.1", dst="10.0.9.2")
+    agg.add(other)
+    # Solo quedan las dos claves de ese flujo; las del ataque son 0.
+    assert agg.n_keys() == 2
+    assert agg._cooldown_ids == {}
+    # Un flujo tardío del atacante ya no queda enlazado a la alerta liberada.
+    assert agg.add_linked(_idflow(10.5, 22)) == ([], None)
