@@ -22,6 +22,12 @@ Cada clase puede tener su propia ventana y umbral (`per_class`): hydra genera
 unos 13 flujos FuerzaBruta por minuto y nunca llegaría a 20 en 60 s, así que
 por defecto FuerzaBruta usa 120 s y 10 flujos.
 
+Identificadores: cada alerta agregada lleva `alert_id` (UUID versión 4 por
+defecto) y `flow_ids`, los `flow_id` de los flujos de su ventana. Los flujos
+que llegan después y caen en el enfriamiento de la alerta quedan enlazados a
+ella por `add_linked`, que devuelve su `alert_id`. Así un backend puede unir
+exactamente una alerta agregada con todos sus flujos.
+
 La fuerza bruta es "muchos intentos contra el mismo objetivo": para las clases
 de `same_target_classes` (por defecto FuerzaBruta) la clave de origen incluye
 también el destino. Así el tráfico HTTPS normal de un móvil, repartido entre
@@ -32,7 +38,8 @@ from __future__ import annotations
 
 import heapq
 import math
-from collections.abc import Iterable
+import uuid
+from collections.abc import Callable, Iterable
 from datetime import datetime
 
 from nids.config import CLASSES
@@ -144,6 +151,9 @@ class AlertAggregator:
 
     `same_target_classes`: `None` usa `DEFAULT_SAME_TARGET`; un conjunto vacío
     vuelve a la clave de origen sin destino para todas las clases.
+
+    `id_factory` crea el `alert_id` de cada alerta disparada; por defecto
+    `str(uuid.uuid4())`. Los tests pasan uno determinista.
     """
 
     def __init__(
@@ -153,6 +163,7 @@ class AlertAggregator:
         min_sources_dst: int = 3,
         per_class: dict[str, tuple[float, int]] | None = None,
         same_target_classes: Iterable[str] | None = None,
+        id_factory: Callable[[], str] = lambda: str(uuid.uuid4()),
     ):
         if min_sources_dst < 1:
             raise ValueError("min_sources_dst debe ser >= 1")
@@ -185,6 +196,8 @@ class AlertAggregator:
         self._last_sweep: int | None = None
         self._windows: dict[tuple, _Window] = {}
         self._cooldown: dict[tuple, float] = {}  # clave -> fin del enfriamiento (ms)
+        self._cooldown_ids: dict[tuple, str] = {}  # clave -> alert_id de su enfriamiento
+        self._id_factory = id_factory
 
     def _params(self, window_s: float, min_flows: int) -> tuple[float, int, int]:
         """Valida y devuelve (ventana en ms, min_flows, tope por origen)."""
@@ -215,6 +228,16 @@ class AlertAggregator:
 
     def add(self, alert: dict) -> list[dict]:
         """Añade una alerta por flujo y devuelve las alertas agregadas que dispara."""
+        return self.add_linked(alert)[0]
+
+    def add_linked(self, alert: dict) -> tuple[list[dict], str | None]:
+        """Como `add`, y además devuelve el `alert_id` que cubre este flujo.
+
+        Es el de la alerta que dispara el flujo, o el de la alerta cuya clave
+        (de origen o de destino, la que bloqueó el flujo) está en
+        enfriamiento. `None` si el flujo no queda cubierto por ninguna alerta
+        (todavía): si luego entra en una alerta, aparece en sus `flow_ids`.
+        """
         ts = _ts_ms(alert["ts"])
         if self._now is None or ts > self._now:
             self._now = ts
@@ -228,7 +251,8 @@ class AlertAggregator:
         k_dst = (DEST, alert["dst_ip"], label)
 
         if self._in_cooldown(k_src, ts):
-            return []  # origen en enfriamiento: el flujo tampoco cuenta para el destino
+            # Origen en enfriamiento: el flujo tampoco cuenta para el destino.
+            return [], self._cooldown_ids[k_src]
         win = self._admit(k_src, ts, window_ms, None)
         if win is not None:
             win.add(fid, ts, alert)
@@ -237,20 +261,20 @@ class AlertAggregator:
                 fired, entries = self._fire(k_src)
                 # Los flujos de ese origen ya están en su alerta: fuera de los destinos.
                 self._remove_elsewhere(entries, DEST, label)
-                return [fired]  # el flujo que dispara no cuenta para el destino
+                return [fired], fired["alert_id"]  # el flujo que dispara no cuenta para el destino
 
         if self._in_cooldown(k_dst, ts):
-            return []
+            return [], self._cooldown_ids[k_dst]
         win = self._admit(k_dst, ts, window_ms, src_cap)
         if win is None:
-            return []
+            return [], None
         win.add(fid, ts, alert)
         win.prune(win.now - window_ms)
         if win.capped >= min_flows and len(win.per_src) >= self.min_sources_dst:
             fired, entries = self._fire(k_dst)
             self._remove_elsewhere(entries, ORIGIN, label)
-            return [fired]
-        return []
+            return [fired], fired["alert_id"]
+        return [], None
 
     def _remove_elsewhere(
         self, entries: dict[int, tuple[int, dict]], role: str, label: str
@@ -304,17 +328,25 @@ class AlertAggregator:
         for key, until in list(self._cooldown.items()):
             if until < limit:
                 del self._cooldown[key]
+                self._cooldown_ids.pop(key, None)
 
     def _fire(self, key: tuple) -> tuple[dict, dict[int, tuple[int, dict]]]:
-        """Saca la ventana de `key`, la pone en enfriamiento; devuelve (alerta, flujos)."""
+        """Saca la ventana de `key`, la pone en enfriamiento; devuelve (alerta, flujos).
+
+        La alerta lleva un `alert_id` nuevo, que se guarda con el enfriamiento,
+        y `flow_ids` en orden de `ts` (se saltan los flujos sin `flow_id`).
+        """
         role, ip, label = key[0], key[1], _label(key)
         win = self._windows.pop(key)
         alerts = [a for _, a in sorted(win.entries.values(), key=lambda e: e[0])]
         other = "dst_ip" if role == ORIGIN else "src_ip"
+        alert_id = self._id_factory()
         # Reloj de la clave (mayor ts que ha entrado): la alerta nunca es
         # anterior a su último flujo.
         self._cooldown[key] = win.now + self._settings(label)[0]
+        self._cooldown_ids[key] = alert_id
         alert = {
+            "alert_id": alert_id,
             "ts": win.now_iso,
             "type": "agregada",
             "label": label,
@@ -326,6 +358,7 @@ class AlertAggregator:
             "last_ts": alerts[-1]["ts"],
             "dst_ports": sorted({int(a["dst_port"]) for a in alerts})[:MAX_PORTS],
             "peers": len({a[other] for a in alerts}),
+            "flow_ids": [a["flow_id"] for a in alerts if a.get("flow_id") is not None],
         }
         if len(key) == 4:
             alert["target"] = key[2]  # clave (origen, src_ip, dst_ip, label)

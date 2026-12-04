@@ -8,6 +8,7 @@
 #       scripts/net-up.sh --dry-run [...]      # solo imprime los comandos, sin root
 #
 # Solo toca la tabla nft "inet nids". Nunca hace "flush ruleset" ni usa iptables.
+# DNS: dnsmasq registra las consultas en /run/nids/dnsmasq.log (privacidad) y se le redirige el puerto 53.
 # Desactiva los offloads GRO/LRO (WAN, AP) y GRO/GSO/TSO (br-nids) con ethtool y
 # guarda su estado previo; net-down.sh lo restaura.
 # Reversión: scripts/net-down.sh (se ejecuta sola si un paso falla).
@@ -234,15 +235,24 @@ dhcp-range=$DHCP_RANGE
 dhcp-option=option:router,$LAN_IP
 dhcp-option=option:dns-server,$LAN_IP
 dhcp-leasefile=$RUN_DIR/dnsmasq.leases
+log-queries=extra
+log-facility=$RUN_DIR/dnsmasq.log
 EOF
 )"
 
 # Las dos primeras líneas hacen la carga idempotente sin tocar otras tablas:
 # crean la tabla si no existe y la borran, y luego se define entera.
+# prerouting redirige a dnsmasq el DNS sin cifrar (puerto 53) que va a otro
+# servidor (p. ej. 8.8.8.8 fijo en el equipo); el DNS cifrado (DoH/DoT) no se toca.
 NFT_CONTENT="$(cat <<EOF
 table inet nids
 delete table inet nids
 table inet nids {
+    chain prerouting {
+        type nat hook prerouting priority dstnat; policy accept;
+        iifname "$BRIDGE" ip daddr != $LAN_IP udp dport 53 dnat ip to $LAN_IP:53
+        iifname "$BRIDGE" ip daddr != $LAN_IP tcp dport 53 dnat ip to $LAN_IP:53
+    }
     chain postrouting {
         type nat hook postrouting priority srcnat; policy accept;
         ip saddr $LAN_SUBNET oifname "$WAN" masquerade

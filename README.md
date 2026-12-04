@@ -19,7 +19,17 @@ flowchart LR
 
 En texto: captura → nfstream → filtro → modelo → agregación → alertas. Entre la captura y el modelo hay una cola acotada (de tamaño limitado), para que el detector no se quede sin memoria si el modelo no da abasto. La extracción de flujos es la misma función al entrenar y en vivo (`nids.features`), así el modelo ve en vivo exactamente las mismas medidas que vio al entrenar.
 
-## Estado actual: Fase 1 cerrada
+## Estado actual: Fase 2 en curso
+
+La Fase 1 (captura, modelo y alertas) está cerrada; sus resultados están abajo. La Fase 2 añade un panel web para el responsable de seguridad de la red: alertas en tiempo real y estadísticas del tráfico. En este repositorio, la parte de detección de la Fase 2 ya escribe los datos que necesita el panel: todo el tráfico (`traffic.flows.jsonl`), las consultas DNS (`dns.jsonl`) y los dispositivos de la red (`leases.jsonl`), con un formato fijo, el **contrato** ([docs/fase2/contrato.md](docs/fase2/contrato.md)). El backend (Rust y PostgreSQL) y el frontend (Angular) los construyen dos compañeros, cada uno con su guía:
+
+- [docs/fase2/guia-backend.md](docs/fase2/guia-backend.md)
+- [docs/fase2/guia-frontend.md](docs/fase2/guia-frontend.md)
+- [docs/fase2/guia-git.md](docs/fase2/guia-git.md): ramas, commits y Pull Requests.
+
+Para desarrollar el panel no hace falta el laboratorio: `uv run python -m nids.fakedata --out-dir data/sample` genera datos inventados con el mismo formato.
+
+### Resultados de la Fase 1
 
 Modelo recomendado: `best_cap_lat.pt` (red residual entrenada con `--cap-packet-size --augment-latency`).
 
@@ -40,7 +50,7 @@ Detalles y cifras por clase en el apartado "Resultados de calibración" de [docs
 
 ### Limitaciones conocidas
 
-- **Denegación lenta confundida con fuerza bruta.** `slowhttptest` se detecta como ataque, con el atacante y el objetivo correctos, pero la clase cambia de una sesión a otra entre `FuerzaBruta` y `DoS`. Vistos flujo a flujo, los dos ataques se parecen (muchas conexiones cortas de un equipo contra un servicio), y el modelo solo conoce el DoS lento tal como aparece en CIC-IDS2017. Arreglo previsto para la Fase 2: *ajuste fino* (*fine-tuning*, seguir entrenando el modelo ya entrenado con pocos datos nuevos) con sesiones etiquetadas de nuestro laboratorio, separando sesiones de entrenamiento y de evaluación.
+- **Denegación lenta confundida con fuerza bruta.** `slowhttptest` se detecta como ataque, con el atacante y el objetivo correctos, pero la clase cambia de una sesión a otra entre `FuerzaBruta` y `DoS`. Vistos flujo a flujo, los dos ataques se parecen (muchas conexiones cortas de un equipo contra un servicio), y el modelo solo conoce el DoS lento tal como aparece en CIC-IDS2017. Arreglo previsto para una fase posterior: *ajuste fino* (*fine-tuning*, seguir entrenando el modelo ya entrenado con pocos datos nuevos) con sesiones etiquetadas de nuestro laboratorio, separando sesiones de entrenamiento y de evaluación.
 - **Inundación SYN (`hping3`) sale como `PortScan`.** CIC-IDS2017 no tiene inundaciones SYN, así que el modelo la asigna a la clase más parecida.
 - **Pocos ejemplos de `PortScan` en entrenamiento.** Entre entrenamiento y prueba se deja un hueco de 120 segundos para que no se parezcan demasiado. `nmap` genera miles de flujos por segundo, así que ese hueco se come casi todo el escaneo que debía ir a entrenamiento (390 flujos de 160.387). La detección no sufre (recall 0,998), pero queda pendiente ajustar el hueco.
 - **Diferencias entre CIC-IDS2017 y nuestra red.** El dataset se grabó en otra red y con otro hardware: tiene "super-paquetes" (varios paquetes unidos por la tarjeta de red) y víctimas por cable que contestan en 0 ms. Los modelos `_cap` y `_lat` compensan parte de esto, pero el modelo puede acertar menos en vivo que en el test.
@@ -84,6 +94,8 @@ La lista completa está en el apartado "Limitaciones" de [docs/runbook-live-vali
 
    También acepta un PCAP como fuente, sin `sudo`: `uv run python -m nids.live --source grabacion.pcap --model artifacts/best_cap_lat.pt --alerts /tmp/alerts.jsonl`. La alerta agregada salta con 20 flujos de la misma clase en 60 segundos; la fuerza bruta, con 10 flujos en 120 segundos contra el mismo equipo (`--agg-class FuerzaBruta=VENTANA:FLUJOS` para cambiarlo).
 
+   Para el panel de la Fase 2, en vez de `--alerts` se usa `--out-dir data/live`, que escribe los cuatro ficheros del detector con los nombres del contrato, y en otra terminal se arranca el colector de DNS y DHCP, `sudo .venv/bin/python -m nids.collect --out-dir data/live`.
+
    La guía completa (levantar la red, abrir el cortafuegos, crear el atacante, lanzar los ataques y leer las alertas) está en [docs/runbook-live-validation.md](docs/runbook-live-validation.md).
 
 ## Mapa del repositorio
@@ -97,9 +109,19 @@ La lista completa está en el apartado "Limitaciones" de [docs/runbook-live-vali
 | `src/nids/models.py` | Modelos: Random Forest (línea base) y redes de PyTorch (`ResidualMLP`, CNN 1D). |
 | `src/nids/train.py` | Entrena y compara los modelos; guarda el mejor y los informes en `artifacts/`. |
 | `src/nids/evaluate.py` | Métricas comunes: macro-F1 y recall por clase. |
-| `src/nids/live.py` | Detector en vivo: nfstream, cola acotada, clasificador y alertas. |
-| `src/nids/aggregate.py` | Agregación de alertas por flujo en alertas de ataque. |
+| `src/nids/live.py` | Detector en vivo: nfstream, cola acotada, clasificador y alertas. Con `--out-dir` escribe también todo el tráfico. |
+| `src/nids/aggregate.py` | Agregación de alertas por flujo en alertas de ataque, con `alert_id` y `flow_ids`. |
 | `src/nids/alerts.py` | Escritura de alertas en JSONL. |
+| `src/nids/traffic.py` | Convierte cada flujo de nfstream en una línea de `traffic.flows.jsonl`. |
+| `src/nids/collect.py` | Colector: lee el registro DNS y las concesiones DHCP de `dnsmasq` y escribe `dns.jsonl` y `leases.jsonl`. |
+| `src/nids/contract.py` | Validación de los ficheros contra el contrato (`python -m nids.contract check DIR`). |
+| `src/nids/fakedata/` | Generador de datos de prueba inventados con el formato del contrato. |
+| `src/nids/timefmt.py` | Formato común de las horas (ISO 8601 en UTC con milisegundos). |
+| `contract/v1/` | El contrato: un JSON Schema por fichero y ejemplos pequeños en `examples/`. Frontera entre la detección y el backend. |
+| `backend/` | Backend del panel (Rust). De momento, solo su README. |
+| `frontend/` | Frontend del panel (Angular). De momento, solo su README. |
+| `docker-compose.yml`, `.env.example` | PostgreSQL 17 para desarrollo (solo en `127.0.0.1`) y variables de entorno de ejemplo. |
+| `docs/fase2/` | Contrato y guías de backend, frontend y git. |
 | `tests/` | Tests con pytest, un fichero por módulo (`test_<módulo>.py`), más los de los scripts de red. |
 | `scripts/net-up.sh`, `scripts/net-down.sh` | Montan y desmontan la red del laboratorio (AP Wi-Fi, bridge, DHCP, NAT). |
 | `scripts/attacker-ns.sh` | Crea y borra el namespace `atk`, el "atacante" dentro del propio PC. |
@@ -107,13 +129,15 @@ La lista completa está en el apartado "Limitaciones" de [docs/runbook-live-vali
 | `docs/dataset-howto.md` | Guía para descargar y preparar el dataset y entrenar. |
 | `docs/runbook-live-validation.md` | Guía de la prueba en vivo, resultados y limitaciones. |
 | `docs/references/` | Notas sobre los horarios de CIC-IDS2017. |
-| `docs/superpowers/specs/` | Diseño aprobado del proyecto. Es la autoridad final: si algo choca con él, gana el diseño. |
-| `docs/superpowers/plans/` | Planes de implementación de la Fase 1 y de sus revisiones 1b y 1c, tarea a tarea. |
+| `docs/superpowers/specs/` | Diseños aprobados: el de la Fase 1 y el de la Fase 2. Son la autoridad final: si algo choca con ellos, gana el diseño. |
+| `docs/superpowers/plans/` | Planes de implementación de la Fase 1, de sus revisiones 1b y 1c y de la Fase 2, tarea a tarea. |
 | `AGENTS.md` | Reglas de trabajo para asistentes de IA. |
 
 ## Seguridad
 
 Los scripts de red (`scripts/net-up.sh`, `scripts/net-down.sh`, `scripts/attacker-ns.sh`) cambian la configuración de red del PC: ponen la tarjeta Wi-Fi en modo AP, crean un bridge y añaden reglas `nft` en la tabla `inet nids`. Ejecútalos primero con `--dry-run`, que muestra lo que harían sin cambiar nada, y revisa la salida antes de lanzarlos con `sudo`. `scripts/net-down.sh` deshace todo lo que hizo `net-up.sh`.
+
+`scripts/net-up.sh` también activa el registro de consultas DNS de `dnsmasq` y redirige a `dnsmasq` el DNS sin cifrar (puerto 53) de los dispositivos del laboratorio. Ese registro y `traffic.flows.jsonl` guardan la actividad de quien se conecte a la red del laboratorio: avisa a esas personas. Esos datos van a `data/live/`, que no se sube nunca a git.
 
 Los ataques de prueba (`nmap`, `hping3`, `hydra`, `slowhttptest`) se lanzan solo desde el namespace `atk` y solo contra equipos propios (tu PC y tu móvil). Nunca contra equipos de terceros ni de Internet.
 
@@ -127,7 +151,7 @@ Si trabajas con un asistente de IA en este repositorio, empieza por aquí:
   - `graphify-out/graph.json`: el grafo, para hacer consultas.
   - `graphify-out/graph.html`: para explorarlo en el navegador.
 
-Un asistente debería leer primero `AGENTS.md`, el diseño (`docs/superpowers/specs/2026-11-30-nids-capture-and-model-design.md`) y `graphify-out/GRAPH_REPORT.md`.
+Un asistente debería leer primero `AGENTS.md`, los diseños (`docs/superpowers/specs/2026-11-30-nids-capture-and-model-design.md` y, para el panel, `docs/superpowers/specs/2026-12-03-nids-phase2-design.md`) y `graphify-out/GRAPH_REPORT.md`.
 
 Para consultar el grafo, desde la raíz del repositorio:
 

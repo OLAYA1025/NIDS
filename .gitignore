@@ -11,10 +11,21 @@ __pycache__/
 # Datos y artefactos (fuera de git)
 data/raw/
 data/processed/
+data/live/
+data/sample/
 artifacts/
 *.pcap
 *.pcapng
 alerts*.jsonl
+# Tráfico, DNS y concesiones reales en cualquier --out-dir
+traffic.flows.jsonl
+dns.jsonl
+leases.jsonl
+# Los ejemplos del contrato sí se versionan (datos inventados)
+!contract/v1/examples/*.jsonl
+
+# Secretos locales
+.env
 
 # Sesiones de prueba en vivo (alertas guardadas a mano)
 sesiones/

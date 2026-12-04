@@ -2,7 +2,7 @@
 
 Guía para los agentes que trabajan en este repositorio. Léela completa antes de actuar.
 
-> **Si eres el asistente de un compañero del equipo**, empieza por `README.md`, el diseño (`docs/superpowers/specs/2026-11-30-nids-capture-and-model-design.md`) y `graphify-out/GRAPH_REPORT.md` (resumen del grafo de conocimiento del proyecto). Las reglas de seguridad y las reglas técnicas de este fichero son obligatorias para todos.
+> **Si eres el asistente de un compañero del equipo**, empieza por `README.md`, la guía de tu parte (`docs/fase2/guia-backend.md` o `docs/fase2/guia-frontend.md`), el contrato de datos (`docs/fase2/contrato.md`), la forma de trabajar con git (`docs/fase2/guia-git.md`) y `graphify-out/GRAPH_REPORT.md` (resumen del grafo de conocimiento del proyecto). Los diseños que mandan son el de la Fase 2 (`docs/superpowers/specs/2026-12-03-nids-phase2-design.md`, panel) y el de la Fase 1 (`docs/superpowers/specs/2026-11-30-nids-capture-and-model-design.md`, detector). Las reglas de seguridad y las reglas técnicas de este fichero son obligatorias para todos.
 
 ## Proyecto
 
@@ -10,10 +10,12 @@ NIDS (sistema de detección de intrusiones en red) para una asignatura de deep l
 
 Documentos que mandan, en este orden:
 
-1. `docs/superpowers/specs/2026-11-30-nids-capture-and-model-design.md` (diseño aprobado, autoridad final).
-2. `docs/superpowers/plans/2026-11-30-nids-phase1.md` (plan de implementación, nueve tareas).
+1. `docs/superpowers/specs/2026-11-30-nids-capture-and-model-design.md` (diseño aprobado de la Fase 1, autoridad final para el detector: captura, *features*, modelos y alertas).
+2. `docs/superpowers/plans/2026-11-30-nids-phase1.md` (plan de implementación de la Fase 1, nueve tareas).
+3. `docs/superpowers/specs/2026-12-03-nids-phase2-design.md` (diseño aprobado de la Fase 2, autoridad final para el panel: contrato de datos, colector, backend, frontend y trabajo en equipo).
+4. `docs/superpowers/plans/2026-12-03-nids-phase2.md` (plan de implementación de la Fase 2).
 
-Si el plan y el diseño chocan, gana el diseño. Si ninguno responde, decide el orquestador y lo anota en el ledger como `Ruling: ...`.
+La Fase 1 sigue vigente para el detector. En los temas de la Fase 2 manda el diseño de la Fase 2. Si el plan y el diseño chocan, gana el diseño. Si ninguno responde, decide el orquestador y lo anota en el ledger como `Ruling: ...`.
 
 ## Método de trabajo: subagent-driven
 
@@ -66,6 +68,15 @@ uv run python -m nids.live --source ~/movil.pcap --model artifacts/best_cap_lat.
 # FuerzaBruta tiene ajuste propio (120 s / 10 flujos, por origen y destino): --agg-class FuerzaBruta=120:10; --agg-window/--agg-min-flows no le afectan
 # modelo recomendado en vivo: artifacts/best_cap_lat.pt; alternativa anterior: artifacts/best_cap.pt
 sudo scripts/net-up.sh --dry-run --pass <clave>   # solo lo ejecuta el usuario
+# Fase 2 (panel): ficheros del contrato en un directorio (docs/fase2/contrato.md)
+sudo .venv/bin/python -m nids.live --source br-nids --model artifacts/best_cap_lat.pt --out-dir data/live   # alerts*.jsonl (3) + traffic.flows.jsonl; solo lo ejecuta el usuario
+sudo .venv/bin/python -m nids.collect --out-dir data/live   # dns.jsonl y leases.jsonl desde /run/nids (root); solo lo ejecuta el usuario
+uv run python -m nids.live --source ~/movil.pcap --model artifacts/best_cap_lat.pt --out-dir /tmp/movil-out   # contrato desde un PCAP, sin sudo
+uv run python -m nids.contract check data/live    # valida los ficheros del contrato presentes en DIR
+uv run python -m nids.fakedata --out-dir data/sample --days 7 --seed 1   # datos inventados (~125 MB); nunca en data/live
+uv run python -m nids.fakedata --out-dir data/sample/directo --live --speed 10   # en directo hasta Ctrl-C; a --speed alto, cada DDoS da una alerta role "destino" y después una "origen" por atacante (con --speed 1, solo "destino")
+uv run python -m nids.fakedata examples           # regenera contract/v1/examples/
+docker compose up -d                              # PostgreSQL 17 en 127.0.0.1:5432; solo lo ejecuta el usuario
 ```
 
 ## Reglas de seguridad (obligatorias)
@@ -73,8 +84,10 @@ sudo scripts/net-up.sh --dry-run --pass <clave>   # solo lo ejecuta el usuario
 - Los agentes no ejecutan `hostapd`, `dnsmasq`, `nft` ni scripts de red en modo real. Escriben los scripts, los prueban con `--dry-run` y los ejecuta el usuario con `sudo`.
 - Las reglas `nft` van solo en la tabla `inet nids`. Nunca `flush ruleset`, `iptables` ni cambios en reglas de Docker, libvirt o Tailscale.
 - Los scripts de red tienen reversión completa y son idempotentes.
+- Los agentes no ejecutan `docker compose up` (cambia las reglas de red de Docker). Lo ejecuta el usuario.
 - Los ataques de prueba (nmap, hping3, hydra) solo se lanzan desde el namespace `atk` contra equipos propios del usuario, nunca contra terceros.
 - No se descargan ni procesan datasets sin que el usuario haya confirmado la descarga. Los datos van a `data/raw/` y `data/processed/`, fuera de git.
+- Ningún dato real del laboratorio (IPs, MACs, dominios, horas de `data/live/` o de las grabaciones) entra en git. `data/live/` y `data/sample/` están fuera de git, y `nids.fakedata` no escribe nunca en `data/live/`.
 - No se hace push ni se publica nada sin permiso del usuario.
 
 ## Reglas técnicas del proyecto

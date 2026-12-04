@@ -137,7 +137,7 @@ fi
 # 6. Archivos temporales (solo los nuestros).
 if (( DRY_RUN )) || [[ -d $RUN_DIR ]]; then
     run rm -f "$RUN_DIR/hostapd.conf" "$RUN_DIR/dnsmasq.conf" "$RUN_DIR/dnsmasq.leases" \
-        "$RUN_DIR/nids.nft" "$STATE_FILE" "$OFFLOAD_STATE"
+        "$RUN_DIR/dnsmasq.log" "$RUN_DIR/nids.nft" "$STATE_FILE" "$OFFLOAD_STATE"
     run rmdir "$RUN_DIR"
 fi
 

@@ -1,0 +1,35 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:nids:contract:v1:traffic_flow",
+  "title": "Flujo de tráfico (traffic.flows.jsonl)",
+  "description": "Una línea por cada flujo que emite nfstream, benignos incluidos, sin features del modelo. Los extremos van orientados cliente -> servidor; si se intercambian, también se intercambian MACs, bytes y paquetes. Un flujo largo se corta cada 120 s y cada trozo es una línea con sus propios bytes, así que sumar líneas da el total sin contar dos veces. La escribe nids.live. Se pueden añadir campos nuevos; el backend debe ignorar los que no conozca.",
+  "type": "object",
+  "additionalProperties": true,
+  "required": ["flow_id", "first_ts", "last_ts", "src_ip", "src_port", "src_mac", "dst_ip", "dst_port", "dst_mac", "protocol", "ip_version", "src2dst_bytes", "dst2src_bytes", "src2dst_packets", "dst2src_packets", "in_scope", "expiration"],
+  "properties": {
+    "flow_id": {"$ref": "#/$defs/uuid", "description": "Identificador del flujo (UUID versión 4). Se repite en alerts.flows.jsonl o alerts.lowconf.jsonl si el flujo se marca."},
+    "first_ts": {"$ref": "#/$defs/ts", "description": "Hora del primer paquete del flujo."},
+    "last_ts": {"$ref": "#/$defs/ts", "description": "Hora del último paquete del flujo."},
+    "src_ip": {"$ref": "#/$defs/ip", "description": "IP del cliente."},
+    "src_port": {"$ref": "#/$defs/port", "description": "Puerto del cliente."},
+    "src_mac": {"$ref": "#/$defs/mac", "description": "MAC del cliente. Solo identifica dispositivos de la LAN; para una IP externa es la MAC del router."},
+    "dst_ip": {"$ref": "#/$defs/ip", "description": "IP del servidor."},
+    "dst_port": {"$ref": "#/$defs/port", "description": "Puerto del servidor."},
+    "dst_mac": {"$ref": "#/$defs/mac", "description": "MAC del servidor. Solo identifica dispositivos de la LAN; para una IP externa es la MAC del router."},
+    "protocol": {"type": "integer", "minimum": 0, "maximum": 255, "description": "Número de protocolo IP (6 TCP, 17 UDP, 1 ICMP...)."},
+    "ip_version": {"enum": [4, 6], "description": "Versión de IP del flujo."},
+    "src2dst_bytes": {"type": "integer", "minimum": 0, "description": "Bytes del cliente al servidor."},
+    "dst2src_bytes": {"type": "integer", "minimum": 0, "description": "Bytes del servidor al cliente."},
+    "src2dst_packets": {"type": "integer", "minimum": 0, "description": "Paquetes del cliente al servidor."},
+    "dst2src_packets": {"type": "integer", "minimum": 0, "description": "Paquetes del servidor al cliente."},
+    "in_scope": {"type": "boolean", "description": "Si el flujo entra en el alcance del detector. false para multicast y broadcast, que el backend puede excluir."},
+    "expiration": {"enum": ["inactividad", "corte", "fin"], "description": "Por qué terminó el flujo: \"inactividad\" (sin paquetes durante el timeout), \"corte\" (flujo largo cortado a los 120 s) o \"fin\" (fin de la captura)."}
+  },
+  "$defs": {
+    "ts": {"type": "string", "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}\\.\\d{3}Z$", "description": "Hora ISO 8601 en UTC con milisegundos y sufijo Z, por ejemplo 2026-12-03T18:20:05.123Z."},
+    "ip": {"type": "string", "anyOf": [{"format": "ipv4"}, {"format": "ipv6"}], "description": "Dirección IPv4 o IPv6 en texto."},
+    "uuid": {"type": "string", "format": "uuid", "description": "UUID versión 4 en texto, por ejemplo 3f2b8c1e-5d4a-4c6b-9e7f-1a2b3c4d5e6f."},
+    "port": {"type": "integer", "minimum": 0, "maximum": 65535, "description": "Puerto TCP o UDP (0 si el protocolo no tiene puertos)."},
+    "mac": {"type": "string", "pattern": "^([0-9a-f]{2}:){5}[0-9a-f]{2}$", "description": "Dirección MAC en minúsculas separada por dos puntos, por ejemplo 02:11:22:33:44:55."}
+  }
+}
