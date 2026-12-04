@@ -171,8 +171,8 @@ def run_live(
 
     Con `traffic_path`, cada flujo sacado de la cola (también los fuera de
     alcance, con `in_scope: false`) se escribe ahí con `traffic.traffic_record`.
-    Un `OSError` al escribirlo se cuenta, se avisa como mucho una vez por
-    segundo y no detiene nada.
+    Cualquier error al escribirlo (disco lleno o una fila rara) se cuenta en
+    `traffic_errors`, se avisa como mucho una vez por segundo y no detiene nada.
 
     Devuelve `{"flows", "flow_alerts", "alerts", "lowconf", "dropped",
     "out_of_scope", "traffic", "traffic_errors"}`: flujos clasificados (solo
