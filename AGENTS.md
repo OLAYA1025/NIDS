@@ -72,7 +72,7 @@ sudo .venv/bin/python -m nids.collect --out-dir data/live   # dns.jsonl y leases
 uv run python -m nids.live --source ~/movil.pcap --model artifacts/best_cap_lat.pt --out-dir /tmp/movil-out   # contrato desde un PCAP, sin sudo
 uv run python -m nids.contract check data/live    # valida los ficheros del contrato presentes en DIR
 uv run python -m nids.fakedata --out-dir data/sample --days 7 --seed 1   # datos inventados (~125 MB); nunca en data/live
-uv run python -m nids.fakedata --out-dir data/sample/directo --live --speed 10   # en directo hasta Ctrl-C
+uv run python -m nids.fakedata --out-dir data/sample/directo --live --speed 10   # en directo hasta Ctrl-C; a --speed alto, DDoS solo con role "origen" ("destino": por lotes o --speed 1)
 uv run python -m nids.fakedata examples           # regenera contract/v1/examples/
 docker compose up -d                              # PostgreSQL 17 en 127.0.0.1:5432; solo lo ejecuta el usuario
 ```

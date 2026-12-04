@@ -101,6 +101,8 @@ Todas las horas van en ISO 8601, en UTC, con milisegundos y sufijo `Z`: `2026-12
 | `cached` | `true` si `dnsmasq` respondió desde su caché. |
 | `result` | `"respuesta"` (con IPs), `"nxdomain"` (el nombre no existe), `"nodata"` (existe pero sin registros de ese tipo) o `"sin_respuesta"`. |
 
+El colector da por cerrada una consulta cuando lleva 2 s sin líneas nuevas suyas en el registro de `dnsmasq`. Una respuesta que tarde más de 2 s puede quedar como `"sin_respuesta"`.
+
 ### `leases.jsonl`: dispositivos (DHCP)
 
 DHCP es el servicio que da una IP a cada dispositivo al conectarse a la red. Una **concesión** (*lease*) es esa asignación: tal MAC tiene tal IP hasta tal hora.

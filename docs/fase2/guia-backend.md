@@ -156,7 +156,7 @@ Están en [.env.example](../../.env.example). Cópialo a `.env` (que no se sube 
 | Variable | Valor por defecto o de ejemplo | Para qué |
 |---|---|---|
 | `DATABASE_URL` | `postgres://nids:solo_desarrollo@127.0.0.1:5432/nids` | Conexión a PostgreSQL. |
-| `NIDS_DATA_DIR` | `data/sample` | Directorio de datos que lee la ingesta. En el PC del usuario, `data/live`. |
+| `NIDS_DATA_DIR` | `data/sample` | Directorio de datos que lee la ingesta. En el PC del usuario, `data/live`. `data/sample` es relativa a la raíz del repositorio: arranca el backend desde la raíz o pon una ruta absoluta. Desde `backend/` apuntaría a una carpeta que no existe y el panel quedaría vacío sin dar error. |
 | `NIDS_BIND` | `127.0.0.1:8080` | Dirección y puerto donde escucha la API. Solo en local. |
 | `NIDS_LAN_SUBNET` | `192.168.50.0/24` | Subred del laboratorio, para separar hosts internos de destinos externos. |
 | `NIDS_GEOIP_COUNTRY` | vacío | Ruta a la base `.mmdb` de países. |
@@ -210,7 +210,7 @@ uv run python -m nids.contract check data/sample
 uv run python -m nids.fakedata --out-dir data/sample/directo --live --speed 10
 ```
 
-Añade líneas con la hora actual hasta que lo pares con `Ctrl+C`. `--speed 10` va diez veces más rápido que el tiempo real. Usa una carpeta aparte (`data/sample/directo`, también ignorada por git) y apunta `NIDS_DATA_DIR` a ella. El generador se niega a escribir en `data/live/`, para no mezclar datos inventados con reales.
+Añade líneas con la hora actual hasta que lo pares con `Ctrl+C`. `--speed 10` va diez veces más rápido que el tiempo real. Usa una carpeta aparte (`data/sample/directo`, también ignorada por git) y apunta `NIDS_DATA_DIR` a ella. El generador se niega a escribir en `data/live/`, para no mezclar datos inventados con reales. A `--speed` alto, los DDoS salen como alertas por origen (`role: "origen"`); las de DDoS con `role: "destino"` solo aparecen en los datos por lotes (sin `--live`) o con `--speed 1`.
 
 Cuando el panel esté hecho, en el PC del usuario basta con cambiar `NIDS_DATA_DIR` a `data/live`.
 
@@ -218,5 +218,5 @@ Cuando el panel esté hecho, en el PC del usuario basta con cambiar `NIDS_DATA_D
 
 - El backend escucha solo en `127.0.0.1` por defecto, y PostgreSQL también. Nada se abre a la red.
 - Ningún secreto en el repositorio: `.env` está en `.gitignore` y `.env.example` solo lleva valores de desarrollo.
-- `data/` (los datos reales y los de prueba) no se sube nunca. Los datos reales guardan la navegación de quien se conecte a la red del laboratorio.
+- `data/live/` (datos reales) y `data/sample/` (datos de prueba) no se suben nunca. Los datos reales guardan la navegación de quien se conecte a la red del laboratorio.
 - El backend solo **lee** el directorio de datos. Nunca escribe en él ni ejecuta nada del detector.
