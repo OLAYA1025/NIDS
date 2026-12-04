@@ -2,7 +2,7 @@
 
 Guía para los agentes que trabajan en este repositorio. Léela completa antes de actuar.
 
-> **Si eres el asistente de un compañero del equipo**, empieza por `README.md`, el diseño (`docs/superpowers/specs/2026-11-30-nids-capture-and-model-design.md`) y `graphify-out/GRAPH_REPORT.md` (resumen del grafo de conocimiento del proyecto). Las reglas de seguridad y las reglas técnicas de este fichero son obligatorias para todos.
+> **Si eres el asistente de un compañero del equipo**, empieza por `README.md`, la guía de tu parte (`docs/fase2/guia-backend.md` o `docs/fase2/guia-frontend.md`), el contrato de datos (`docs/fase2/contrato.md`), la forma de trabajar con git (`docs/fase2/guia-git.md`) y `graphify-out/GRAPH_REPORT.md` (resumen del grafo de conocimiento del proyecto). Los diseños que mandan son el de la Fase 2 (`docs/superpowers/specs/2026-12-03-nids-phase2-design.md`, panel) y el de la Fase 1 (`docs/superpowers/specs/2026-11-30-nids-capture-and-model-design.md`, detector). Las reglas de seguridad y las reglas técnicas de este fichero son obligatorias para todos.
 
 ## Proyecto
 
@@ -10,10 +10,12 @@ NIDS (sistema de detección de intrusiones en red) para una asignatura de deep l
 
 Documentos que mandan, en este orden:
 
-1. `docs/superpowers/specs/2026-11-30-nids-capture-and-model-design.md` (diseño aprobado, autoridad final).
-2. `docs/superpowers/plans/2026-11-30-nids-phase1.md` (plan de implementación, nueve tareas).
+1. `docs/superpowers/specs/2026-11-30-nids-capture-and-model-design.md` (diseño aprobado de la Fase 1, autoridad final para el detector: captura, *features*, modelos y alertas).
+2. `docs/superpowers/plans/2026-11-30-nids-phase1.md` (plan de implementación de la Fase 1, nueve tareas).
+3. `docs/superpowers/specs/2026-12-03-nids-phase2-design.md` (diseño aprobado de la Fase 2, autoridad final para el panel: contrato de datos, colector, backend, frontend y trabajo en equipo).
+4. `docs/superpowers/plans/2026-12-03-nids-phase2.md` (plan de implementación de la Fase 2).
 
-Si el plan y el diseño chocan, gana el diseño. Si ninguno responde, decide el orquestador y lo anota en el ledger como `Ruling: ...`.
+La Fase 1 sigue vigente para el detector. En los temas de la Fase 2 manda el diseño de la Fase 2. Si el plan y el diseño chocan, gana el diseño. Si ninguno responde, decide el orquestador y lo anota en el ledger como `Ruling: ...`.
 
 ## Método de trabajo: subagent-driven
 
