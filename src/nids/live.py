@@ -31,7 +31,6 @@ import threading
 import time
 import uuid
 from collections.abc import Callable
-from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
@@ -45,6 +44,7 @@ from nids.config import CLASSES
 from nids.contract import FILES
 from nids.features import in_scope, iter_flows, to_feature_matrix
 from nids.models import Artifact, load_artifact
+from nids.timefmt import ts_iso
 
 log = logging.getLogger(__name__)
 
@@ -55,10 +55,8 @@ _SENTINEL = object()
 EPHEMERAL_MIN = 32768  # primer puerto efímero (rango por defecto de Linux)
 
 
-def _ts_iso(ms) -> str:
-    """Milisegundos desde epoch -> ISO 8601 en UTC con sufijo Z."""
-    dt = datetime.fromtimestamp(int(ms) / 1000, tz=UTC)
-    return dt.isoformat(timespec="milliseconds").replace("+00:00", "Z")
+# Formato de hora del contrato; vive en `nids.timefmt` para compartirlo con `nids.collect`.
+_ts_iso = ts_iso
 
 
 def _port(value) -> int:
