@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import os
 from datetime import datetime
 from collections.abc import Callable
 from pathlib import Path
@@ -22,8 +23,12 @@ class AlertWriter:
       alerta lleva `target`, se muestra "desde <ip> contra <target>".
 
     Se vuelca a disco tras cada escritura para que otro proceso (p. ej.
-    `tail -f`) la vea al momento.
+    `tail -f`) la vea al momento. Si el fichero no existía, se deja con
+    permisos `0o644` (lo lee el colector, que puede ser otro usuario); un
+    fichero que ya existía conserva los suyos.
     """
+
+    FILE_MODE = 0o644
 
     def __init__(
         self,
@@ -33,7 +38,10 @@ class AlertWriter:
     ):
         p = Path(path)
         p.parent.mkdir(parents=True, exist_ok=True)
+        created = not p.exists()
         self._file = p.open("a", encoding="utf-8")
+        if created:
+            os.chmod(p, self.FILE_MODE)
         self._echo = echo
         self._window_s = window_s
 

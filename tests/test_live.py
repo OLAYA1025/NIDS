@@ -2,7 +2,11 @@
 
 import inspect
 import json
+import logging
+import os
 import time
+import uuid
+from pathlib import Path
 
 import numpy as np
 import pytest
@@ -11,13 +15,16 @@ import torch
 from conftest import CLIENT, SCANNER, SCAN_PORTS
 from nids import live
 from nids.alerts import AlertWriter
+from nids.contract import FILES, validate_file
 from nids.config import CLASSES, feature_columns
 from nids.features import extract_flows, to_feature_matrix
 from nids.live import classify_flow, classify_rows, run_live
 from nids.models import ResidualMLP, load_artifact, save_artifact, train_model
 
-ALERT_KEYS = {"ts", "src_ip", "src_port", "dst_ip", "dst_port", "protocol", "label", "confidence"}
-STATS_KEYS = {"flows", "flow_alerts", "alerts", "lowconf", "dropped", "out_of_scope"}
+ALERT_KEYS = {"flow_id", "ts", "src_ip", "src_port", "dst_ip", "dst_port", "protocol", "label",
+              "confidence"}
+STATS_KEYS = {"flows", "flow_alerts", "alerts", "lowconf", "dropped", "out_of_scope", "traffic",
+              "traffic_errors"}
 N_TINY_FLOWS = 22
 PORTSCAN = CLASSES.index("PortScan")
 BENIGNO = CLASSES.index("Benigno")
@@ -26,7 +33,10 @@ BENIGNO = CLASSES.index("Benigno")
 @pytest.fixture(scope="module")
 def tiny_rows(tiny_pcap) -> list[dict]:
     """Flujos del PCAP sintético como dicts (igual que los ve el pipeline)."""
-    return extract_flows(tiny_pcap).to_dict(orient="records")
+    rows = extract_flows(tiny_pcap).to_dict(orient="records")
+    for row in rows:
+        row["flow_id"] = str(uuid.uuid4())  # como hace run_live al sacarla de la cola
+    return rows
 
 
 @pytest.fixture(scope="module")
@@ -110,7 +120,8 @@ def test_alert_has_exact_keys_and_types(artifact, tiny_rows):
 
 def _row(src_ip, src_port, dst_ip, dst_port, **extra):
     return dict(src_ip=src_ip, src_port=src_port, dst_ip=dst_ip, dst_port=dst_port,
-                protocol=6, bidirectional_last_seen_ms=1_700_000_000_000, **extra)
+                protocol=6, bidirectional_last_seen_ms=1_700_000_000_000,
+                flow_id="3f2b8c1e-5d4a-4c6b-9e7f-1a2b3c4d5e6f", **extra)
 
 
 def test_orient_swaps_server_first_flow():
@@ -235,7 +246,8 @@ def test_run_live_on_pcap_replay_emits_alerts(tiny_pcap, artifact_path, tmp_path
     assert stats["out_of_scope"] == 0
     assert stats["flow_alerts"] == len(flows) == len(SCAN_PORTS)
     assert all(a["label"] == "PortScan" and a["src_ip"] == SCANNER for a in flows)
-    assert all(set(a) == ALERT_KEYS for a in flows)
+    # El flujo que dispara la alerta agregada lleva además su alert_id.
+    assert all(ALERT_KEYS <= set(a) <= ALERT_KEYS | {"alert_id"} for a in flows)
     assert sorted(a["dst_port"] for a in flows) == SCAN_PORTS
     agg = [json.loads(line) for line in alerts_path.read_text().splitlines()]
     assert stats["alerts"] == len(agg) == 1
@@ -436,3 +448,137 @@ def test_alert_writer_prints_target(tmp_path, capsys):
     out = capsys.readouterr().out.splitlines()
     assert out[0] == ("[ATAQUE] 2023-11-14T22:13:20.000Z FuerzaBruta desde 1.1.1.1 contra "
                       "2.2.2.2: 10 flujos en 120s (confianza media 0.90, puertos 2222)")
+
+
+def test_is_swapped_matches_orient_endpoints():
+    assert live.is_swapped(_row("10.0.0.1", 443, "10.0.0.2", 50000))
+    assert not live.is_swapped(_row("10.0.0.2", 50000, "10.0.0.1", 443))
+    assert not live.is_swapped(_row("10.0.0.1", 40000, "10.0.0.2", 50000))
+    assert not live.is_swapped(_row("10.0.0.1", 22, "10.0.0.2", 80))
+
+
+def test_make_alert_carries_flow_id():
+    row = _row("192.168.50.66", 45000, "192.168.50.1", 80)
+    assert live._make_alert(row, "DoS", 0.9)["flow_id"] == row["flow_id"]
+
+
+# --- contrato: tráfico y --out-dir -------------------------------------------------
+
+
+def _jsonl(path) -> list[dict]:
+    return [json.loads(line) for line in Path(path).read_text().splitlines() if line.strip()]
+
+
+def _out_dir_run(source, artifact_path, out_dir, *extra):
+    live.main(["--source", source, "--model", artifact_path, "--out-dir", str(out_dir),
+               "--threshold", "0.5", *extra])
+
+
+def test_run_live_out_dir_writes_contract_files(tiny_pcap, artifact_path, tmp_path, capsys):
+    out_dir = tmp_path / "live" / "sub"  # se crea si no existe
+    _out_dir_run(tiny_pcap, artifact_path, out_dir)
+    stats = json.loads(capsys.readouterr().out.strip().splitlines()[-1])
+    assert set(stats) == STATS_KEYS
+    names = [FILES[k] for k in ("alerts", "flow_alerts", "lowconf", "traffic")]
+    assert sorted(p.name for p in out_dir.iterdir()) == sorted(names)
+    counts = {name: validate_file(out_dir / name) for name in names}
+    assert counts[FILES["traffic"]] == N_TINY_FLOWS == stats["traffic"]
+    assert stats["traffic_errors"] == 0
+    assert counts[FILES["flow_alerts"]] == len(SCAN_PORTS)
+    assert counts[FILES["alerts"]] == 1
+    for name in names:
+        assert (out_dir / name).stat().st_mode & 0o777 == 0o644
+
+
+def test_traffic_includes_out_of_scope_flows_marked(artifact_path, tmp_path):
+    pcap = _scope_pcap(tmp_path / "scope.pcap")
+    traffic_path = tmp_path / FILES["traffic"]
+    stats = run_live(pcap, artifact_path, str(tmp_path / "alerts.jsonl"), 0.5,
+                     traffic_path=str(traffic_path))
+    assert validate_file(traffic_path) == stats["traffic"] == len(SCAN_PORTS) + 5
+    rows = _jsonl(traffic_path)
+    out = [r for r in rows if not r["in_scope"]]
+    assert len(out) == stats["out_of_scope"] == 5
+    assert all(r["dst_ip"] == "224.0.0.251" for r in out)
+    assert len({r["flow_id"] for r in rows}) == len(rows)
+
+
+def test_alert_flow_ids_point_to_flow_alerts(tiny_pcap, artifact_path, tmp_path, capsys):
+    # PortScan a 5 flujos: una alerta con 5 flow_ids y el resto en enfriamiento.
+    _out_dir_run(tiny_pcap, artifact_path, tmp_path, "--agg-class", "PortScan=60:5")
+    capsys.readouterr()
+    alerts = _jsonl(tmp_path / FILES["alerts"])
+    flows = _jsonl(tmp_path / FILES["flow_alerts"])
+    traffic_ids = {r["flow_id"] for r in _jsonl(tmp_path / FILES["traffic"])}
+    flow_ids = {f["flow_id"] for f in flows}
+    assert len(alerts) == 1 and len(alerts[0]["flow_ids"]) == 5
+    assert set(alerts[0]["flow_ids"]) <= flow_ids
+    assert flow_ids <= traffic_ids
+    # Todos los flujos del barrido quedan unidos a la alerta: por flow_ids o por alert_id.
+    linked = {f["flow_id"] for f in flows if f.get("alert_id") == alerts[0]["alert_id"]}
+    assert linked | set(alerts[0]["flow_ids"]) == flow_ids
+    assert all(f.get("alert_id") == alerts[0]["alert_id"] for f in flows
+               if f["flow_id"] not in alerts[0]["flow_ids"])
+
+
+def test_run_live_traffic_write_errors_do_not_stop_alerts(tiny_pcap, artifact_path, tmp_path,
+                                                          caplog, capsys):
+    if not os.path.exists("/dev/full"):
+        pytest.skip("hace falta /dev/full para simular el disco lleno")
+    alerts_path = tmp_path / "alerts.jsonl"
+    with caplog.at_level(logging.WARNING, logger="nids.live"):
+        stats = run_live(tiny_pcap, artifact_path, str(alerts_path), 0.5,
+                         traffic_path="/dev/full")
+    assert stats["traffic"] == 0
+    assert stats["traffic_errors"] == N_TINY_FLOWS
+    assert stats["flows"] == N_TINY_FLOWS and stats["alerts"] == 1
+    assert len(_jsonl(alerts_path)) == 1
+    assert len(_jsonl(tmp_path / "alerts.flows.jsonl")) == len(SCAN_PORTS)
+    warnings = [r for r in caplog.records if "tráfico" in r.getMessage()]
+    assert 1 <= len(warnings) <= 2  # avisa, como mucho una vez por segundo (más el cierre)
+    capsys.readouterr()
+
+
+def test_alert_writer_creates_0644(tmp_path):
+    old = os.umask(0o077)
+    try:
+        path = tmp_path / "a.jsonl"
+        with AlertWriter(str(path), echo=False) as w:
+            w.write({"x": 1})
+    finally:
+        os.umask(old)
+    assert path.stat().st_mode & 0o777 == 0o644
+
+
+def test_cli_out_dir_and_alerts_are_exclusive(monkeypatch, tmp_path, capsys):
+    seen: list = []
+    monkeypatch.setattr(live, "run_live", lambda *a, **kw: seen.append((a, kw)) or {})
+    base = ["--source", "x.pcap", "--model", "m.pt"]
+    with pytest.raises(SystemExit):
+        live.main(base)  # falta uno de los dos
+    with pytest.raises(SystemExit):
+        live.main(base + ["--alerts", str(tmp_path / "a.jsonl"), "--out-dir", str(tmp_path)])
+    assert seen == []
+    # Sin --out-dir: como en la Fase 1, sin fichero de tráfico.
+    live.main(base + ["--alerts", str(tmp_path / "a.jsonl")])
+    args, kw = seen[-1]
+    assert kw.get("traffic_path") is None
+    # Con --out-dir: los cuatro nombres de FILES dentro de DIR.
+    out = tmp_path / "live"
+    live.main(base + ["--out-dir", str(out)])
+    args, kw = seen[-1]
+    assert out.is_dir()
+    assert args[2] == str(out / FILES["alerts"])
+    assert kw["flows_path"] == str(out / FILES["flow_alerts"])
+    assert kw["lowconf_path"] == str(out / FILES["lowconf"])
+    assert kw["traffic_path"] == str(out / FILES["traffic"])
+    capsys.readouterr()
+
+
+def test_cli_out_dir_rejects_flows_and_lowconf(monkeypatch, tmp_path, capsys):
+    monkeypatch.setattr(live, "run_live", lambda *a, **kw: pytest.fail("no debe ejecutarse"))
+    base = ["--source", "x.pcap", "--model", "m.pt", "--out-dir", str(tmp_path / "o")]
+    for flag in ("--flows", "--lowconf"):
+        with pytest.raises(SystemExit):
+            live.main(base + [flag, str(tmp_path / "f.jsonl")])
+    capsys.readouterr()
