@@ -146,3 +146,15 @@ def test_examples_not_gitignored():
         cwd=REPO, capture_output=True, text=True,
     )
     assert r.returncode == 1
+
+
+def test_real_data_ignored_anywhere_but_examples_kept():
+    # Un --out-dir fuera de data/live/ no deja tráfico ni DNS reales listos para `git add .`.
+    for name in ("traffic.flows.jsonl", "dns.jsonl", "leases.jsonl"):
+        ignored = subprocess.run(["git", "check-ignore", "--no-index", f"salida/{name}"],
+                                 cwd=REPO, capture_output=True, text=True)
+        assert ignored.returncode == 0, name
+        kept = subprocess.run(["git", "check-ignore", "--no-index",
+                               f"contract/v1/examples/{name}"],
+                              cwd=REPO, capture_output=True, text=True)
+        assert kept.returncode == 1, name

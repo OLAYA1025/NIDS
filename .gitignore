@@ -17,6 +17,10 @@ artifacts/
 *.pcap
 *.pcapng
 alerts*.jsonl
+# Tráfico, DNS y concesiones reales en cualquier --out-dir
+traffic.flows.jsonl
+dns.jsonl
+leases.jsonl
 # Los ejemplos del contrato sí se versionan (datos inventados)
 !contract/v1/examples/*.jsonl
 
