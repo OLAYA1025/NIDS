@@ -276,3 +276,52 @@ def test_attacker_ns_offload_failure_warns_and_does_not_rollback():
     assert "revirtiendo" not in r.stderr
     assert "offload" in r.stderr
     assert "Listo:" in r.stdout
+
+
+# --- Registro DNS y redirección del puerto 53 (Fase 2, Tarea 4) ---
+
+
+def _nids_table_block(out: str) -> str:
+    """Devuelve el bloque `table inet nids { ... }` (con llaves equilibradas)."""
+    start = out.index("table inet nids {")
+    depth = 0
+    for i in range(start, len(out)):
+        if out[i] == "{":
+            depth += 1
+        elif out[i] == "}":
+            depth -= 1
+            if depth == 0:
+                return out[start:i + 1]
+    raise AssertionError("bloque table inet nids sin cerrar")
+
+
+def test_up_dry_run_enables_dns_query_log():
+    r = run(NET_UP, "--dry-run", "--pass", "x12345678")
+    assert r.returncode == 0, r.stderr
+    assert "log-queries=extra" in r.stdout
+    assert "log-facility=/run/nids/dnsmasq.log" in r.stdout
+
+
+def test_up_dry_run_redirects_dns_inside_nids_table():
+    r = run(NET_UP, "--dry-run", "--pass", "x12345678")
+    assert r.returncode == 0, r.stderr
+    block = _nids_table_block(r.stdout)
+    assert "type nat hook prerouting priority dstnat; policy accept;" in block
+    for proto in ("udp", "tcp"):
+        line = (f'iifname "br-nids" ip daddr != 192.168.50.1 {proto} dport 53 '
+                f"dnat ip to 192.168.50.1:53")
+        assert line in block
+    assert block.count("dnat ip to 192.168.50.1:53") == 2
+    assert r.stdout.count("dnat ip to") == 2  # solo dentro de la tabla propia
+    combined = r.stdout + r.stderr
+    assert "flush ruleset" not in combined
+    assert "iptables" not in combined
+
+
+def test_down_dry_run_removes_dns_log():
+    r = run(NET_DOWN, "--dry-run")
+    assert r.returncode == 0, r.stderr
+    rm_line = next(line for line in r.stdout.splitlines() if line.startswith("+ rm -f"))
+    assert "/run/nids/dnsmasq.log" in rm_line
+    assert r.stdout.index(rm_line) < r.stdout.index("+ rmdir /run/nids")
+    assert "+ nft delete table inet nids" in r.stdout  # la redirección se va con la tabla
