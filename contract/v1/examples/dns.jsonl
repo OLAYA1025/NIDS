@@ -1,3 +1,15 @@
-{"ts": "2026-12-03T18:28:11.950Z", "client_ip": "192.168.50.31", "qname": "www.wikipedia.org", "qtype": "A", "answers": ["203.0.113.45"], "cached": false, "result": "respuesta"}
-{"ts": "2026-12-03T18:28:12.010Z", "client_ip": "192.168.50.31", "qname": "www.wikipedia.org", "qtype": "AAAA", "answers": ["2001:db8::45"], "cached": true, "result": "respuesta"}
-{"ts": "2026-12-03T18:29:40.300Z", "client_ip": "192.168.50.20", "qname": "noexiste.example.com", "qtype": "A", "answers": [], "cached": false, "result": "nxdomain"}
+{"ts": "2026-12-03T23:30:06.719Z", "client_ip": "192.168.50.56", "qname": "www.google.com", "qtype": "A", "answers": ["142.250.78.4", "142.250.78.36"], "cached": false, "result": "respuesta"}
+{"ts": "2026-12-03T23:30:33.159Z", "client_ip": "192.168.50.50", "qname": "www.facebook.com", "qtype": "A", "answers": ["157.240.6.35"], "cached": false, "result": "respuesta"}
+{"ts": "2026-12-03T23:30:39.701Z", "client_ip": "192.168.50.52", "qname": "www.cloudflare.com", "qtype": "A", "answers": ["104.16.123.96", "104.16.124.96"], "cached": false, "result": "respuesta"}
+{"ts": "2026-12-03T23:35:34.383Z", "client_ip": "192.168.50.56", "qname": "www.facebook.com", "qtype": "A", "answers": ["157.240.6.35"], "cached": false, "result": "respuesta"}
+{"ts": "2026-12-03T23:35:34.384Z", "client_ip": "192.168.50.56", "qname": "www.facebook.com", "qtype": "AAAA", "answers": [], "cached": false, "result": "nodata"}
+{"ts": "2026-12-03T23:35:50.846Z", "client_ip": "192.168.50.51", "qname": "www.youtube.com", "qtype": "A", "answers": ["142.250.78.14", "142.250.78.46"], "cached": false, "result": "respuesta"}
+{"ts": "2026-12-03T23:36:29.154Z", "client_ip": "192.168.50.53", "qname": "www.netflix.com", "qtype": "A", "answers": ["54.155.178.5", "3.251.50.149"], "cached": false, "result": "respuesta"}
+{"ts": "2026-12-03T23:36:45.120Z", "client_ip": "192.168.50.52", "qname": "www.youtube.com", "qtype": "A", "answers": ["142.250.78.14", "142.250.78.46"], "cached": true, "result": "respuesta"}
+{"ts": "2026-12-03T23:38:09.919Z", "client_ip": "192.168.50.50", "qname": "www.google.com", "qtype": "A", "answers": ["142.250.78.4", "142.250.78.36"], "cached": false, "result": "respuesta"}
+{"ts": "2026-12-03T23:38:09.920Z", "client_ip": "192.168.50.50", "qname": "www.google.com", "qtype": "AAAA", "answers": [], "cached": false, "result": "nodata"}
+{"ts": "2026-12-03T23:38:32.968Z", "client_ip": "192.168.50.54", "qname": "s3.amazonaws.com", "qtype": "A", "answers": ["52.217.12.30"], "cached": false, "result": "respuesta"}
+{"ts": "2026-12-03T23:41:00.000Z", "client_ip": "192.168.50.50", "qname": "www.instagram.com", "qtype": "A", "answers": ["157.240.6.174"], "cached": false, "result": "respuesta"}
+{"ts": "2026-12-03T23:42:28.028Z", "client_ip": "192.168.50.52", "qname": "www.google.com", "qtype": "A", "answers": ["142.250.78.4", "142.250.78.36"], "cached": true, "result": "respuesta"}
+{"ts": "2026-12-03T23:43:44.898Z", "client_ip": "192.168.50.57", "qname": "g.whatsapp.net", "qtype": "A", "answers": ["157.240.6.53"], "cached": false, "result": "respuesta"}
+{"ts": "2026-12-03T23:43:44.899Z", "client_ip": "192.168.50.57", "qname": "g.whatsapp.net", "qtype": "AAAA", "answers": [], "cached": false, "result": "nodata"}
