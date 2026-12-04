@@ -1,0 +1,22 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:nids:contract:v1:lease",
+  "title": "Cambio de concesión DHCP (leases.jsonl)",
+  "description": "Una línea por cada cambio en las concesiones DHCP de dnsmasq (alta, renovación o baja). Al arrancar, el colector emite un alta por cada concesión vigente, así que leyendo solo este fichero se reconstruye el inventario IP <-> MAC <-> hostname. La escribe nids.collect. Se pueden añadir campos nuevos; el backend debe ignorar los que no conozca.",
+  "type": "object",
+  "additionalProperties": true,
+  "required": ["ts", "event", "mac", "ip", "hostname", "expires"],
+  "properties": {
+    "ts": {"$ref": "#/$defs/ts", "description": "Hora en que el colector detectó el cambio."},
+    "event": {"enum": ["alta", "renovacion", "baja"], "description": "Tipo de cambio: \"alta\" (concesión nueva o vigente al arrancar), \"renovacion\" (cambia la expiración o el hostname) o \"baja\" (la concesión desaparece)."},
+    "mac": {"$ref": "#/$defs/mac", "description": "MAC del dispositivo."},
+    "ip": {"$ref": "#/$defs/ip", "description": "IP concedida."},
+    "hostname": {"type": ["string", "null"], "description": "Nombre que anuncia el dispositivo, o null si no anuncia ninguno."},
+    "expires": {"anyOf": [{"$ref": "#/$defs/ts"}, {"type": "null"}], "description": "Hora de expiración de la concesión, o null si no expira o no se conoce."}
+  },
+  "$defs": {
+    "ts": {"type": "string", "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}\\.\\d{3}Z$", "description": "Hora ISO 8601 en UTC con milisegundos y sufijo Z, por ejemplo 2026-12-03T18:20:05.123Z."},
+    "ip": {"type": "string", "anyOf": [{"format": "ipv4"}, {"format": "ipv6"}], "description": "Dirección IPv4 o IPv6 en texto."},
+    "mac": {"type": "string", "pattern": "^([0-9a-f]{2}:){5}[0-9a-f]{2}$", "description": "Dirección MAC en minúsculas separada por dos puntos, por ejemplo 02:11:22:33:44:55."}
+  }
+}

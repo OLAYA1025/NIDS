@@ -11,10 +11,17 @@ __pycache__/
 # Datos y artefactos (fuera de git)
 data/raw/
 data/processed/
+data/live/
+data/sample/
 artifacts/
 *.pcap
 *.pcapng
 alerts*.jsonl
+# Los ejemplos del contrato sí se versionan (datos inventados)
+!contract/v1/examples/*.jsonl
+
+# Secretos locales
+.env
 
 # Sesiones de prueba en vivo (alertas guardadas a mano)
 sesiones/

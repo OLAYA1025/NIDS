@@ -1,0 +1,4 @@
+{"ts": "2026-12-03T18:00:00.000Z", "event": "alta", "mac": "02:00:5e:10:00:31", "ip": "192.168.50.31", "hostname": "movil-ana", "expires": "2026-12-03T19:00:00.000Z"}
+{"ts": "2026-12-03T18:00:00.000Z", "event": "alta", "mac": "02:00:5e:10:00:20", "ip": "192.168.50.20", "hostname": null, "expires": null}
+{"ts": "2026-12-03T18:45:00.000Z", "event": "renovacion", "mac": "02:00:5e:10:00:31", "ip": "192.168.50.31", "hostname": "movil-ana", "expires": "2026-12-03T19:45:00.000Z"}
+{"ts": "2026-12-03T19:10:00.000Z", "event": "baja", "mac": "02:00:5e:10:00:66", "ip": "192.168.50.66", "hostname": "atacante", "expires": null}

@@ -1,0 +1,22 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:nids:contract:v1:dns",
+  "title": "Consulta DNS (dns.jsonl)",
+  "description": "Una consulta DNS de un dispositivo de la LAN junto con su respuesta, en una sola línea. Sale del registro de dnsmasq (log-queries). La escribe nids.collect. Se pueden añadir campos nuevos; el backend debe ignorar los que no conozca.",
+  "type": "object",
+  "additionalProperties": true,
+  "required": ["ts", "client_ip", "qname", "qtype", "answers", "cached", "result"],
+  "properties": {
+    "ts": {"$ref": "#/$defs/ts", "description": "Hora de la consulta."},
+    "client_ip": {"$ref": "#/$defs/ip", "description": "IP del dispositivo que pregunta."},
+    "qname": {"type": "string", "minLength": 1, "description": "Nombre consultado, por ejemplo example.com."},
+    "qtype": {"type": "string", "minLength": 1, "description": "Tipo de registro consultado, por ejemplo A, AAAA o HTTPS."},
+    "answers": {"type": "array", "items": {"$ref": "#/$defs/ip"}, "description": "IPs de la respuesta. Vacía si no hubo respuesta o no contenía IPs."},
+    "cached": {"type": "boolean", "description": "true si dnsmasq respondió desde su caché."},
+    "result": {"enum": ["respuesta", "nxdomain", "nodata", "sin_respuesta"], "description": "Resultado: \"respuesta\" (con IPs), \"nxdomain\" (el nombre no existe), \"nodata\" (existe pero sin registros de ese tipo) o \"sin_respuesta\" (no llegó respuesta)."}
+  },
+  "$defs": {
+    "ts": {"type": "string", "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}\\.\\d{3}Z$", "description": "Hora ISO 8601 en UTC con milisegundos y sufijo Z, por ejemplo 2026-12-03T18:20:05.123Z."},
+    "ip": {"type": "string", "anyOf": [{"format": "ipv4"}, {"format": "ipv6"}], "description": "Dirección IPv4 o IPv6 en texto."}
+  }
+}
