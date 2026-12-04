@@ -142,7 +142,7 @@ def test_cli_check_ok_and_failure(tmp_path: Path):
 
 def test_examples_not_gitignored():
     r = subprocess.run(
-        ["git", "check-ignore", "contract/v1/examples/alerts.jsonl"],
+        ["git", "check-ignore", "--no-index", "contract/v1/examples/alerts.jsonl"],
         cwd=REPO, capture_output=True, text=True,
     )
     assert r.returncode == 1
