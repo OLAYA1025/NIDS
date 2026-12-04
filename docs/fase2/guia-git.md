@@ -187,6 +187,7 @@ Estos pasos los hace el usuario, que es el dueño de `OLAYA1025/NIDS`.
 1. **Settings** → **Branches** → **Add branch protection rule** (o, en la interfaz nueva, **Rules** → **Rulesets** → **New branch ruleset**, con destino la rama `main`).
 2. En el patrón de rama, escribe `main`.
 3. Activa **Require a pull request before merging** y, dentro, **Require approvals** con **1** aprobación.
-4. Guarda con **Create** o **Save changes**.
+4. Activa también **Do not allow bypassing the above settings** (en los rulesets, deja vacía la lista de **Bypass list**). Sin esto, tú como dueño o administrador podrías seguir subiendo directamente a `main`.
+5. Guarda con **Create** o **Save changes**.
 
 Desde ese momento, un `git push` directo a `main` falla y los cambios solo entran por Pull Request con una aprobación. El nombre exacto de las opciones puede cambiar un poco según la versión de GitHub.

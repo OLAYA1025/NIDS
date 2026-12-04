@@ -58,7 +58,7 @@ Todas las horas van en ISO 8601, en UTC, con milisegundos y sufijo `Z`: `2026-12
 | `confidence` | Confianza media del modelo en esos flujos, de 0 a 1. |
 | `first_ts`, `last_ts` | Primer y último flujo de la ventana. |
 | `dst_ports` | Puertos de destino distintos, de menor a mayor; como mucho los 10 primeros. |
-| `peers` | IPs distintas al otro lado: destinos si `role` es `origen`, orígenes si es `destino`. |
+| `peers` | Número de IPs distintas al otro lado: destinos si `role` es `origen`, orígenes si es `destino`. |
 | `flow_ids` | `flow_id` de los flujos de la ventana. |
 
 ### `alerts.flows.jsonl` y `alerts.lowconf.jsonl`: flujos marcados

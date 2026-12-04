@@ -16,7 +16,7 @@ Esta guía es para el compañero que construye el panel web y no ha visto el pro
 La elección de Angular es del equipo. Las piezas concretas son una propuesta:
 
 - **Angular reciente** con componentes *standalone* (cada componente declara sus dependencias, sin módulos `NgModule`) y enrutado (`Router`, una URL por página).
-- **`HttpClient`** con un *interceptor* (una función que pasa por todas las peticiones): manda la cookie de sesión y, si el backend responde 401 (sin sesión), lleva a la página de inicio de sesión.
+- **`HttpClient`** con un *interceptor* (una función que pasa por todas las peticiones): si el backend responde 401 (sin sesión), lleva a la página de inicio de sesión, y trata los demás errores en un solo sitio. La cookie de sesión la manda el navegador solo, porque las peticiones van al mismo origen a través del proxy.
 - **`EventSource`**, la API del navegador para el canal SSE (*Server-Sent Events*: una conexión que el servidor mantiene abierta para enviar avisos) del backend.
 - **ECharts con ngx-echarts** para las gráficas: maneja bien series temporales largas, zoom y mapas de países.
 - **Tipos generados desde el OpenAPI** del backend (el documento que describe la API), por ejemplo con `openapi-typescript`. Así, si un campo cambia en la API, el frontend falla al compilar en vez de fallar en el navegador.

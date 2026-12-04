@@ -264,7 +264,13 @@ Opciones de la agregación, por si las necesitas (los valores por defecto sirven
 - `--agg-class CLASE=VENTANA:FLUJOS`: ventana (en segundos) y número de flujos propios de una clase. Se puede repetir para varias clases. Por defecto ya está `FuerzaBruta=120:10`. Por ejemplo, `--agg-class FuerzaBruta=120:20` pide 20 flujos de fuerza bruta en 120 s. **Ojo:** `--agg-window` y `--agg-min-flows` no cambian `FuerzaBruta`, que tiene su propio ajuste; para cambiarlo usa `--agg-class`.
 - `--flows RUTA`: dónde guardar las alertas por flujo (por defecto, `alerts.flows.jsonl` junto a `alerts.jsonl`).
 
-**Para el panel (Fase 2): `--out-dir` y el colector.** Si vas a generar datos para el backend del panel, arranca el detector así, en lugar del comando de arriba (terminal A):
+**Para el panel (Fase 2): `--out-dir` y el colector.** Si vas a generar datos para el backend del panel, antes de arrancar nada aparta la carpeta de la sesión anterior, con el detector y el colector todavía parados. Igual que con `alerts.jsonl`, los dos añaden líneas al final de los ficheros, así que sin este paso la sesión nueva se mezcla con la anterior. (`sesiones/` está en `.gitignore`; si `data/live` no existe, el comando dirá `No such file` y no pasa nada.)
+
+```bash
+mkdir -p sesiones && sudo mv data/live "sesiones/live-$(date +%Y%m%d-%H%M)"
+```
+
+Después arranca el detector así, en lugar del comando de arriba (terminal A):
 
 ```bash
 sudo .venv/bin/python -m nids.live --source br-nids --model artifacts/best_cap_lat.pt --out-dir data/live
@@ -280,11 +286,7 @@ sudo .venv/bin/python -m nids.collect --out-dir data/live
 
 Resultado esperado: `Colector: /run/nids/dnsmasq.log y /run/nids/dnsmasq.leases -> data/live (Ctrl-C para parar)` y el programa se queda esperando. Escribe `dns.jsonl` (una línea por consulta DNS) y `leases.jsonl` (una línea por cada dispositivo que recibe, renueva o pierde su IP; al arrancar, una por cada dispositivo ya conectado). Por defecto empieza a leer el registro DNS desde el final; para incluir las consultas de antes de arrancarlo, añade `--from-start`. El colector y el detector son independientes: puedes arrancar uno sin el otro. No cierres esta terminal hasta el paso 10.
 
-Los ficheros de `data/live/` se crean con permisos de lectura para todos, así que tu usuario y el backend los pueden leer aunque los escriba un proceso con `sudo`. Igual que con `alerts.jsonl`, el detector y el colector añaden líneas al final. Para empezar una sesión limpia, aparta la carpeta anterior antes de arrancar (`sesiones/` está en `.gitignore`; si `data/live` no existe, el comando dirá `No such file` y no pasa nada):
-
-```bash
-mkdir -p sesiones && sudo mv data/live "sesiones/live-$(date +%Y%m%d-%H%M)"
-```
+Los ficheros de `data/live/` se crean con permisos de lectura para todos, así que tu usuario y el backend los pueden leer aunque los escriba un proceso con `sudo`.
 
 ### Paso 5. Arrancar los servicios de prueba
 
@@ -405,6 +407,8 @@ Cada alerta agregada tiene esta forma (el ejemplo no es un dato real):
 ```json
 {"ts": "2026-12-02T10:15:42.120Z", "type": "agregada", "label": "PortScan", "role": "origen", "ip": "192.168.50.200", "flows": 24, "confidence": 0.9712, "first_ts": "2026-12-02T10:15:20.004Z", "last_ts": "2026-12-02T10:15:42.120Z", "dst_ports": [1, 2, 3, 4, 5, 6, 7, 8, 9, 10], "peers": 1}
 ```
+
+Con `--out-dir`, cada alerta lleva además `alert_id` y `flow_ids` (ver [el contrato](fase2/contrato.md)).
 
 Cómo leerla:
 
