@@ -76,7 +76,7 @@ No hace falta esperar al backend:
 2. Crea respuestas de ejemplo en JSON para los endpoints que necesites (por ejemplo `GET /api/v1/alerts`) y sírvelas con un *mock*: un servidor falso que devuelve esas respuestas fijas. Puede ser un `HttpInterceptor` de Angular que responde desde ficheros en `src/assets/mock/`, o una herramienta como `json-server`. Ponte de acuerdo con el compañero de backend en la forma exacta de las respuestas y escríbela en el Pull Request.
 3. Cuando el backend publique su OpenAPI en `/api/docs`, genera los tipos desde ahí y cambia el *mock* por el proxy hacia el backend real. El orden sugerido al backend deja listo pronto `GET /alerts`, así que la página de Alertas es un buen primer paso.
 
-Para probar contra el backend real con datos inventados en tu PC (sin laboratorio), sigue "Cómo arrancar con datos de prueba" en [guia-backend.md](guia-backend.md). Con `nids.fakedata --live` aparecen alertas nuevas en directo, útil para probar el contador y el SSE. A `--speed` alto, los DDoS salen como alertas por origen (`role: "origen"`); las de DDoS con `role: "destino"` solo aparecen en los datos por lotes (sin `--live`) o con `--speed 1`.
+Para probar contra el backend real con datos inventados en tu PC (sin laboratorio), sigue "Cómo arrancar con datos de prueba" en [guia-backend.md](guia-backend.md). Con `nids.fakedata --live` aparecen alertas nuevas en directo, útil para probar el contador y el SSE. A `--speed` alto, cada DDoS da primero una alerta con `role: "destino"` y después una alerta con `role: "origen"` por cada atacante; con `--speed 1` (y en los datos por lotes) solo sale la de `destino`.
 
 ## Orden sugerido de las primeras tareas
 

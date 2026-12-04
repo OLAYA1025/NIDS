@@ -20,9 +20,9 @@ Uso:
     uv run python -m nids.fakedata --out-dir data/sample --live --speed 10
     uv run python -m nids.fakedata examples     # regenera contract/v1/examples/
 
-Con `--live` y un `--speed` alto, los DDoS salen como alertas por origen
-(`role: "origen"`); los de `role: "destino"` solo aparecen en los datos por
-lotes o con `--speed 1`.
+Con `--live` y un `--speed` alto, cada DDoS da primero una alerta con
+`role: "destino"` y después una con `role: "origen"` por cada atacante; con
+`--speed 1` (y en los datos por lotes) solo sale la de `destino`.
 
 Nunca escribe en `data/live/` (los datos reales del detector).
 """

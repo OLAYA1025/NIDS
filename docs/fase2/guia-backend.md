@@ -210,7 +210,7 @@ uv run python -m nids.contract check data/sample
 uv run python -m nids.fakedata --out-dir data/sample/directo --live --speed 10
 ```
 
-Añade líneas con la hora actual hasta que lo pares con `Ctrl+C`. `--speed 10` va diez veces más rápido que el tiempo real. Usa una carpeta aparte (`data/sample/directo`, también ignorada por git) y apunta `NIDS_DATA_DIR` a ella. El generador se niega a escribir en `data/live/`, para no mezclar datos inventados con reales. A `--speed` alto, los DDoS salen como alertas por origen (`role: "origen"`); las de DDoS con `role: "destino"` solo aparecen en los datos por lotes (sin `--live`) o con `--speed 1`.
+Añade líneas con la hora actual hasta que lo pares con `Ctrl+C`. `--speed 10` va diez veces más rápido que el tiempo real. Usa una carpeta aparte (`data/sample/directo`, también ignorada por git) y apunta `NIDS_DATA_DIR` a ella. El generador se niega a escribir en `data/live/`, para no mezclar datos inventados con reales. A `--speed` alto, cada DDoS da primero una alerta con `role: "destino"` y después una alerta con `role: "origen"` por cada atacante; con `--speed 1` (y en los datos por lotes) solo sale la de `destino`.
 
 Cuando el panel esté hecho, en el PC del usuario basta con cambiar `NIDS_DATA_DIR` a `data/live`.
 
