@@ -234,7 +234,7 @@ def run_live(
     traffic_writer = AlertWriter(traffic_path, echo=False) if traffic_path else None
     traffic_log = {"last": -math.inf, "logged": 0}
 
-    def traffic_error(e: OSError) -> None:
+    def traffic_error(e: Exception) -> None:
         stats["traffic_errors"] += 1
         now = time.monotonic()
         if now - traffic_log["last"] >= DROP_LOG_INTERVAL_S:
@@ -249,7 +249,7 @@ def run_live(
         for row, k in zip(rows, scope):
             try:
                 traffic_writer.write(traffic.traffic_record(row, row["flow_id"], bool(k)))
-            except OSError as e:
+            except Exception as e:  # noqa: BLE001 - escribir el tráfico nunca para la captura
                 traffic_error(e)
             else:
                 stats["traffic"] += 1

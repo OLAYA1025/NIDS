@@ -539,6 +539,29 @@ def test_run_live_traffic_write_errors_do_not_stop_alerts(tiny_pcap, artifact_pa
     capsys.readouterr()
 
 
+def test_run_live_malformed_traffic_row_does_not_stop_alerts(tiny_pcap, artifact_path,
+                                                             tmp_path, monkeypatch, caplog):
+    # Una fila rara (sin expiration_id) da KeyError al escribir el tráfico: se cuenta
+    # como error de tráfico y la clasificación sigue.
+    from nids import traffic
+    original = traffic.traffic_record
+
+    def without_expiration(row, flow_id, in_scope):
+        row = {k: v for k, v in row.items() if k != "expiration_id"}
+        return original(row, flow_id, in_scope)
+
+    monkeypatch.setattr(traffic, "traffic_record", without_expiration)
+    alerts_path = tmp_path / "alerts.jsonl"
+    with caplog.at_level(logging.WARNING, logger="nids.live"):
+        stats = run_live(tiny_pcap, artifact_path, str(alerts_path), 0.5,
+                         traffic_path=str(tmp_path / FILES["traffic"]))
+    assert stats["traffic"] == 0
+    assert stats["traffic_errors"] == N_TINY_FLOWS
+    assert stats["flows"] == N_TINY_FLOWS and stats["alerts"] == 1
+    assert len(_jsonl(alerts_path)) == 1
+    assert any("tráfico" in r.getMessage() for r in caplog.records)
+
+
 def test_alert_writer_creates_0644(tmp_path):
     old = os.umask(0o077)
     try:
