@@ -87,8 +87,11 @@ class Engine:
         self.stretch = stretch  # factor de tiempo de los ataques (stream lo comprime)
         self._heap: list[tuple[int, int, str, dict]] = []
         self._seq = 0
-        self._dev_cache: dict[tuple[str, str], int] = {}  # (ip, dominio) -> caduca (ms)
-        self._dnsmasq_cache: dict[str, int] = {}  # dominio -> caduca (ms)
+        # Cachés DNS como (creada, caduca) en ms. Los sucesos del plan se
+        # simulan antes que el fondo de la misma hora, así que una entrada
+        # solo vale en [creada, caduca): nunca se responde "desde el futuro".
+        self._dev_cache: dict[tuple[str, str], tuple[int, int]] = {}  # (ip, dominio)
+        self._dnsmasq_cache: dict[str, tuple[int, int]] = {}  # dominio
         self.agg = AlertAggregator(id_factory=self.uuid)
 
     # --- utilidades -------------------------------------------------------
@@ -167,11 +170,11 @@ class Engine:
         que puede conectar (o None si el nombre no existe)."""
         rng = self.rng
         key = (dev.ip, domain.name)
-        if domain.ips and self._dev_cache.get(key, -1) > t:
+        if domain.ips and _valid(self._dev_cache.get(key), t):
             return t
-        cached = self._dnsmasq_cache.get(domain.name, -1) > t
+        cached = _valid(self._dnsmasq_cache.get(domain.name), t)
         if not cached:
-            self._dnsmasq_cache[domain.name] = t + c.DNSMASQ_TTL_S * 1000
+            self._dnsmasq_cache[domain.name] = (t, t + c.DNSMASQ_TTL_S * 1000)
         rtt = rng.randint(1, 4) if cached else rng.randint(15, 80)
         sport = self._eph()
         answers = list(domain.ips)
@@ -194,7 +197,7 @@ class Engine:
                   (n_q * q_len, n_q), (n_q * q_len + 16 * max(1, len(answers)), n_q))
         if not answers:
             return None
-        self._dev_cache[key] = t + rng.randint(*c.DEVICE_DNS_TTL_S) * 1000
+        self._dev_cache[key] = (t, t + rng.randint(*c.DEVICE_DNS_TTL_S) * 1000)
         return t + rtt + rng.randint(1, 20)
 
     def _sizes(self, cap_dur_ms: int = CHUNK_MS - 100) -> tuple[int, tuple[int, int], tuple[int, int]]:
@@ -378,3 +381,8 @@ def local_hour(t_ms: int) -> int:
 
 def _ms(ts: str) -> float:
     return datetime.fromisoformat(ts).timestamp() * 1000
+
+
+def _valid(entry: tuple[int, int] | None, t: int) -> bool:
+    """¿La entrada de caché `(creada, caduca)` responde en el instante `t`?"""
+    return entry is not None and entry[0] <= t < entry[1]

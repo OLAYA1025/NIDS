@@ -104,19 +104,52 @@ def test_alert_flow_ids_resolve(sample):
 
 
 def test_dns_precedes_connections(sample):
+    """Cada conexión a un dominio tiene, del mismo cliente y con esa IP, una
+    respuesta DNS anterior dentro de la caché del dispositivo (salvo los trozos
+    `corte` que continúan un flujo largo)."""
+    from nids.fakedata.catalog import DEVICE_DNS_TTL_S
+
     data = _load(sample)
     ip_domains = {ip for d in fakedata.DOMAINS for ip in d.ips}
-    first_answer: dict[tuple[str, str], float] = {}
+    answers: dict[tuple[str, str], list[float]] = {}
     for r in data[FILES["dns"]]:
         for ip in r["answers"]:
-            first_answer.setdefault((r["client_ip"], ip), _ms(r["ts"]))
+            answers.setdefault((r["client_ip"], ip), []).append(_ms(r["ts"]))
+    window = DEVICE_DNS_TTL_S[1] * 1000
+    cut: set[tuple] = set()  # 5-tuplas cortadas por nfstream (la siguiente es continuación)
     checked = 0
-    for f in data[FILES["traffic"]]:
-        if f["dst_ip"] in ip_domains:
-            seen = first_answer.get((f["src_ip"], f["dst_ip"]))
-            assert seen is not None and seen < _ms(f["first_ts"]), f
-            checked += 1
+    bad = []
+    for f in sorted(data[FILES["traffic"]], key=lambda f: _ms(f["first_ts"])):
+        key = (f["src_ip"], f["src_port"], f["dst_ip"], f["dst_port"], f["protocol"])
+        continuation = key in cut
+        if f["expiration"] == "corte":
+            cut.add(key)
+        if f["dst_ip"] not in ip_domains or continuation:
+            continue
+        t = _ms(f["first_ts"])
+        times = answers.get((f["src_ip"], f["dst_ip"]), [])
+        if not any(t - window <= a <= t for a in times):
+            bad.append((f["first_ts"], f["src_ip"], f["dst_ip"]))
+        checked += 1
+    assert not bad, bad[:5]
     assert checked > 50
+
+
+def test_dnsmasq_cached_follows_uncached_query(sample):
+    """`cached: true` solo si dnsmasq respondió antes ese nombre sin caché, dentro de su TTL."""
+    from nids.fakedata.catalog import DNSMASQ_TTL_S
+
+    uncached: dict[str, list[float]] = {}
+    bad = []
+    for r in _read(sample / FILES["dns"]):
+        t = _ms(r["ts"])
+        if r["cached"]:
+            prev = uncached.get(r["qname"], [])
+            if not any(t - DNSMASQ_TTL_S * 1000 <= a <= t for a in prev):
+                bad.append((r["ts"], r["qname"]))
+        elif r["qtype"] == "A":
+            uncached.setdefault(r["qname"], []).append(t)
+    assert not bad, bad[:5]
 
 
 def test_leases_include_alta_renovacion_baja(sample):
@@ -213,6 +246,25 @@ def test_fakedata_refuses_live_dir(sub, tmp_path, monkeypatch):
     with pytest.raises(SystemExit):
         fakedata.stream(Path(sub), max_seconds=0.01)
     assert not (tmp_path / "data" / "live").exists()
+
+
+def test_fakedata_refuses_symlink_into_live_dir(tmp_path, monkeypatch):
+    """Un enlace simbólico que apunta dentro de data/live del repositorio se rechaza."""
+    repo = tmp_path / "repo"
+    live = repo / "data" / "live"
+    live.mkdir(parents=True)
+    monkeypatch.setattr(fakedata, "LIVE_DIR", live)
+    elsewhere = tmp_path / "elsewhere"
+    elsewhere.mkdir()
+    monkeypatch.chdir(elsewhere)
+    link = tmp_path / "link"
+    link.symlink_to(live)
+    with pytest.raises(SystemExit):
+        fakedata.generate(link, **KW)
+    (tmp_path / "link2").symlink_to(repo / "data")
+    with pytest.raises(SystemExit):
+        fakedata.generate(tmp_path / "link2" / "live" / "x", **KW)
+    assert list(live.iterdir()) == []
 
 
 def test_fakedata_refuses_repo_live_dir():
