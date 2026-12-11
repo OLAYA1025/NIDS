@@ -1,0 +1,27 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT count(*) AS \"total!\" FROM alert a\n           WHERE ($1::text IS NULL OR a.status = $1)\n             AND ($2::text IS NULL OR a.label = $2)\n             AND ($3::inet IS NULL OR a.ip = $3 OR a.target = $3 OR EXISTS (\n                    SELECT 1 FROM alert_flow JOIN flow_alert f USING (flow_id)\n                    WHERE alert_flow.alert_id = a.alert_id AND $3 IN (f.src_ip, f.dst_ip)))\n             AND ($4::timestamptz IS NULL OR a.ts >= $4)\n             AND ($5::timestamptz IS NULL OR a.ts < $5)",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "total!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Text",
+        "Text",
+        "Inet",
+        "Timestamptz",
+        "Timestamptz"
+      ]
+    },
+    "nullable": [
+      null
+    ]
+  },
+  "hash": "e032d7e142773c561915057701f39540a32aca3cb85b442e15f9976d4aebdf6f"
+}

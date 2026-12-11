@@ -5,6 +5,7 @@ use axum::extract::State;
 use chrono::{DateTime, Utc};
 use serde::Serialize;
 use sqlx::PgPool;
+use utoipa::ToSchema;
 
 /// Ficheros del contrato que se ingieren. `alerts.lowconf.jsonl` se ignora en esta fase.
 const INGESTED_FILES: [&str; 5] = [
@@ -15,44 +16,49 @@ const INGESTED_FILES: [&str; 5] = [
     "leases.jsonl",
 ];
 
-#[derive(Serialize)]
+#[derive(Serialize, ToSchema)]
 #[serde(rename_all = "lowercase")]
-enum Status {
+pub enum HealthStatus {
     Ok,
     Error,
 }
 
-#[derive(Serialize)]
+#[derive(Serialize, ToSchema)]
 pub struct Health {
-    status: Status,
-    database: Status,
+    status: HealthStatus,
+    database: HealthStatus,
     ingest: Vec<FileProgress>,
 }
 
-#[derive(Serialize)]
-struct FileProgress {
+#[derive(Serialize, ToSchema)]
+pub struct FileProgress {
     file: String,
     /// Hora del dato más reciente leído; `null` si aún no se ha leído nada.
     #[serde(serialize_with = "super::time::option")]
+    #[schema(required = true)]
     last_data_ts: Option<DateTime<Utc>>,
     /// Cuándo se leyó.
     #[serde(serialize_with = "super::time::option")]
+    #[schema(required = true)]
     last_read_at: Option<DateTime<Utc>>,
 }
 
+/// Estado del backend, de la base de datos y de la ingesta
+///
 /// Responde 200 también si la base de datos falla: el fallo va en el cuerpo.
+#[utoipa::path(get, path = "/health", operation_id = "get_health", tag = "estado", responses((status = 200, body = Health)))]
 pub async fn health(State(pool): State<PgPool>) -> Json<Health> {
     Json(match ingest_progress(&pool).await {
         Ok(ingest) => Health {
-            status: Status::Ok,
-            database: Status::Ok,
+            status: HealthStatus::Ok,
+            database: HealthStatus::Ok,
             ingest,
         },
         Err(error) => {
             tracing::error!(%error, "la base de datos no responde");
             Health {
-                status: Status::Error,
-                database: Status::Error,
+                status: HealthStatus::Error,
+                database: HealthStatus::Error,
                 ingest: Vec::new(),
             }
         }

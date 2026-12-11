@@ -1,0 +1,219 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "WITH page AS (\n               SELECT * FROM alert a\n               WHERE ($1::text IS NULL OR a.status = $1)\n                 AND ($2::text IS NULL OR a.label = $2)\n                 AND ($3::inet IS NULL OR a.ip = $3 OR a.target = $3 OR EXISTS (\n                        SELECT 1 FROM alert_flow JOIN flow_alert f USING (flow_id)\n                        WHERE alert_flow.alert_id = a.alert_id AND $3 IN (f.src_ip, f.dst_ip)))\n                 AND ($4::timestamptz IS NULL OR a.ts >= $4)\n                 AND ($5::timestamptz IS NULL OR a.ts < $5)\n                 AND ($6::uuid IS NULL OR a.alert_id = $6)\n               ORDER BY a.ts DESC, a.alert_id\n               LIMIT $7 OFFSET $8\n           )\n           SELECT a.alert_id, a.ts, a.label AS \"label: AttackLabel\", a.role AS \"role: Role\",\n                  a.ip AS \"ip: IpAddr\", a.target AS \"target: IpAddr\", a.flows, a.confidence,\n                  a.first_ts, a.last_ts, a.dst_ports, a.peers, a.flow_ids,\n                  a.status AS \"status: AlertStatus\",\n                  src.total AS \"src_total!\", src.ips AS \"src_ips!: Vec<IpAddr>\",\n                  dst.total AS \"dst_total!\", dst.ips AS \"dst_ips!: Vec<IpAddr>\"\n           FROM page a\n           CROSS JOIN LATERAL (\n               SELECT count(*) AS total,\n                      coalesce((array_agg(ip ORDER BY n DESC, ip))[1:10], '{}') AS ips\n               FROM (SELECT f.src_ip AS ip, count(*) AS n\n                     FROM alert_flow JOIN flow_alert f USING (flow_id)\n                     WHERE alert_flow.alert_id = a.alert_id GROUP BY f.src_ip) hosts\n           ) src\n           CROSS JOIN LATERAL (\n               SELECT count(*) AS total,\n                      coalesce((array_agg(ip ORDER BY n DESC, ip))[1:10], '{}') AS ips\n               FROM (SELECT f.dst_ip AS ip, count(*) AS n\n                     FROM alert_flow JOIN flow_alert f USING (flow_id)\n                     WHERE alert_flow.alert_id = a.alert_id GROUP BY f.dst_ip) hosts\n           ) dst\n           ORDER BY a.ts DESC, a.alert_id",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "alert_id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "alert",
+            "name": "alert_id"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "ts",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "alert",
+            "name": "ts"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "label: AttackLabel",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "alert",
+            "name": "label"
+          }
+        }
+      },
+      {
+        "ordinal": 3,
+        "name": "role: Role",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "alert",
+            "name": "role"
+          }
+        }
+      },
+      {
+        "ordinal": 4,
+        "name": "ip: IpAddr",
+        "type_info": "Inet",
+        "origin": {
+          "Table": {
+            "table": "alert",
+            "name": "ip"
+          }
+        }
+      },
+      {
+        "ordinal": 5,
+        "name": "target: IpAddr",
+        "type_info": "Inet",
+        "origin": {
+          "Table": {
+            "table": "alert",
+            "name": "target"
+          }
+        }
+      },
+      {
+        "ordinal": 6,
+        "name": "flows",
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "alert",
+            "name": "flows"
+          }
+        }
+      },
+      {
+        "ordinal": 7,
+        "name": "confidence",
+        "type_info": "Float8",
+        "origin": {
+          "Table": {
+            "table": "alert",
+            "name": "confidence"
+          }
+        }
+      },
+      {
+        "ordinal": 8,
+        "name": "first_ts",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "alert",
+            "name": "first_ts"
+          }
+        }
+      },
+      {
+        "ordinal": 9,
+        "name": "last_ts",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "alert",
+            "name": "last_ts"
+          }
+        }
+      },
+      {
+        "ordinal": 10,
+        "name": "dst_ports",
+        "type_info": "Int4Array",
+        "origin": {
+          "Table": {
+            "table": "alert",
+            "name": "dst_ports"
+          }
+        }
+      },
+      {
+        "ordinal": 11,
+        "name": "peers",
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "alert",
+            "name": "peers"
+          }
+        }
+      },
+      {
+        "ordinal": 12,
+        "name": "flow_ids",
+        "type_info": "UuidArray",
+        "origin": {
+          "Table": {
+            "table": "alert",
+            "name": "flow_ids"
+          }
+        }
+      },
+      {
+        "ordinal": 13,
+        "name": "status: AlertStatus",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "alert",
+            "name": "status"
+          }
+        }
+      },
+      {
+        "ordinal": 14,
+        "name": "src_total!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 15,
+        "name": "src_ips!: Vec<IpAddr>",
+        "type_info": "InetArray",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 16,
+        "name": "dst_total!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 17,
+        "name": "dst_ips!: Vec<IpAddr>",
+        "type_info": "InetArray",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Text",
+        "Text",
+        "Inet",
+        "Timestamptz",
+        "Timestamptz",
+        "Uuid",
+        "Int8",
+        "Int8"
+      ]
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      false,
+      false,
+      true,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      null,
+      null,
+      null,
+      null
+    ]
+  },
+  "hash": "ca98dda95b9dab35e3fc24dd2f66bfb12e1f8a0f650d0ac498dcf02f73d4b2d4"
+}

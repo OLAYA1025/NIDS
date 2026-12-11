@@ -1,19 +1,14 @@
+mod common;
+
 use std::time::Duration;
 
-use axum::body::{Body, to_bytes};
-use axum::http::{Request, StatusCode};
-use nids_backend::api;
+use axum::http::StatusCode;
 use serde_json::{Value, json};
 use sqlx::PgPool;
 use sqlx::postgres::PgPoolOptions;
-use tower::ServiceExt;
 
 async fn get_health(pool: PgPool) -> (StatusCode, Value) {
-    let request = Request::get("/api/v1/health").body(Body::empty()).unwrap();
-    let response = api::router(pool).oneshot(request).await.unwrap();
-    let status = response.status();
-    let body = to_bytes(response.into_body(), usize::MAX).await.unwrap();
-    (status, serde_json::from_slice(&body).unwrap_or(Value::Null))
+    common::get(&pool, "/api/v1/health").await
 }
 
 #[sqlx::test]
