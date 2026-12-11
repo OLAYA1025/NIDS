@@ -15,12 +15,17 @@ use nids_application::auth::{
     AccountStore, AuthService, PasswordHasher, SessionTokens, StoredUser,
 };
 use nids_application::health::HealthQuery;
+use nids_application::network::{
+    DestinationReader, DeviceReader, ExportItem, ExportReader, NetworkPorts, NetworkService,
+    OverviewReader,
+};
 use nids_application::ports::Clock;
 use nids_application::traffic::{TrafficReader, TrafficService};
 use nids_domain::alert::{AlertEvent, AlertFilter, AlertRecord, AlertStatus, EventKind};
 use nids_domain::auth::User;
 use nids_domain::contract::{Alert, AlertRole, AttackLabel, FlowAlert};
 use nids_domain::health::{FileHealth, HealthReport, ServiceStatus};
+use nids_domain::network::{AsnStat, CountryStat, Device, DomainStat, Overview};
 use nids_domain::query::{Page, PageRequest, TimeRange};
 use nids_domain::traffic::{ConversationTraffic, HostTraffic, Step, TotalRow, Volume};
 use serde_json::{Value, json};
@@ -277,6 +282,7 @@ impl TrafficReader for NoTraffic {
         &self,
         _: Step,
         _: &TimeRange,
+        _: &[std::net::IpAddr],
         p: PageRequest,
     ) -> Result<Page<ConversationTraffic>, PortError> {
         Ok(Page {
@@ -293,6 +299,125 @@ impl TrafficReader for NoTraffic {
             page_size: p.page_size,
             total: 1,
         })
+    }
+}
+
+/// Red falsa: un único dispositivo, una alerta revisada para exportar y
+/// el resto vacío.
+struct EmptyNetwork;
+
+const DEVICE_MAC: &str = "00:16:32:4a:7e:15";
+
+fn empty<T>(p: PageRequest) -> Result<Page<T>, PortError> {
+    Ok(Page::empty(p))
+}
+
+#[async_trait]
+impl DestinationReader for EmptyNetwork {
+    async fn countries(
+        &self,
+        _: Step,
+        _: &TimeRange,
+        p: PageRequest,
+    ) -> Result<Page<CountryStat>, PortError> {
+        Ok(Page {
+            items: vec![CountryStat {
+                country: None,
+                bytes: 10,
+                packets: 1,
+                flows: 1,
+                ips: 1,
+            }],
+            page: p.page,
+            page_size: p.page_size,
+            total: 1,
+        })
+    }
+    async fn asns(
+        &self,
+        _: Step,
+        _: &TimeRange,
+        p: PageRequest,
+    ) -> Result<Page<AsnStat>, PortError> {
+        empty(p)
+    }
+    async fn domains(
+        &self,
+        _: &TimeRange,
+        _: &[std::net::IpAddr],
+        p: PageRequest,
+    ) -> Result<Page<DomainStat>, PortError> {
+        empty(p)
+    }
+}
+
+#[async_trait]
+impl DeviceReader for EmptyNetwork {
+    async fn list(&self, p: PageRequest) -> Result<Page<Device>, PortError> {
+        empty(p)
+    }
+    async fn get(&self, mac: &str) -> Result<Option<Device>, PortError> {
+        Ok((mac == DEVICE_MAC).then(|| Device {
+            mac: DEVICE_MAC.into(),
+            ip: Some([192, 168, 50, 50].into()),
+            hostname: Some("Galaxy-A54".into()),
+            first_seen: t0(),
+            last_seen: t0(),
+            total_bytes: 5,
+            leased: true,
+        }))
+    }
+    async fn ips(&self, _: &str, _: &TimeRange) -> Result<Vec<std::net::IpAddr>, PortError> {
+        Ok(vec![])
+    }
+    async fn totals(
+        &self,
+        _: &str,
+        _: Step,
+        _: DateTime<Utc>,
+        _: DateTime<Utc>,
+    ) -> Result<std::collections::BTreeMap<DateTime<Utc>, TotalRow>, PortError> {
+        Ok(std::collections::BTreeMap::new())
+    }
+    async fn alerts(
+        &self,
+        _: &[std::net::IpAddr],
+        _: &TimeRange,
+        p: PageRequest,
+    ) -> Result<Page<AlertRecord>, PortError> {
+        empty(p)
+    }
+}
+
+#[async_trait]
+impl OverviewReader for EmptyNetwork {
+    async fn overview(&self, _: Step, _: &TimeRange) -> Result<Overview, PortError> {
+        Ok(Overview {
+            new_alerts: 1,
+            pending_alerts: 2,
+            attacks: 3,
+            attacks_by_label: vec![(AttackLabel::PortScan, 3)],
+            total_bytes: 4,
+            active_devices: 5,
+        })
+    }
+}
+
+#[async_trait]
+impl ExportReader for EmptyNetwork {
+    async fn reviewed(&self, _: &TimeRange, _: u32) -> Result<Vec<ExportItem>, PortError> {
+        let mut record = sample_alert();
+        record.status = AlertStatus::Revisada;
+        Ok(vec![ExportItem {
+            record,
+            flows: vec![],
+            events: vec![event(
+                EventKind::Estado,
+                Some(AlertStatus::Revisada),
+                None,
+                "admin",
+            )],
+        }])
     }
 }
 
@@ -334,6 +459,15 @@ fn app_with_stream(
             Arc::new(NoTraffic),
             Arc::new(FixedClock),
         )),
+        network: Arc::new(NetworkService::new(NetworkPorts {
+            destinations: Arc::new(EmptyNetwork),
+            devices: Arc::new(EmptyNetwork),
+            traffic: Arc::new(NoTraffic),
+            overview: Arc::new(EmptyNetwork),
+            export: Arc::new(EmptyNetwork),
+            vendors: None,
+            clock: Arc::new(FixedClock),
+        })),
         stream,
         auth: Arc::new(AuthService::new(
             Arc::new(FakeAccounts),
@@ -732,4 +866,80 @@ async fn traffic_tops_are_pages() {
     assert_eq!(status, StatusCode::OK);
     assert_eq!(body["items"][0]["duration_s"], 1.5);
     assert_eq!(body["items"][0]["dst_ip"], "8.8.8.8");
+}
+
+#[tokio::test]
+async fn overview_has_the_cards() {
+    let (status, body) = get_json(app(), "/api/v1/overview").await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["pending_alerts"], 2);
+    assert_eq!(body["attacks_by_label"][0]["label"], "PortScan");
+    assert_eq!(body["active_devices"], 5);
+}
+
+#[tokio::test]
+async fn unknown_country_is_shown_as_unknown() {
+    let (status, body) = get_json(app(), "/api/v1/destinations/countries").await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(body["items"][0]["country"], "desconocido");
+}
+
+#[tokio::test]
+async fn devices_show_vendor_and_404_when_missing() {
+    let (status, body) = get_json(app(), &format!("/api/v1/devices/{DEVICE_MAC}")).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    // Sin lista de fabricantes: desconocido.
+    assert_eq!(body["vendor"], "desconocido");
+    assert_eq!(body["hostname"], "Galaxy-A54");
+    // Mayúsculas en la URL: es la misma MAC.
+    let upper = DEVICE_MAC.to_uppercase();
+    assert_eq!(
+        get_json(app(), &format!("/api/v1/devices/{upper}")).await.0,
+        StatusCode::OK
+    );
+    let (status, _) = get_json(app(), "/api/v1/devices/aa:bb:cc:dd:ee:ff").await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+    // Un dispositivo sin IPs conocidas no tiene conversaciones.
+    let (status, body) = get_json(
+        app(),
+        &format!("/api/v1/devices/{DEVICE_MAC}/conversations"),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(body["total"], 0);
+}
+
+#[tokio::test]
+async fn export_is_jsonl_and_not_taken_for_an_alert_id() {
+    let request = Request::get("/api/v1/alerts/export")
+        .header(COOKIE, format!("nids_session={TOKEN}"))
+        .body(Body::empty())
+        .unwrap_or_default();
+    let response = match app().oneshot(request).await {
+        Ok(r) => r,
+        Err(never) => match never {},
+    };
+    assert_eq!(response.status(), StatusCode::OK);
+    assert_eq!(
+        response
+            .headers()
+            .get(CONTENT_TYPE)
+            .and_then(|v| v.to_str().ok()),
+        Some("application/x-ndjson")
+    );
+    let bytes = response
+        .into_body()
+        .collect()
+        .await
+        .map(|b| b.to_bytes())
+        .unwrap_or_default();
+    let text = String::from_utf8_lossy(&bytes);
+    let lines: Vec<Value> = text
+        .lines()
+        .filter_map(|l| serde_json::from_str(l).ok())
+        .collect();
+    assert_eq!(lines.len(), 1);
+    assert_eq!(lines[0]["alert_id"], ALERT_ID);
+    assert_eq!(lines[0]["status"], "revisada");
+    assert_eq!(lines[0]["events"][0]["kind"], "estado");
 }

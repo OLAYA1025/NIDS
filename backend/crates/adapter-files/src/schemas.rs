@@ -12,6 +12,8 @@ use crate::SchemaError;
 const ALERT: &str = include_str!("../../../../contract/v1/alert.schema.json");
 const FLOW_ALERT: &str = include_str!("../../../../contract/v1/flow_alert.schema.json");
 const TRAFFIC_FLOW: &str = include_str!("../../../../contract/v1/traffic_flow.schema.json");
+const DNS: &str = include_str!("../../../../contract/v1/dns.schema.json");
+const LEASE: &str = include_str!("../../../../contract/v1/lease.schema.json");
 
 /// Validadores ya compilados, uno por tipo de línea.
 #[derive(Debug)]
@@ -19,6 +21,8 @@ pub(crate) struct Schemas {
     pub alert: Validator,
     pub flow_alert: Validator,
     pub traffic_flow: Validator,
+    pub dns: Validator,
+    pub lease: Validator,
 }
 
 impl Schemas {
@@ -27,6 +31,8 @@ impl Schemas {
             alert: compile(ALERT)?,
             flow_alert: compile(FLOW_ALERT)?,
             traffic_flow: compile(TRAFFIC_FLOW)?,
+            dns: compile(DNS)?,
+            lease: compile(LEASE)?,
         })
     }
 }

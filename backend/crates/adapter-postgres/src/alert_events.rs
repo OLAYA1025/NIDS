@@ -11,7 +11,7 @@ use crate::PgStore;
 use crate::alerts::{ALERT_COLUMNS, AlertRow};
 
 #[derive(sqlx::FromRow)]
-struct EventRow {
+pub(crate) struct EventRow {
     id: i64,
     alert_id: Uuid,
     kind: String,
@@ -41,7 +41,7 @@ impl TryFrom<EventRow> for AlertEvent {
     }
 }
 
-const EVENT_COLUMNS: &str = "id, alert_id, kind, status, note, username, at";
+pub(crate) const EVENT_COLUMNS: &str = "id, alert_id, kind, status, note, username, at";
 
 #[async_trait]
 impl AlertWriter for PgStore {

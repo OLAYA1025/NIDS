@@ -2,6 +2,7 @@
 //! conversaciones.
 
 use std::collections::BTreeMap;
+use std::net::IpAddr;
 use std::sync::Arc;
 
 use async_trait::async_trait;
@@ -35,11 +36,13 @@ pub trait TrafficReader: Send + Sync {
         page: PageRequest,
     ) -> Result<Page<HostTraffic>, PortError>;
 
-    /// Parejas cliente -> servidor ordenadas por bytes, de más a menos.
+    /// Parejas cliente -> servidor ordenadas por bytes, de más a menos. Si
+    /// `ips` no está vacío, solo las que tienen uno de esos extremos.
     async fn top_conversations(
         &self,
         step: Step,
         range: &TimeRange,
+        ips: &[IpAddr],
         page: PageRequest,
     ) -> Result<Page<ConversationTraffic>, PortError>;
 }
@@ -105,7 +108,10 @@ impl TrafficService {
     ) -> Result<Page<ConversationTraffic>, AppError> {
         let (range, step) = self.range(&q)?;
         let page = PageRequest::resolve(q.page, q.page_size)?;
-        Ok(self.reader.top_conversations(step, &range, page).await?)
+        Ok(self
+            .reader
+            .top_conversations(step, &range, &[], page)
+            .await?)
     }
 }
 
@@ -177,6 +183,7 @@ mod tests {
             &self,
             _: Step,
             _: &TimeRange,
+            _: &[IpAddr],
             p: PageRequest,
         ) -> Result<Page<ConversationTraffic>, PortError> {
             Ok(Page {

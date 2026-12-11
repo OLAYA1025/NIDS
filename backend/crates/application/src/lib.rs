@@ -12,6 +12,7 @@ pub mod auth;
 pub mod error;
 pub mod health;
 pub mod ingest;
+pub mod network;
 pub mod ports;
 pub mod traffic;
 

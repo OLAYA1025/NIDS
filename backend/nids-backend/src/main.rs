@@ -11,10 +11,13 @@
 //!         entrada estándar (para scripts).
 
 use std::io::{BufRead, IsTerminal};
+use std::sync::Arc;
 
 use anyhow::{Context, bail};
+use nids_adapter_enrich::{GeoIp, OuiTable};
 use nids_adapter_postgres::{MIGRATOR, connect};
 use nids_application::auth::CreateUser;
+use nids_application::network::{IpInfoSource, VendorSource};
 use nids_backend::config::Config;
 use nids_backend::{Components, data_source, workers};
 use sqlx::PgPool;
@@ -100,7 +103,8 @@ async fn serve(config: Config, pool: PgPool) -> anyhow::Result<()> {
         tracing::warn!(bind = %config.bind, "NIDS_BIND no es local: la API queda accesible desde la red");
     }
     tracing::info!(lan = %config.lan, "subred del laboratorio");
-    let components = Components::with_lan(pool, config.lan);
+    let components = Components::with_lan(pool, config.lan)
+        .with_enrichment(open_geoip(&config), open_oui(&config));
 
     // Ingesta: una tarea por fichero del contrato.
     report_data_dir(&config.data_dir);
@@ -108,6 +112,16 @@ async fn serve(config: Config, pool: PgPool) -> anyhow::Result<()> {
     for ingest in components.ingesters(source) {
         workers::spawn_ingest(ingest);
     }
+
+    match components.enrichment() {
+        Some(task) => {
+            workers::spawn_enrichment(task);
+        }
+        None => tracing::info!(
+            "sin bases de país y ASN (NIDS_GEOIP_COUNTRY, NIDS_GEOIP_ASN): se mostrará \"desconocido\""
+        ),
+    }
+    workers::spawn_retention(components.retention());
 
     let app = components.router();
     let listener = tokio::net::TcpListener::bind(config.bind)
@@ -155,6 +169,37 @@ async fn create_user(pool: PgPool, username: &str, password_stdin: bool) -> anyh
         Err(e) => bail!("{e}"),
     }
     Ok(())
+}
+
+/// Abre las bases de país y ASN. Si una ruta está mal, se avisa y el backend
+/// sigue sin ellas (el panel muestra "desconocido").
+fn open_geoip(config: &Config) -> Option<Arc<dyn IpInfoSource>> {
+    match GeoIp::open(config.geoip_country.as_deref(), config.geoip_asn.as_deref()) {
+        Ok(Some(geo)) => {
+            tracing::info!(?geo, "bases de país y ASN cargadas");
+            Some(Arc::new(geo))
+        }
+        Ok(None) => None,
+        Err(e) => {
+            tracing::warn!("{e}; se sigue sin país ni ASN");
+            None
+        }
+    }
+}
+
+/// Abre la lista de fabricantes, con la misma regla.
+fn open_oui(config: &Config) -> Option<Arc<dyn VendorSource>> {
+    let path = config.oui_file.as_deref()?;
+    match OuiTable::open(path) {
+        Ok(table) => {
+            tracing::info!(fabricantes = table.len(), "lista de fabricantes cargada");
+            Some(Arc::new(table))
+        }
+        Err(e) => {
+            tracing::warn!("{e}; se sigue sin fabricantes");
+            None
+        }
+    }
 }
 
 /// Avisa si el directorio de datos no existe. La guía lo advierte: con una

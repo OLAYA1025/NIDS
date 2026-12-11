@@ -16,6 +16,7 @@ data/raw/
 data/processed/
 data/live/
 data/sample/
+data/geo/
 artifacts/
 *.pcap
 *.pcapng

@@ -12,6 +12,7 @@ workspace = true
 anyhow = "1.0.105"
 axum = "0.8.9"
 dotenvy = "0.15.7"
+nids-adapter-enrich = { version = "0.1.0", path = "../crates/adapter-enrich" }
 nids-adapter-files = { version = "0.1.0", path = "../crates/adapter-files" }
 nids-adapter-http = { version = "0.1.0", path = "../crates/adapter-http" }
 nids-adapter-postgres = { version = "0.1.0", path = "../crates/adapter-postgres" }

@@ -25,6 +25,11 @@ pub struct Config {
     /// `NIDS_LAN_SUBNET`: subred del laboratorio (por defecto
     /// `192.168.50.0/24`). Separa hosts de la LAN de destinos externos.
     pub lan: LanSubnet,
+    /// `NIDS_GEOIP_COUNTRY`, `NIDS_GEOIP_ASN`: bases `.mmdb` (opcionales).
+    pub geoip_country: Option<PathBuf>,
+    pub geoip_asn: Option<PathBuf>,
+    /// `NIDS_OUI_FILE`: lista de fabricantes (opcional).
+    pub oui_file: Option<PathBuf>,
 }
 
 impl std::fmt::Debug for Config {
@@ -34,6 +39,9 @@ impl std::fmt::Debug for Config {
             .field("bind", &self.bind)
             .field("data_dir", &self.data_dir)
             .field("lan", &self.lan.to_string())
+            .field("geoip_country", &self.geoip_country)
+            .field("geoip_asn", &self.geoip_asn)
+            .field("oui_file", &self.oui_file)
             .finish()
     }
 }
@@ -93,11 +101,21 @@ impl Config {
             Some(text) => text.parse().map_err(ConfigError::InvalidSubnet)?,
             None => LanSubnet::default(),
         };
+        // Ruta opcional: vacía o ausente = no hay base.
+        let path = |key: &str| {
+            get(key)
+                .map(|v| v.trim().to_owned())
+                .filter(|v| !v.is_empty())
+                .map(PathBuf::from)
+        };
         Ok(Self {
             database_url,
             bind,
             data_dir: PathBuf::from(data_dir.trim()),
             lan,
+            geoip_country: path("NIDS_GEOIP_COUNTRY"),
+            geoip_asn: path("NIDS_GEOIP_ASN"),
+            oui_file: path("NIDS_OUI_FILE"),
         })
     }
 }
@@ -172,6 +190,21 @@ mod tests {
             ("NIDS_LAN_SUBNET", "10.1.0.0"),
         ]));
         assert!(matches!(cfg, Err(ConfigError::InvalidSubnet(_))));
+    }
+
+    #[test]
+    fn enrichment_paths_are_optional() {
+        let cfg = Config::from_lookup(lookup(&[
+            ("DATABASE_URL", "postgres://x"),
+            ("NIDS_GEOIP_COUNTRY", "  "),
+            ("NIDS_OUI_FILE", "/bases/manuf"),
+        ]));
+        assert_eq!(cfg.as_ref().map(|c| c.geoip_country.clone()), Ok(None));
+        assert_eq!(cfg.as_ref().map(|c| c.geoip_asn.clone()), Ok(None));
+        assert_eq!(
+            cfg.map(|c| c.oui_file),
+            Ok(Some(PathBuf::from("/bases/manuf")))
+        );
     }
 
     #[test]

@@ -20,6 +20,9 @@ use nids_application::alerts::AlertService;
 use nids_application::auth::AuthService;
 use nids_application::health::CheckHealth;
 use nids_application::ingest::IngestFile;
+use nids_application::network::{
+    EnrichIps, IpInfoSource, NetworkPorts, NetworkService, Retention, VendorSource,
+};
 use nids_application::ports::{Clock, SystemClock};
 use nids_application::traffic::TrafficService;
 use nids_domain::ingest::ContractFile;
@@ -34,6 +37,10 @@ pub struct Components {
     /// Canal en tiempo real: la ingesta y el servicio de alertas publican en
     /// él y `/stream` lo reparte a los navegadores.
     pub stream: Arc<AlertBroadcast>,
+    /// Bases de país y ASN, si se han configurado.
+    pub geoip: Option<Arc<dyn IpInfoSource>>,
+    /// Lista de fabricantes, si se ha configurado.
+    pub vendors: Option<Arc<dyn VendorSource>>,
 }
 
 impl std::fmt::Debug for Components {
@@ -53,7 +60,31 @@ impl Components {
             store: Arc::new(PgStore::with_lan(pool, lan)),
             clock: Arc::new(SystemClock),
             stream: Arc::default(),
+            geoip: None,
+            vendors: None,
         }
+    }
+
+    /// Añade las bases de enriquecimiento (las que haya).
+    pub fn with_enrichment(
+        mut self,
+        geoip: Option<Arc<dyn IpInfoSource>>,
+        vendors: Option<Arc<dyn VendorSource>>,
+    ) -> Self {
+        self.geoip = geoip;
+        self.vendors = vendors;
+        self
+    }
+
+    /// La tarea que rellena la caché de país y ASN. `None` si no hay bases.
+    pub fn enrichment(&self) -> Option<EnrichIps> {
+        let source = self.geoip.clone()?;
+        Some(EnrichIps::new(self.store.clone(), source))
+    }
+
+    /// La tarea diaria de retención.
+    pub fn retention(&self) -> Retention {
+        Retention::new(self.store.clone(), self.clock.clone())
     }
 
     /// El router HTTP con todos los casos de uso conectados.
@@ -76,6 +107,15 @@ impl Components {
             )),
             auth: Arc::new(self.auth()),
             traffic: Arc::new(TrafficService::new(self.store.clone(), self.clock.clone())),
+            network: Arc::new(NetworkService::new(NetworkPorts {
+                destinations: self.store.clone(),
+                devices: self.store.clone(),
+                traffic: self.store.clone(),
+                overview: self.store.clone(),
+                export: self.store.clone(),
+                vendors: self.vendors.clone(),
+                clock: self.clock.clone(),
+            })),
             stream: self.stream.clone(),
         })
     }

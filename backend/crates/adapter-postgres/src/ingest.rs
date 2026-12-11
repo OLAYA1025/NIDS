@@ -50,6 +50,8 @@ impl IngestStore for PgStore {
             Batch::TrafficFlows(flows) => {
                 crate::traffic::insert_traffic_flows(&mut tx, &flows, &self.lan).await?
             }
+            Batch::Dns(queries) => crate::network::insert_dns(&mut tx, &queries).await?,
+            Batch::Leases(leases) => crate::network::insert_leases(&mut tx, &leases).await?,
         };
         save_cursor(&mut tx, file, next, line_seen_at).await?;
         tx.commit().await.map_err(PortError::new)?;

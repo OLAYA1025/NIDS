@@ -30,5 +30,3 @@ expect_used = "warn"
 # cada login y en cada test. Se compila optimizado también en desarrollo.
 [profile.dev.package.argon2]
 opt-level = 3
-[profile.dev.package.blake2]
-opt-level = 3

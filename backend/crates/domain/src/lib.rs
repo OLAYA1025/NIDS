@@ -49,6 +49,7 @@ pub mod auth;
 pub mod contract;
 pub mod health;
 pub mod ingest;
+pub mod network;
 pub mod query;
 pub mod traffic;
 

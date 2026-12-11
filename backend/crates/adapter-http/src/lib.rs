@@ -14,8 +14,9 @@ pub mod auth;
 pub mod dto;
 pub mod error;
 mod health;
+mod network;
 pub mod stream;
-mod traffic;
+pub(crate) mod traffic;
 
 use std::sync::Arc;
 
@@ -25,6 +26,7 @@ use axum::{Json, Router};
 use nids_application::alerts::AlertService;
 use nids_application::auth::AuthService;
 use nids_application::health::HealthQuery;
+use nids_application::network::NetworkService;
 use nids_application::traffic::TrafficService;
 use utoipa::OpenApi;
 use utoipa_scalar::{Scalar, Servable};
@@ -41,6 +43,7 @@ pub struct AppState {
     pub alerts: Arc<AlertService>,
     pub auth: Arc<AuthService>,
     pub traffic: Arc<TrafficService>,
+    pub network: Arc<NetworkService>,
     /// Canal de avisos en tiempo real (`/stream`).
     pub stream: Arc<AlertBroadcast>,
 }
@@ -79,11 +82,25 @@ impl std::fmt::Debug for AppState {
         traffic::series,
         traffic::top_hosts,
         traffic::top_conversations,
+        network::overview,
+        network::countries,
+        network::asns,
+        network::domains,
+        network::devices,
+        network::device,
+        network::device_traffic,
+        network::device_conversations,
+        network::device_domains,
+        network::device_alerts,
+        network::export,
     ),
     tags(
         (name = "sistema", description = "Estado del backend"),
         (name = "sesión", description = "Inicio y cierre de sesión"),
         (name = "tráfico", description = "Volumen de la red, hosts y conversaciones"),
+        (name = "destinos", description = "Países, redes (ASN) y dominios de destino"),
+        (name = "dispositivos", description = "Inventario de la LAN"),
+        (name = "red", description = "Resumen"),
         (name = "alertas", description = "Ataques detectados y sus flujos"),
     )
 )]
@@ -104,6 +121,9 @@ pub fn router(state: AppState) -> Router {
     let protected = Router::new()
         .route("/auth/me", get(auth::me))
         .route("/alerts", get(alerts::list))
+        // Ruta fija: axum la prefiere a `/alerts/{id}`, así que "export"
+        // nunca se toma por un id.
+        .route("/alerts/export", get(network::export))
         .route(
             "/alerts/{id}",
             get(alerts::detail).patch(alerts::change_status),
@@ -112,6 +132,19 @@ pub fn router(state: AppState) -> Router {
         .route("/alerts/{id}/notes", post(alerts::add_note))
         .route("/alerts/{id}/events", get(alerts::events))
         .route("/stream", get(stream::stream))
+        .route("/overview", get(network::overview))
+        .route("/destinations/countries", get(network::countries))
+        .route("/destinations/asns", get(network::asns))
+        .route("/destinations/domains", get(network::domains))
+        .route("/devices", get(network::devices))
+        .route("/devices/{mac}", get(network::device))
+        .route("/devices/{mac}/traffic", get(network::device_traffic))
+        .route(
+            "/devices/{mac}/conversations",
+            get(network::device_conversations),
+        )
+        .route("/devices/{mac}/domains", get(network::device_domains))
+        .route("/devices/{mac}/alerts", get(network::device_alerts))
         .route("/traffic/series", get(traffic::series))
         .route("/traffic/top-hosts", get(traffic::top_hosts))
         .route(

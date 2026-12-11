@@ -11,6 +11,7 @@ use chrono::{DateTime, Utc};
 use jsonschema::Validator;
 use nids_domain::contract::{Alert, AlertRole, AttackLabel, FlowAlert};
 use nids_domain::ingest::Batch;
+use nids_domain::network::{DnsQuery, DnsResult, Lease, LeaseEvent};
 use nids_domain::traffic::{Expiration, TrafficFlow};
 use serde::Deserialize;
 use serde::de::DeserializeOwned;
@@ -68,6 +69,27 @@ struct WireTrafficFlow {
     dst2src_packets: u64,
     in_scope: bool,
     expiration: String,
+}
+
+#[derive(Deserialize)]
+struct WireDns {
+    ts: DateTime<Utc>,
+    client_ip: IpAddr,
+    qname: String,
+    qtype: String,
+    answers: Vec<IpAddr>,
+    cached: bool,
+    result: String,
+}
+
+#[derive(Deserialize)]
+struct WireLease {
+    ts: DateTime<Utc>,
+    event: String,
+    mac: String,
+    ip: IpAddr,
+    hostname: Option<String>,
+    expires: Option<DateTime<Utc>>,
 }
 
 /// Valida `line` y la añade al lote. Devuelve el motivo si es inválida.
@@ -128,6 +150,31 @@ pub(crate) fn parse_into(schemas: &Schemas, line: &[u8], batch: &mut Batch) -> R
                 dst2src_packets: w.dst2src_packets,
                 in_scope: w.in_scope,
                 expiration: parse_text::<Expiration>(&w.expiration)?,
+            });
+        }
+        Batch::Dns(out) => {
+            let w: WireDns = decode(&schemas.dns, line)?;
+            out.push(DnsQuery {
+                ts: w.ts,
+                client_ip: w.client_ip,
+                // Los nombres DNS no distinguen mayúsculas; el punto final
+                // ("example.com.") es la forma absoluta del mismo nombre.
+                qname: w.qname.trim_end_matches('.').to_ascii_lowercase(),
+                qtype: w.qtype,
+                answers: w.answers,
+                cached: w.cached,
+                result: parse_text::<DnsResult>(&w.result)?,
+            });
+        }
+        Batch::Leases(out) => {
+            let w: WireLease = decode(&schemas.lease, line)?;
+            out.push(Lease {
+                ts: w.ts,
+                event: parse_text::<LeaseEvent>(&w.event)?,
+                mac: w.mac,
+                ip: w.ip,
+                hostname: w.hostname.filter(|h| !h.trim().is_empty()),
+                expires: w.expires,
             });
         }
     }

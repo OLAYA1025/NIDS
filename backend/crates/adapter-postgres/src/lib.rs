@@ -9,6 +9,7 @@ mod alert_events;
 mod alerts;
 mod auth;
 mod ingest;
+mod network;
 mod traffic;
 
 use std::time::Duration;

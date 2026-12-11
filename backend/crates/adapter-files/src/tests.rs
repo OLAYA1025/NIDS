@@ -31,6 +31,8 @@ fn flows(batch: &Batch) -> usize {
     match batch {
         Batch::AlertFlows(v) => v.len(),
         Batch::TrafficFlows(v) => v.len(),
+        Batch::Dns(v) => v.len(),
+        Batch::Leases(v) => v.len(),
         _ => 0,
     }
 }
@@ -76,6 +78,14 @@ async fn contract_examples_are_all_valid() {
     let traffic = read(&dir, ContractFile::TrafficFlows, &Cursor::start()).await;
     assert!(traffic.invalid.is_empty(), "{:?}", traffic.invalid);
     assert_eq!(traffic.batch.len(), 116);
+
+    let dns = read(&dir, ContractFile::Dns, &Cursor::start()).await;
+    assert!(dns.invalid.is_empty(), "{:?}", dns.invalid);
+    assert_eq!(dns.batch.len(), 15);
+
+    let leases = read(&dir, ContractFile::Leases, &Cursor::start()).await;
+    assert!(leases.invalid.is_empty(), "{:?}", leases.invalid);
+    assert_eq!(leases.batch.len(), 23);
 }
 
 #[tokio::test]

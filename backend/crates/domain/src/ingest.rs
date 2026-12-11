@@ -2,6 +2,7 @@
 //! `docs/fase2/contrato.md`).
 
 use crate::contract::{Alert, FlowAlert};
+use crate::network::{DnsQuery, Lease};
 use crate::traffic::TrafficFlow;
 
 text_enum! {
@@ -11,6 +12,8 @@ text_enum! {
         Alerts => "alerts.jsonl",
         AlertFlows => "alerts.flows.jsonl",
         TrafficFlows => "traffic.flows.jsonl",
+        Dns => "dns.jsonl",
+        Leases => "leases.jsonl",
     }
 }
 
@@ -67,6 +70,8 @@ pub enum Batch {
     Alerts(Vec<Alert>),
     AlertFlows(Vec<FlowAlert>),
     TrafficFlows(Vec<TrafficFlow>),
+    Dns(Vec<DnsQuery>),
+    Leases(Vec<Lease>),
 }
 
 impl Batch {
@@ -76,6 +81,8 @@ impl Batch {
             ContractFile::Alerts => Batch::Alerts(Vec::new()),
             ContractFile::AlertFlows => Batch::AlertFlows(Vec::new()),
             ContractFile::TrafficFlows => Batch::TrafficFlows(Vec::new()),
+            ContractFile::Dns => Batch::Dns(Vec::new()),
+            ContractFile::Leases => Batch::Leases(Vec::new()),
         }
     }
 
@@ -84,6 +91,8 @@ impl Batch {
             Batch::Alerts(v) => v.len(),
             Batch::AlertFlows(v) => v.len(),
             Batch::TrafficFlows(v) => v.len(),
+            Batch::Dns(v) => v.len(),
+            Batch::Leases(v) => v.len(),
         }
     }
 

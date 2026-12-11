@@ -106,6 +106,16 @@ pub struct Page<T> {
 }
 
 impl<T> Page<T> {
+    /// Página sin elementos.
+    pub fn empty(page: PageRequest) -> Self {
+        Page {
+            items: Vec::new(),
+            page: page.page,
+            page_size: page.page_size,
+            total: 0,
+        }
+    }
+
     /// Convierte cada elemento sin tocar la paginación.
     pub fn map<U>(self, f: impl FnMut(T) -> U) -> Page<U> {
         Page {

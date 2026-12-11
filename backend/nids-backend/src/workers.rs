@@ -7,6 +7,7 @@
 use std::time::Duration;
 
 use nids_application::ingest::{IngestFile, StepOutcome};
+use nids_application::network::{EnrichIps, Retention};
 use tokio::task::JoinHandle;
 
 /// Cada cuánto se mira si hay líneas nuevas (lo pide la guía: cada segundo).
@@ -61,6 +62,48 @@ pub fn spawn_ingest(use_case: IngestFile) -> JoinHandle<()> {
                     tokio::time::sleep(RETRY).await;
                 }
             }
+        }
+    })
+}
+
+/// Cada cuánto se buscan IPs externas nuevas para enriquecer.
+const ENRICH_EVERY: Duration = Duration::from_secs(10);
+/// La retención corre al arrancar y luego una vez al día.
+const RETENTION_EVERY: Duration = Duration::from_secs(24 * 60 * 60);
+
+/// Lanza el bucle que rellena la caché de país y ASN.
+pub fn spawn_enrichment(use_case: EnrichIps) -> JoinHandle<()> {
+    tokio::spawn(async move {
+        loop {
+            match use_case.step().await {
+                // Si había trabajo, seguir enseguida con el siguiente lote.
+                Ok(n) if n > 0 => tracing::debug!(ips = n, "IPs enriquecidas"),
+                Ok(_) => tokio::time::sleep(ENRICH_EVERY).await,
+                Err(e) => {
+                    tracing::warn!("fallo al enriquecer IPs, se reintenta: {e}");
+                    tokio::time::sleep(RETRY).await;
+                }
+            }
+        }
+    })
+}
+
+/// Lanza la tarea diaria de retención.
+pub fn spawn_retention(use_case: Retention) -> JoinHandle<()> {
+    tokio::spawn(async move {
+        loop {
+            match use_case.run().await {
+                Ok(r) => tracing::info!(
+                    traffic_flows = r.traffic_flows,
+                    dns_queries = r.dns_queries,
+                    minute_rows = r.minute_rows,
+                    hour_rows = r.hour_rows,
+                    sessions = r.sessions,
+                    "retención: datos antiguos borrados"
+                ),
+                Err(e) => tracing::warn!("fallo en la retención; se reintenta mañana: {e}"),
+            }
+            tokio::time::sleep(RETENTION_EVERY).await;
         }
     })
 }

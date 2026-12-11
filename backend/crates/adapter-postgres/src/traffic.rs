@@ -2,6 +2,7 @@
 //! consultas de `TrafficReader`.
 
 use std::collections::{BTreeMap, HashSet};
+use std::net::IpAddr;
 
 use async_trait::async_trait;
 use chrono::{DateTime, Utc};
@@ -97,6 +98,7 @@ pub(crate) async fn insert_traffic_flows(
     for step in Step::ALL {
         add_summary(tx, *step, &fresh, lan).await?;
     }
+    crate::network::add_device_activity(tx, &fresh, lan).await?;
     Ok(CommitOutcome {
         inserted: u64::try_from(new.len()).unwrap_or(0),
         new_alerts: Vec::new(),
@@ -324,7 +326,8 @@ impl TrafficReader for PgStore {
         page: PageRequest,
     ) -> Result<Page<HostTraffic>, PortError> {
         let from = step.floor(range.from);
-        let total = count_groups(self, "traffic_host", "ip, mac", step, from, range.to).await?;
+        let total =
+            count_groups(self, "traffic_host", "ip, mac", step, from, range.to, &[]).await?;
         let rows: Vec<HostRowSql> = sqlx::query_as(
             "SELECT host(ip) AS ip, mac,
                     sum(up_bytes)::bigint AS up_bytes, sum(down_bytes)::bigint AS down_bytes,
@@ -368,9 +371,11 @@ impl TrafficReader for PgStore {
         &self,
         step: Step,
         range: &TimeRange,
+        ips: &[IpAddr],
         page: PageRequest,
     ) -> Result<Page<ConversationTraffic>, PortError> {
         let from = step.floor(range.from);
+        let ip_texts: Vec<String> = ips.iter().map(ToString::to_string).collect();
         let total = count_groups(
             self,
             "traffic_conversation",
@@ -378,22 +383,24 @@ impl TrafficReader for PgStore {
             step,
             from,
             range.to,
+            &ip_texts,
         )
         .await?;
-        let rows: Vec<ConversationRowSql> = sqlx::query_as(
+        let rows: Vec<ConversationRowSql> = sqlx::query_as(sqlx::AssertSqlSafe(format!(
             "SELECT host(src_ip) AS src_ip, host(dst_ip) AS dst_ip,
                     sum(bytes)::bigint AS bytes, sum(packets)::bigint AS packets,
                     sum(flows)::bigint AS flows, min(first_ts) AS first_ts,
                     max(last_ts) AS last_ts
              FROM traffic_conversation
-             WHERE step = $1 AND bucket >= $2 AND bucket < $3
+             WHERE step = $1 AND bucket >= $2 AND bucket < $3 AND {CONVERSATION_IPS}
              GROUP BY src_ip, dst_ip
              ORDER BY sum(bytes) DESC, src_ip, dst_ip
-             LIMIT $4 OFFSET $5",
-        )
+             LIMIT $5 OFFSET $6"
+        )))
         .bind(step.as_str())
         .bind(from)
         .bind(range.to)
+        .bind(&ip_texts)
         .bind(sql_int(page.limit()))
         .bind(sql_int(page.offset()))
         .fetch_all(&self.pool)
@@ -417,6 +424,10 @@ impl TrafficReader for PgStore {
     }
 }
 
+/// Filtro opcional de conversaciones por IP (lista vacía = todas).
+const CONVERSATION_IPS: &str = "(cardinality($4::text[]) = 0
+      OR src_ip = ANY($4::text[]::inet[]) OR dst_ip = ANY($4::text[]::inet[]))";
+
 /// Número de grupos distintos de `table` en el rango (para `total`).
 /// `table` y `keys` son constantes del código, nunca vienen del usuario.
 async fn count_groups(
@@ -426,15 +437,24 @@ async fn count_groups(
     step: Step,
     from: DateTime<Utc>,
     to: DateTime<Utc>,
+    ips: &[String],
 ) -> Result<u64, PortError> {
+    // `$4` solo filtra en las conversaciones; en los hosts se ignora.
+    let filter = if table == "traffic_conversation" {
+        CONVERSATION_IPS
+    } else {
+        "$4::text[] IS NOT NULL"
+    };
     let n: i64 = sqlx::query_scalar(sqlx::AssertSqlSafe(format!(
         "SELECT count(*) FROM (SELECT 1 FROM {table}
                                WHERE step = $1 AND bucket >= $2 AND bucket < $3
+                                 AND {filter}
                                GROUP BY {keys}) AS g"
     )))
     .bind(step.as_str())
     .bind(from)
     .bind(to)
+    .bind(ips)
     .fetch_one(&store.pool)
     .await
     .map_err(PortError::new)?;
