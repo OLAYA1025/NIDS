@@ -230,3 +230,11 @@ tbody tr:last-child td {
   font-size: var(--fs-sm);
   line-height: 1.6;
 }
+.credit {
+  margin: 8px 2px 0;
+  color: var(--text-secondary);
+  font-size: var(--fs-xs);
+}
+.credit a {
+  color: #75b5ff;
+}

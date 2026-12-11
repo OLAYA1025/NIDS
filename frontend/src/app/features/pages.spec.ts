@@ -206,6 +206,8 @@ describe('páginas con datos del backend', () => {
     expect(texts('.country strong').map((text) => parseInt(text))).toEqual([50, 20, 10, 8, 6, 6]);
     expect(texts('.flag')[0]).toBe('🇺🇸');
     expect(texts('.missing').length).toBe(1);
+    // Lo exige la licencia de las bases de países y redes.
+    expect(element.querySelector('.credit a')!.getAttribute('href')).toBe('https://db-ip.com');
     expect(texts('.missing')[0]).toContain('NIDS_GEOIP_ASN');
     await type('CDN');
     expect(texts('tbody td:first-child')).toEqual(['cdn.example.org']);
