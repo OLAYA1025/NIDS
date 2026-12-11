@@ -41,6 +41,7 @@ from nids.models import (
     train_random_forest,
 )
 
+TRAIN_FRAC = 0.7  # parte de cada día (y herramienta) que va a train+val; el resto, a test
 VAL_FRAC_OF_TRAIN = 0.85
 GAP_S = 120
 ALL_MODELS = ["rf", *ARCHS]
@@ -198,7 +199,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     out.mkdir(parents=True, exist_ok=True)
 
     schedule = load_schedule(str(schedule_path))
-    train_all, test = load_splits(str(processed), list(args.days), train_frac=0.7, gap_s=GAP_S, schedule=schedule)
+    train_all, test = load_splits(str(processed), list(args.days), train_frac=TRAIN_FRAC, gap_s=GAP_S, schedule=schedule)
     train, val = split_train_val(train_all, train_frac=VAL_FRAC_OF_TRAIN, gap_s=GAP_S)
     del train_all
     train = subsample_per_class(train, args.max_rows_per_class, seed=args.seed)

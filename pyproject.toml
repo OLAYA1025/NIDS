@@ -45,3 +45,9 @@ dev = [
     "pytest>=9.2.0",
     "scapy>=2.8.0",
 ]
+explore = [
+    "ipykernel>=7.4.0",
+    "jupyterlab>=4.6.7",
+    "matplotlib>=3.11.2",
+    "nbconvert>=7.18.0",
+]
