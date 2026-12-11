@@ -106,9 +106,13 @@ La lista completa está en el apartado "Limitaciones" de [docs/runbook-live-vali
 | `src/nids/features.py` | Extracción de flujos con nfstream (`extract_flows`, `iter_flows`), la misma para entrenar y en vivo. |
 | `src/nids/labeling.py` | Etiquetado de los flujos de CIC-IDS2017 según la tabla de horarios de ataques. |
 | `src/nids/dataset.py` | Construcción de cada día del dataset (PCAP a parquet) y separación temporal entre entrenamiento y prueba. |
-| `src/nids/models.py` | Modelos: Random Forest (línea base) y redes de PyTorch (`ResidualMLP`, CNN 1D). |
+| `src/nids/models.py` | Modelos: Random Forest (línea base) y redes de PyTorch (`ResidualMLP`, CNN 1D y, para comparar, `FTTransformer`). |
 | `src/nids/train.py` | Entrena y compara los modelos; guarda el mejor y los informes en `artifacts/`. |
 | `src/nids/evaluate.py` | Métricas comunes: macro-F1 y recall por clase. |
+| `src/nids/explore.py` | Exploración del dataset: tablas y gráficas por clase y día (grupo opcional `explore`). |
+| `src/nids/explain.py` | Interpretabilidad con *gradientes integrados* (cuánto aporta cada medida a la decisión del modelo): `python -m nids.explain --model artifacts/best_cap_lat.pt`. |
+| `src/nids/results.py` | Junta las corridas con varias semillas y escribe `resultados.md`, `resumen.csv` y figuras: `python -m nids.results --runs artifacts/runs --out resultados`. Ver "Entrenar" en la guía del dataset. |
+| `notebooks/explorar_dataset.ipynb` | Notebook de exploración del dataset. Ábrelo con `uv run --group explore jupyter lab notebooks/explorar_dataset.ipynb`. |
 | `src/nids/live.py` | Detector en vivo: nfstream, cola acotada, clasificador y alertas. Con `--out-dir` escribe también todo el tráfico. |
 | `src/nids/aggregate.py` | Agregación de alertas por flujo en alertas de ataque, con `alert_id` y `flow_ids`. |
 | `src/nids/alerts.py` | Escritura de alertas en JSONL. |

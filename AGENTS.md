@@ -62,6 +62,12 @@ uv run python -m nids.dataset build --day tuesday
 uv run python -m nids.train                       # -> artifacts/best.pt
 uv run python -m nids.train --cap-packet-size     # -> artifacts/best_cap.pt (tope de 1514 B)
 uv run python -m nids.train --cap-packet-size --augment-latency   # -> artifacts/best_cap_lat.pt (+ retraso simulado 0,1-300 ms en train)
+# Fase rigor (opciones de nids.train: --device auto|cpu|cuda, --lr, --weight-decay, --ablation, --seed; la GPU solo entrena, el detector en vivo sigue en CPU)
+uv run python -m nids.train --cap-packet-size --augment-latency --models ft_transformer --seed 0 --out artifacts/runs/cap_lat/s0   # FT-Transformer (comparación, no se despliega)
+uv run python -m nids.train --cap-packet-size --augment-latency --models residual_mlp --ablation sin_residual --seed 0 --out artifacts/runs/cap_lat_abl/s0   # una ablación (sin_residual|sin_batchnorm|sin_dropout|sin_pesos)
+uv run python -m nids.results --runs artifacts/runs --out resultados   # resultados.md, resumen.csv y figuras; elige por validación; --deploy-variants cap_lat --deploy-models residual_mlp,cnn1d
+uv run python -m nids.explain --model artifacts/best_cap.pt --compare artifacts/best_cap_lat.pt --steps 128 --out explicacion   # gradientes integrados (por defecto en la validación)
+uv run --group explore jupyter lab notebooks/explorar_dataset.ipynb   # notebook de exploración del dataset
 sudo .venv/bin/python -m nids.live --source br-nids --model artifacts/best_cap_lat.pt --alerts alerts.jsonl   # (captura: necesita root; solo lo ejecuta el usuario)
 uv run python -m nids.live --source ~/movil.pcap --model artifacts/best_cap_lat.pt --alerts /tmp/movil-alerts.jsonl   # falsos positivos: 0 alertas agregadas
 # nids.live: alerts.jsonl = agregadas; detalle en alerts.flows.jsonl y alerts.lowconf.jsonl; --agg-window 60 --agg-min-flows 20
