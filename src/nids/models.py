@@ -13,6 +13,7 @@ Todos se comparan con `nids.evaluate`.
 from __future__ import annotations
 
 import copy
+import time
 from collections.abc import Callable
 from dataclasses import dataclass
 
@@ -311,6 +312,14 @@ def train_model(
     - Parada temprana (early stopping): tras cada época se mide el macro-F1 en
       validación; si no mejora en `patience` épocas seguidas se para, y se
       restauran los pesos de la mejor época.
+    - Cada entrada de `history` trae `train_loss`, `val_macro_f1`, `val_loss`
+      (entropía cruzada media en validación, con los mismos pesos por clase que
+      la de entrenamiento) y `epoch_seconds` (duración de la época). Ojo:
+      `train_loss` se mide en modo `train` (con dropout y con el aumento de
+      datos activos, mientras los pesos aún cambian) y `val_loss` en modo
+      `eval` (sin dropout, sobre datos sin aumentar), así que no son del todo
+      comparables. Una curva de aprendizaje con `val_loss` que sube mientras
+      `train_loss` baja indica sobreajuste.
 
     - Si hay `augment`, al empezar cada época se aplica al train crudo con
       `np.random.default_rng(seed + época)` y se preprocesa con la media/
@@ -345,6 +354,7 @@ def train_model(
     history: list[dict] = []
     stale = 0
     for epoch in range(1, epochs + 1):
+        t_epoch = time.perf_counter()
         if augment is not None:
             loader = None  # libera la copia aumentada de la época anterior
             X_aug = augment(X_train, np.random.default_rng(seed + epoch))
@@ -364,12 +374,18 @@ def train_model(
             total += loss.item() * len(xb)
             seen += len(xb)
 
-        pred = _predict_logits(model, Z_val).argmax(dim=1).numpy()
+        logits_val = _predict_logits(model, Z_val)
+        pred = logits_val.argmax(dim=1).numpy()
+        val_loss = (
+            loss_fn(logits_val, torch.from_numpy(y_val)).item() if len(y_val) else float("nan")
+        )
         val_f1 = evaluate(names[y_val], names[pred], list(names))["macro_f1"]
         history.append({
             "epoch": epoch,
             "train_loss": total / seen if seen else float("nan"),
             "val_macro_f1": val_f1,
+            "val_loss": val_loss,
+            "epoch_seconds": time.perf_counter() - t_epoch,
         })
         if val_f1 > best_f1:
             best_f1, best_epoch, stale = val_f1, epoch, 0

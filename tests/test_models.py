@@ -82,7 +82,12 @@ def test_train_model_learns_separable_toy_data():
     assert out["best_macro_f1"] > 0.9
     assert isinstance(out["best_epoch"], int)
     assert len(out["history"]) >= out["best_epoch"]
-    assert set(out["history"][0]) == {"epoch", "train_loss", "val_macro_f1"}
+    assert set(out["history"][0]) == {
+        "epoch", "train_loss", "val_macro_f1", "val_loss", "epoch_seconds",
+    }
+    for h in out["history"]:
+        assert np.isfinite(h["val_loss"]) and h["val_loss"] >= 0
+        assert np.isfinite(h["epoch_seconds"]) and h["epoch_seconds"] >= 0
     assert out["scaler_mean"].shape == (X_tr.shape[1],)
     assert out["scaler_std"].shape == (X_tr.shape[1],)
     assert (out["scaler_std"] >= 1e-2).all()

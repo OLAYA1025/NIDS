@@ -205,3 +205,54 @@ def test_train_cli_augment_latency_changes_rf_train_only(tmp_path, monkeypatch):
     _run_cli(tmp_path, "--augment-latency")
     # RF: una sola copia aumentada; red: una por época (1 época). Mismo tamaño (train).
     assert len(calls) == 2 and calls[0] == calls[1]
+
+
+def test_report_has_full_run_record(tmp_path):
+    import json
+
+    out = _run_cli(tmp_path, "--cap-packet-size")
+    classes = {"Benigno", "PortScan", "DoS", "DDoS", "FuerzaBruta"}
+    rf = json.loads((out / "report_rf_cap.json").read_text())
+    mlp = json.loads((out / "report_residual_mlp_cap.json").read_text())
+    for rep in (rf, mlp):
+        assert rep["seed"] == 0 and rep["epochs"] == 1
+        assert rep["max_rows_per_class"] is None and rep["days"] == ["monday"]
+        assert rep["git_commit"] is None or isinstance(rep["git_commit"], str)
+        assert isinstance(rep["train_seconds"], float) and rep["train_seconds"] >= 0
+        for k in ("n_train", "n_val", "n_test"):
+            assert set(rep[k]) == classes and all(isinstance(v, int) for v in rep[k].values())
+        assert rep["n_test"]["DoS"] > 0 and rep["n_val"]["DoS"] > 0
+        assert {"macro_f1", "per_class", "confusion"} <= set(rep["val"])
+        assert sum(sum(r) for r in rep["val"]["confusion"]) == sum(rep["n_val"].values())
+    assert rf["n_params"] is None
+    assert isinstance(mlp["n_params"], int) and mlp["n_params"] > 0
+    assert {"val_loss", "epoch_seconds"} <= set(mlp["history"][0])
+
+
+def test_val_sin_superpaquetes_counts_original_flows(tmp_path):
+    import json
+
+    for extra in ((), ("--cap-packet-size",)):
+        sub_dir = tmp_path / ("cap" if extra else "nocap")
+        sub_dir.mkdir()
+        out = _run_cli(sub_dir, *extra)
+        sfx = "_cap" if extra else ""
+        rep = json.loads((out / f"report_rf{sfx}.json").read_text())
+        sub, n_val = rep["val_sin_superpaquetes"], sum(rep["n_val"].values())
+        # Los DoS con super-paquetes quedan fuera aunque el tope los deje en 1514.
+        assert 0 < sub["n"] < n_val
+        assert sum(sum(r) for r in sub["confusion"]) == sub["n"]
+        assert {"macro_f1", "per_class", "confusion"} <= set(sub)
+        # Mitad de los DoS tienen super-paquetes: se excluye algo de DoS, no de las demas.
+        assert sub["per_class"]["DoS"]["support"] < rep["val"]["per_class"]["DoS"]["support"]
+        assert sub["per_class"]["PortScan"]["support"] == rep["val"]["per_class"]["PortScan"]["support"]
+
+
+def test_comparison_has_val_parity_table(tmp_path):
+    out = _run_cli(tmp_path, "--cap-packet-size")
+    text = (out / "report_comparison_cap.md").read_text()
+    assert "## Test sin super-paquetes (paridad con la captura en vivo)" in text
+    assert "## Validación sin super-paquetes" in text
+    section = text.split("## Validación sin super-paquetes")[1]
+    assert "Flujos de validación con `bidirectional_max_ps <= 1514`" in section
+    assert "rf" in section and "residual_mlp" in section and "recall DoS" in section
