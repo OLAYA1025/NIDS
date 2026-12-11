@@ -138,6 +138,7 @@ La lista completa está en el apartado "Limitaciones" de [docs/runbook-live-vali
 | `scripts/attacker-ns.sh` | Crea y borra el namespace `atk`, el "atacante" dentro del propio PC. |
 | `data/attack_schedule.yaml` | Horarios de los ataques de CIC-IDS2017, usados para etiquetar y para separar entrenamiento y prueba. |
 | [`docs/informe-proyecto.md`](docs/informe-proyecto.md) | Informe técnico completo del proyecto (seguridad, datos, modelos, resultados y validación en vivo), con sus figuras en `docs/informe/figuras/`. |
+| [`docs/presentacion/presentacion-nids.pdf`](docs/presentacion/presentacion-nids.pdf) | Diapositivas de la exposición (21, en dos partes: seguridad y deep learning). El original editable es `presentacion-nids.pen` (pen.dev), con sus imágenes en `docs/presentacion/images/`. |
 | `docs/dataset-howto.md` | Guía para descargar y preparar el dataset y entrenar. |
 | `docs/runbook-live-validation.md` | Guía de la prueba en vivo, resultados y limitaciones. |
 | `docs/references/` | Notas sobre los horarios de CIC-IDS2017. |
