@@ -1,6 +1,7 @@
 import { DatePipe, DecimalPipe } from '@angular/common';
 import { Component, computed, input, signal } from '@angular/core';
 import { BytesPipe } from '../../core/format';
+import { Alert } from '../../core/alerts-api';
 import { Series } from '../../core/network-api';
 import { bucketsOf, ticksOf } from './buckets';
 
@@ -19,6 +20,9 @@ export class TrafficChart {
   readonly series = input.required<Series>();
   readonly kind = input<'area' | 'bars'>('area');
 
+  /** Las alertas que se marcan en el gráfico. */
+  readonly alerts = input<Pick<Alert, 'ts' | 'label'>[]>([]);
+
   readonly active = signal<number | null>(null);
   readonly buckets = computed(() => bucketsOf(this.series(), MAX_BUCKETS[this.kind()]));
   readonly empty = computed(() => this.buckets().every((b) => b.down + b.up === 0));
@@ -29,6 +33,18 @@ export class TrafficChart {
     const index = this.active();
     return index === null ? null : (this.buckets()[index] ?? null);
   });
+  /** De cada trozo, cuántas alertas hay de cada clase. */
+  readonly alertCounts = computed(() => {
+    const buckets = this.buckets();
+    const counts = buckets.map(() => new Map<string, number>());
+    for (const { ts, label } of this.alerts()) {
+      const time = Date.parse(ts);
+      const index = buckets.findIndex((b) => +b.start <= time && time < +b.end);
+      if (index >= 0) counts[index].set(label, (counts[index].get(label) ?? 0) + 1);
+    }
+    return counts;
+  });
+  readonly activeAlerts = computed(() => [...(this.alertCounts()[this.active() ?? -1] ?? [])]);
   readonly hasPeaks = computed(() => this.buckets().some((b) => b.peaks.length > 0));
 
   /** Con más de un día, las horas sueltas no dicen de qué día son. */

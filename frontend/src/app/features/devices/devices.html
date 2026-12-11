@@ -22,7 +22,8 @@
         ><span>No anuncian ninguno</span>
       </article>
       <article>
-        <small>Con alertas asociadas</small><strong>{{ summary().withAlerts | number }}</strong
+        <small>Con alertas asociadas</small
+        ><strong>{{ (summary().withAlerts | number) ?? '…' }}</strong
         ><span>En el periodo</span>
       </article>
     </div>
@@ -66,7 +67,10 @@
               <tr>
                 <td>
                   <div class="device-name">
-                    <span class="device-icon">▣</span><b>{{ device.hostname ?? 'Sin nombre' }}</b>
+                    <span class="device-icon">▣</span
+                    ><a [routerLink]="['/devices', device.mac]">{{
+                      device.hostname ?? 'Sin nombre'
+                    }}</a>
                   </div>
                 </td>
                 <td>{{ device.ip }}</td>
@@ -75,7 +79,7 @@
                 <td>{{ device.last_seen | date: 'd MMM, HH:mm' }}</td>
                 <td>{{ device.total_bytes | bytes }}</td>
                 <td>
-                  <b [class.alert-count]="device.alerts > 0">{{ device.alerts | number }}</b>
+                  <b [class.alert-count]="device.alerts">{{ (device.alerts | number) ?? '…' }}</b>
                 </td>
               </tr>
             } @empty {

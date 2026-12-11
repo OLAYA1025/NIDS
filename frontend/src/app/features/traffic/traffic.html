@@ -43,6 +43,18 @@
       </div>
       <app-traffic-chart kind="bars" [series]="data.series" />
     </section>
+    <section class="panel">
+      <div class="panel-head">
+        <div>
+          <h2>Equipos con más tráfico</h2>
+          <p>Lo que se envían dos equipos de la red cuenta para los dos</p>
+        </div>
+        <span class="count">
+          {{ data.hosts.items.length }} de {{ data.hosts.total | number }}
+        </span>
+      </div>
+      <app-top-hosts [hosts]="data.hosts.items" />
+    </section>
     <section class="panel table-panel">
       <div class="panel-head">
         <div>

@@ -40,32 +40,48 @@
           <p>Volumen de tráfico a lo largo del periodo seleccionado</p>
         </div>
       </div>
-      <app-traffic-chart [series]="data.series" />
+      <app-traffic-chart [series]="data.series" [alerts]="data.alerts.items" />
+      @if (data.alerts.total > data.alerts.items.length) {
+        <p class="note">
+          En el gráfico solo se marcan las {{ data.alerts.items.length }} alertas más recientes.
+        </p>
+      }
     </section>
     <div class="lower-grid">
-      <section class="panel">
-        <div class="panel-head">
-          <div>
-            <h2>Distribución de alertas</h2>
-            <p>Por clase de ataque, con las falsas alarmas</p>
-          </div>
-        </div>
-        <div class="distribution">
-          <div class="donut" [style.background]="donut()">
+      <div>
+        <section class="panel">
+          <div class="panel-head">
             <div>
-              <strong>{{ alertTotal() | number }}</strong><small>alertas</small>
+              <h2>Distribución de alertas</h2>
+              <p>Por clase de ataque, con las falsas alarmas</p>
             </div>
           </div>
-          <div class="dist-list">
-            @for (item of classes(); track item.label) {
+          <div class="distribution">
+            <div class="donut" [style.background]="donut()">
               <div>
-                <i [style.background]="item.color"></i><span>{{ item.label }}</span
-                ><b>{{ item.count | number }}</b>
+                <strong>{{ alertTotal() | number }}</strong><small>alertas</small>
               </div>
-            }
+            </div>
+            <div class="dist-list">
+              @for (item of classes(); track item.label) {
+                <div>
+                  <i [style.background]="item.color"></i><span>{{ item.label }}</span
+                  ><b>{{ item.count | number }}</b>
+                </div>
+              }
+            </div>
           </div>
-        </div>
-      </section>
+        </section>
+        <section class="panel hosts-panel">
+          <div class="panel-head">
+            <div>
+              <h2>Equipos con más tráfico</h2>
+              <p>Los {{ data.hosts.items.length }} que más datos mueven en el periodo</p>
+            </div>
+          </div>
+          <app-top-hosts [hosts]="data.hosts.items" />
+        </section>
+      </div>
       <section class="panel">
         <div class="panel-head">
           <div>
@@ -74,19 +90,7 @@
           </div>
           <a routerLink="/alerts">Ver alertas →</a>
         </div>
-        @for (alert of data.recent.items; track alert.alert_id) {
-          <div class="recent-row">
-            <div>
-              <strong>{{ alert.label }}</strong>
-              <small>
-                {{ attacker(alert) }} → {{ target(alert) }} · {{ alert.ts | date: 'd MMM, HH:mm' }}
-              </small>
-            </div>
-            <b>{{ alert.confidence | percent: '1.0-1' }}</b>
-          </div>
-        } @empty {
-          <p class="no-alerts">No hay alertas en este periodo.</p>
-        }
+        <app-alert-list [alerts]="recent()" />
       </section>
     </div>
   </div>

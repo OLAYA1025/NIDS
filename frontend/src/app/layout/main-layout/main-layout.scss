@@ -46,6 +46,8 @@
 .notification-dot { position: absolute; top: 7px; right: 7px; width: 6px; height: 6px; border: 1px solid #0a111d; border-radius: 50%; background: #60a5fa; }
 .user-avatar { display: grid; place-items: center; width: 33px; height: 33px; color: #bfdbfe; background: #1d3a5f; border: 1px solid #315987; border-radius: 50%; font-size: var(--fs-sm); font-weight: 700; }
 .content-area { display: flex; flex-direction: column; min-height: calc(100vh - 72px); max-width: 1600px; margin: 0 auto; padding: 25px 38px 20px; }
+.data-notice { margin-bottom: 22px; padding: 11px 14px; color: #d9c08f; background: #2a2416; border: 1px solid #5a4a24; border-radius: 8px; font-size: var(--fs-sm); line-height: 1.5; }
+.data-notice strong { color: #f7d98c; font-weight: 650; }
 .page-footer { display: flex; justify-content: space-between; gap: 12px; margin-top: auto; padding-top: 30px; color: var(--text-secondary); font-size: var(--fs-sm); }
 .page-footer span:first-child { color: #8293aa; font-weight: 600; }
 .mobile-menu-button, .sidebar-backdrop { display: none; }

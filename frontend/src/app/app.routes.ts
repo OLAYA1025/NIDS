@@ -6,6 +6,7 @@ import { Overview } from './features/overview/overview';
 import { Alerts } from './features/alerts/alerts';
 import { Traffic } from './features/traffic/traffic';
 import { Destinations } from './features/destinations/destinations';
+import { DeviceDetailPage } from './features/device/device';
 import { Devices } from './features/devices/devices';
 
 export const routes: Routes = [
@@ -21,6 +22,11 @@ export const routes: Routes = [
       { path: 'traffic', component: Traffic, title: 'Tráfico | NIDS Monitor' },
       { path: 'destinations', component: Destinations, title: 'Destinos externos | NIDS Monitor' },
       { path: 'devices', component: Devices, title: 'Dispositivos | NIDS Monitor' },
+      {
+        path: 'devices/:mac',
+        component: DeviceDetailPage,
+        title: 'Dispositivo | NIDS Monitor',
+      },
     ],
   },
   { path: '**', redirectTo: 'overview' },

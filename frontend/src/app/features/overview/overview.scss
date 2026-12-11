@@ -182,32 +182,6 @@ h1 {
 .dist-list b {
   color: #e2eaf4;
 }
-.recent-row {
-  display: flex;
-  align-items: center;
-  gap: 11px;
-  padding: 13px 0;
-  border-bottom: 1px solid #22334b;
-}
-.recent-row:last-child {
-  border: 0;
-}
-.recent-row > div {
-  display: grid;
-  gap: 4px;
-  flex: 1;
-}
-.recent-row strong {
-  font-size: var(--fs-sm);
-}
-.recent-row small {
-  font-size: var(--fs-sm);
-  color: #8192a9;
-}
-.recent-row > b {
-  font-size: var(--fs-sm);
-  color: #a8b7c9;
-}
 @media (max-width: 950px) {
   .metrics {
     grid-template-columns: repeat(2, 1fr);
@@ -249,8 +223,11 @@ h1 {
 .stale {
   opacity: 0.5;
 }
-.no-alerts {
-  padding: 20px 0;
-  color: #8192a9;
-  font-size: var(--fs-sm);
+.hosts-panel {
+  margin-top: 14px;
+}
+.note {
+  margin: 10px 0 0;
+  color: var(--text-secondary);
+  font-size: var(--fs-xs);
 }

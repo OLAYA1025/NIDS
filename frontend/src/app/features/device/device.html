@@ -1,0 +1,135 @@
+<a class="back" routerLink="/devices">← Dispositivos</a>
+<app-load-state [source]="source" />
+@if (source.data(); as data) {
+  @if (data.found; as found) {
+    <section class="heading">
+      <div class="eyebrow">DISPOSITIVO</div>
+      <h1>{{ found.device.hostname ?? 'Sin nombre' }}</h1>
+      <p>{{ found.device.ip }} · {{ found.device.mac }} · {{ vendor(found.device) }}</p>
+    </section>
+    <div [class.stale]="source.stale()">
+      <div class="stats">
+        <article>
+          <small>Visto por primera vez</small
+          ><strong>{{ found.device.first_seen | date: 'd MMM' }}</strong
+          ><span>{{ found.device.first_seen | date: 'd MMM y, HH:mm' }}</span>
+        </article>
+        <article>
+          <small>Última actividad</small
+          ><strong>{{ found.device.last_seen | date: 'd MMM' }}</strong
+          ><span>{{ found.device.last_seen | date: 'd MMM y, HH:mm' }}</span>
+        </article>
+        <article>
+          <small>Volumen total</small><strong>{{ found.device.total_bytes | bytes }}</strong
+          ><span>Desde que se vio por primera vez</span>
+        </article>
+        <article>
+          <small>Alertas</small><strong>{{ found.alerts.total | number }}</strong
+          ><span>En el periodo, como atacante u objetivo</span>
+        </article>
+      </div>
+      <section class="panel">
+        <h2>Actividad del dispositivo</h2>
+        <p class="lead">Entrante es lo que recibe; saliente, lo que envía</p>
+        <app-traffic-chart [series]="found.series" [alerts]="found.alerts.items" />
+      </section>
+      <section class="panel">
+        <h2>Conversaciones principales</h2>
+        <p class="lead">
+          {{ found.conversations.items.length }} de {{ found.conversations.total | number }}, por
+          volumen de datos. El origen es quien inicia la conexión
+        </p>
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th>Origen</th>
+                <th>Destino</th>
+                <th>Flujos</th>
+                <th>Enviado</th>
+                <th>Recibido</th>
+                <th>Volumen</th>
+              </tr>
+            </thead>
+            <tbody>
+              @for (row of found.conversations.items; track row.src_ip + ' ' + row.dst_ip) {
+                <tr>
+                  <td>{{ row.src_ip }}</td>
+                  <td>{{ row.dst_ip }}</td>
+                  <td>{{ row.flows | number }}</td>
+                  <td>{{ row.src2dst_bytes | bytes }}</td>
+                  <td>{{ row.dst2src_bytes | bytes }}</td>
+                  <td>{{ row.total_bytes | bytes }}</td>
+                </tr>
+              } @empty {
+                <tr>
+                  <td colspan="6" class="empty">No hay conversaciones en este periodo.</td>
+                </tr>
+              }
+            </tbody>
+          </table>
+        </div>
+      </section>
+      <div class="columns">
+        <section class="panel">
+          <h2>Dominios más consultados</h2>
+          <p class="lead">
+            {{ found.domains.items.length }} de {{ found.domains.total | number }}. Solo se guardan
+            7 días
+          </p>
+          <div class="table-wrap">
+            <table>
+              <thead>
+                <tr>
+                  <th>Dominio</th>
+                  <th>Consultas</th>
+                  <th>Última consulta</th>
+                </tr>
+              </thead>
+              <tbody>
+                @for (domain of found.domains.items; track domain.domain) {
+                  <tr>
+                    <td>{{ domain.domain }}</td>
+                    <td>{{ domain.queries | number }}</td>
+                    <td>{{ domain.last_ts | date: 'd MMM, HH:mm' }}</td>
+                  </tr>
+                } @empty {
+                  <tr>
+                    <td colspan="3" class="empty">No hay consultas en este periodo.</td>
+                  </tr>
+                }
+              </tbody>
+            </table>
+          </div>
+        </section>
+        <div>
+          <section class="panel">
+            <h2>Alertas en las que aparece</h2>
+            <p class="lead">
+              {{ recent().length }} de {{ found.alerts.total | number }}, las más recientes primero
+            </p>
+            <app-alert-list [alerts]="recent()" />
+          </section>
+          <section class="panel">
+            <h2>Direcciones IP que ha tenido</h2>
+            @for (address of found.device.addresses; track address.since + address.ip) {
+              <div class="address">
+                <b>{{ address.ip }}</b><span>
+                  Desde el {{ address.since | date: 'd MMM, HH:mm' }}
+                  @if (address.until) {
+                    hasta el {{ address.until | date: 'd MMM, HH:mm' }}
+                  }
+                </span>
+              </div>
+            }
+          </section>
+        </div>
+      </div>
+    </div>
+  } @else {
+    <section class="heading">
+      <h1>No se encuentra el dispositivo</h1>
+      <p>No hay ningún dispositivo con la MAC {{ mac }}.</p>
+    </section>
+  }
+}

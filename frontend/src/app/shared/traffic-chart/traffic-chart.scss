@@ -2,6 +2,7 @@
   --down: #3b82f6;
   --up: #22d3ee;
   --peak: #fbbf24;
+  --alert: #e0525a;
   display: block;
 }
 .down {
@@ -12,6 +13,9 @@
 }
 .peak {
   background: var(--peak);
+}
+.alert {
+  background: var(--alert);
 }
 .legend {
   display: flex;
@@ -116,6 +120,19 @@
   background: var(--peak);
   border-radius: 50%;
   box-shadow: 0 0 0 2px #101c2c;
+}
+.alert-mark {
+  position: absolute;
+  bottom: -4px;
+  width: 9px;
+  height: 9px;
+  margin-left: -4.5px;
+  box-shadow: 0 0 0 2px #101c2c;
+  transform: rotate(45deg);
+}
+.legend .alert {
+  border-radius: 0;
+  transform: rotate(45deg);
 }
 .crosshair {
   position: absolute;

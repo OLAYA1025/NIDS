@@ -4,6 +4,9 @@
   @if (hasPeaks()) {
     <span title="Mucho más tráfico que la media del periodo"><i class="peak"></i> Pico</span>
   }
+  @if (alerts().length) {
+    <span><i class="alert"></i> Alerta</span>
+  }
 </div>
 <div class="chart">
   <div class="y-labels">
@@ -54,6 +57,11 @@
         }
       }
     }
+    @for (counts of alertCounts(); track $index) {
+      @if (counts.size) {
+        <i class="alert-mark alert" [style.left.%]="x($index)"></i>
+      }
+    }
     @if (activeBucket(); as bucket) {
       <i class="crosshair" [style.left.%]="x(active()!)"></i>
       <div
@@ -85,6 +93,12 @@
               y {{ bucket.peaks.length - shownPeaks(bucket.peaks).length }} más
             }
           </span>
+        }
+        @for (item of activeAlerts(); track item[0]) {
+          <span
+            ><i class="alert"></i><strong>{{ item[1] }}</strong>
+            {{ item[1] === 1 ? 'alerta' : 'alertas' }} de {{ item[0] }}</span
+          >
         }
       </div>
     }

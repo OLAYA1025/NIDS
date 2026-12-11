@@ -1,8 +1,10 @@
 import { signal } from '@angular/core';
 import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { Router, provideRouter } from '@angular/router';
+import { Subject } from 'rxjs';
 import { Auth } from '../../core/auth';
 import { LiveAlerts } from '../../core/live-alerts';
+import { Health, NetworkApi } from '../../core/network-api';
 import { TimeRange } from '../../core/time-range';
 import { MainLayout } from './main-layout';
 
@@ -14,6 +16,7 @@ describe('MainLayout', () => {
     start: vi.fn(),
     stop: vi.fn(),
   };
+  const health = new Subject<Health>();
   let fixture: ComponentFixture<MainLayout>;
   let page: HTMLElement;
 
@@ -25,6 +28,7 @@ describe('MainLayout', () => {
         provideRouter([]),
         { provide: Auth, useValue: auth },
         { provide: LiveAlerts, useValue: live },
+        { provide: NetworkApi, useValue: { health: () => health } },
       ],
     });
     vi.spyOn(TestBed.inject(Router), 'navigateByUrl').mockResolvedValue(true);
@@ -62,6 +66,23 @@ describe('MainLayout', () => {
     select.value = '7d';
     select.dispatchEvent(new Event('change'));
     expect(TestBed.inject(TimeRange).selected()).toBe('7d');
+  });
+
+  it.each([
+    ['datos recientes', 'ok', [3, 60], null],
+    ['datos viejos', 'ok', [30, 60], 'No llegan datos nuevos'],
+    ['ningún dato', 'ok', [], 'Todavía no ha llegado'],
+    ['base de datos caída', 'error', [], 'no puede leer la base de datos'],
+  ] as const)('dice si no llegan datos: %s', async (_, database, minutesAgo, text) => {
+    const at = (minutes: number) => new Date(Date.now() - minutes * 60_000).toISOString();
+    const ingest = minutesAgo.map((minutes) => ({ file: 'f', last_data_ts: at(minutes) }));
+    // El reloj de la primera petición es un temporizador de 0 ms.
+    await vi.waitFor(() => expect(health.observed).toBe(true));
+    health.next({ database, ingest: [...ingest, { file: 'vacío', last_data_ts: null }] });
+    await fixture.whenStable();
+    const notice = page.querySelector('.data-notice')?.textContent ?? null;
+    if (text) expect(notice).toContain(text);
+    else expect(notice).toBeNull();
   });
 
   it('goes to the login page after logging out', async () => {

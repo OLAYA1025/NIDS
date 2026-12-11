@@ -1,7 +1,7 @@
 import { HttpClient } from '@angular/common/http';
 import { Injectable, inject } from '@angular/core';
 import { Observable } from 'rxjs';
-import { Page, toParams } from './alerts-api';
+import { Alert, Page, toParams } from './alerts-api';
 import { Bounds } from './time-range';
 
 // Las formas de `/api/docs`. Las horas van en ISO 8601, UTC.
@@ -30,6 +30,13 @@ export interface Series {
   step: 'minute' | 'hour';
   /** Todos los intervalos del rango, también los que no tienen tráfico. */
   items: Interval[];
+}
+
+export interface HostTraffic {
+  ip: string;
+  up_bytes: number;
+  down_bytes: number;
+  total_bytes: number;
 }
 
 export interface Conversation {
@@ -84,6 +91,19 @@ export interface Device {
   total_bytes: number;
 }
 
+export interface DeviceDetail extends Device {
+  /** De la más reciente a la más antigua. `until`: cuándo pasó a otro dispositivo. */
+  addresses: { ip: string; since: string; until: string | null }[];
+}
+
+export type DeviceDomain = Omit<DomainQueries, 'devices'>;
+
+export interface Health {
+  database: 'ok' | 'error';
+  /** Un elemento por fichero del detector. */
+  ingest: { file: string; last_data_ts: string | null }[];
+}
+
 /** Lo máximo que da el backend en una página. */
 export const MAX_PAGE_SIZE = 500;
 
@@ -91,12 +111,20 @@ export const MAX_PAGE_SIZE = 500;
 export class NetworkApi {
   private readonly http = inject(HttpClient);
 
+  health(): Observable<Health> {
+    return this.http.get<Health>('/api/v1/health');
+  }
+
   overview(bounds: Bounds): Observable<Overview> {
     return this.http.get<Overview>('/api/v1/overview', { params: toParams({ ...bounds }) });
   }
 
   series(bounds: Bounds): Observable<Series> {
     return this.http.get<Series>('/api/v1/traffic/series', { params: toParams({ ...bounds }) });
+  }
+
+  topHosts(bounds: Bounds, pageSize: number): Observable<Page<HostTraffic>> {
+    return this.page('/traffic/top-hosts', bounds, pageSize);
   }
 
   topConversations(bounds: Bounds, pageSize: number): Observable<Page<Conversation>> {
@@ -120,8 +148,29 @@ export class NetworkApi {
     return this.page('/devices');
   }
 
-  deviceAlerts(mac: string, bounds: Bounds): Observable<Page<unknown>> {
-    return this.page(`/devices/${mac}/alerts`, bounds, 1);
+  device(mac: string): Observable<DeviceDetail> {
+    return this.http.get<DeviceDetail>(`/api/v1/devices/${mac}`);
+  }
+
+  deviceSeries(mac: string, bounds: Bounds): Observable<Series> {
+    const params = toParams({ ...bounds });
+    return this.http.get<Series>(`/api/v1/devices/${mac}/traffic`, { params });
+  }
+
+  deviceConversations(
+    mac: string,
+    bounds: Bounds,
+    pageSize: number,
+  ): Observable<Page<Conversation>> {
+    return this.page(`/devices/${mac}/conversations`, bounds, pageSize);
+  }
+
+  deviceDomains(mac: string, bounds: Bounds, pageSize: number): Observable<Page<DeviceDomain>> {
+    return this.page(`/devices/${mac}/domains`, bounds, pageSize);
+  }
+
+  deviceAlerts(mac: string, bounds: Bounds, pageSize: number): Observable<Page<Alert>> {
+    return this.page(`/devices/${mac}/alerts`, bounds, pageSize);
   }
 
   private page<T>(path: string, bounds?: Bounds, pageSize = MAX_PAGE_SIZE): Observable<Page<T>> {

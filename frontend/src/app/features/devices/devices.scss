@@ -204,3 +204,21 @@ tbody tr:last-child td {
 .stale {
   opacity: 0.5;
 }
+// El enlace del nombre ocupa toda la fila.
+tbody tr {
+  position: relative;
+}
+tbody tr:hover {
+  background: #142237;
+}
+.device-name a {
+  color: #8fc2fb;
+  font-size: var(--fs-sm);
+  font-weight: 650;
+  text-decoration: none;
+}
+.device-name a::after {
+  position: absolute;
+  inset: 0;
+  content: '';
+}
