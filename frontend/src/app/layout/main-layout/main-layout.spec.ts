@@ -3,6 +3,7 @@ import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { Router, provideRouter } from '@angular/router';
 import { Auth } from '../../core/auth';
 import { LiveAlerts } from '../../core/live-alerts';
+import { TimeRange } from '../../core/time-range';
 import { MainLayout } from './main-layout';
 
 describe('MainLayout', () => {
@@ -53,6 +54,14 @@ describe('MainLayout', () => {
     expect(page.querySelector('.connection-card')!.textContent).toContain('Avisos en directo');
     fixture.destroy();
     expect(live.stop).toHaveBeenCalled();
+  });
+
+  it('changes the range for every page', async () => {
+    const select = page.querySelector<HTMLSelectElement>('.range-control select')!;
+    expect(select.value).toBe('24h');
+    select.value = '7d';
+    select.dispatchEvent(new Event('change'));
+    expect(TestBed.inject(TimeRange).selected()).toBe('7d');
   });
 
   it('goes to the login page after logging out', async () => {

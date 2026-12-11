@@ -1,25 +1,72 @@
-import { Component } from '@angular/core';
+import { DatePipe, DecimalPipe } from '@angular/common';
+import { Component, computed, inject, signal } from '@angular/core';
 import { FormsModule } from '@angular/forms';
+import { Observable, forkJoin, map, of, switchMap } from 'rxjs';
+import { BytesPipe } from '../../core/format';
+import { Device, NetworkApi } from '../../core/network-api';
+import { rangeData } from '../../core/range-data';
+import { Bounds } from '../../core/time-range';
+import { LoadState } from '../../shared/load-state/load-state';
 
-@Component({selector:'app-devices',standalone:true,imports:[FormsModule],template:`
-<section class="heading"><div><div class="eyebrow">INVENTARIO DE RED</div><h1>Dispositivos</h1><p>Consulta los equipos observados y revisa su actividad dentro de la red.</p></div><span class="tag">DATOS DE DEMOSTRACIÓN</span></section>
-<div class="notice">ⓘ Inventario ilustrativo. Los equipos, IP y MAC mostrados no proceden de una red real.</div>
-<div class="stats"><article><small>Dispositivos identificados</small><strong>86</strong><span>En la muestra actual</span></article><article><small>Activos recientemente</small><strong>72</strong><span>Actividad simulada</span></article><article><small>Sin hostname</small><strong>9</strong><span>Identificación incompleta</span></article><article><small>Con alertas asociadas</small><strong>5</strong><span>Requieren contexto</span></article></div>
-<section class="panel inventory"><div class="panel-head"><div><h2>Inventario de dispositivos</h2><p>Equipos detectados en la red local</p></div><input [(ngModel)]="query" placeholder="Buscar IP, MAC o hostname…" aria-label="Buscar dispositivo"><select [(ngModel)]="statusFilter" aria-label="Filtrar por estado"><option value="Todos">Todos los estados</option><option value="Activo">Activo</option><option value="Inactivo">Inactivo</option><option value="Revisar">Revisar</option></select></div>
-<div class="table-wrap"><table><thead><tr><th>Dispositivo</th><th>Dirección IP</th><th>Dirección MAC</th><th>Fabricante</th><th>Última actividad</th><th>Estado</th><th>Alertas</th></tr></thead><tbody>@for (device of filteredDevices; track device.ip) {<tr><td><div class="device-name"><span class="device-icon">▣</span><div><b>{{device.hostname}}</b><small>{{device.kind}}</small></div></div></td><td>{{device.ip}}</td><td class="mac">{{device.mac}}</td><td>{{device.vendor}}</td><td>{{device.lastSeen}}</td><td><span class="state" [class.offline]="device.status==='Inactivo'" [class.warning]="device.status==='Revisar'">{{device.status}}</span></td><td><b [class.alert-count]="device.alerts>0">{{device.alerts}}</b></td></tr>} @if(filteredDevices.length===0){<tr><td colspan="7" class="empty">No se encontraron dispositivos.</td></tr>}</tbody></table></div><div class="table-foot">Mostrando {{filteredDevices.length}} de {{devices.length}} dispositivos de ejemplo.</div></section>
-<div class="bottom-grid"><section class="panel"><div class="panel-head"><div><h2>Tipos de dispositivo</h2><p>Distribución de la muestra</p></div></div><div class="type-row"><span>Estaciones de trabajo</span><b>38</b><div><i style="width:44%"></i></div></div><div class="type-row"><span>Servidores</span><b>14</b><div><i style="width:16%"></i></div></div><div class="type-row"><span>Dispositivos móviles</span><b>21</b><div><i style="width:24%"></i></div></div><div class="type-row"><span>Red / IoT / Otros</span><b>13</b><div><i style="width:15%"></i></div></div></section><section class="panel info-panel"><div class="panel-head"><div><h2>Sobre el inventario</h2><p>Cómo interpretar esta sección</p></div></div><p>Un dispositivo puede identificarse mediante varias señales: IP, MAC, hostname y fabricante. La disponibilidad de estos campos depende de la visibilidad que tenga el sensor.</p><p>Una IP puede cambiar con el tiempo y una MAC puede no ser visible en segmentos enrutados. La asociación entre eventos y equipos debe considerar la marca de tiempo.</p></section></div>
-`,styles:[`:host{display:block;color:#e8eef7}.heading{display:flex;justify-content:space-between;align-items:end;margin:3px 0 20px}.eyebrow{font-size:var(--fs-sm);color:#6f9ed7;font-weight:700;letter-spacing:.06em}h1{font:650 var(--fs-3xl) Manrope,sans-serif;margin:9px 0 6px;letter-spacing:-.04em}.heading p,.panel-head p{margin:0;color:#8192a9;font-size:var(--fs-md)}.tag{font-size:var(--fs-xs);color:#a5b4c8;border:1px solid #2b3d55;background:#111d2d;padding:8px 10px;border-radius:6px}.notice{padding:11px 13px;background:#121e2e;border:1px solid #34445a;border-radius:8px;color:#9db0c8;font-size:var(--fs-sm);margin-bottom:14px}.stats{display:grid;grid-template-columns:repeat(4,1fr);gap:12px}.stats article,.panel{background:#101c2c;border:1px solid #22334b;border-radius:10px}.stats article{padding:16px;display:grid;gap:8px}.stats small,.stats span{font-size:var(--fs-sm);color:#8192a9}.stats strong{font:700 var(--fs-2xl) Manrope}.inventory{margin-top:14px;padding:17px 18px}.panel-head{display:flex;justify-content:space-between;align-items:start;gap:10px}.panel-head h2{font-size:var(--fs-lg);margin:0 0 5px}.panel-head input,.panel-head select{padding:9px 10px;border:1px solid #2b3d55;border-radius:6px;background:#0b1523;color:#cbd7e6;font-size:var(--fs-sm);outline:none}.panel-head input{width:min(250px,40%)}.panel-head input:focus,.panel-head select:focus{border-color:#3b82f6}.table-wrap{overflow:auto;margin-top:16px}table{width:100%;border-collapse:collapse;white-space:nowrap;text-align:left}th{font-size:var(--fs-xs);color:var(--text-secondary);text-transform:uppercase;letter-spacing:.06em;padding:10px;border-bottom:1px solid #293b52}td{font-size:var(--fs-sm);color:#b5c2d2;padding:12px 10px;border-bottom:1px solid #202f43}tbody tr:last-child td{border:0}.device-name{display:flex;align-items:center;gap:9px}.device-icon{display:grid;place-items:center;width:27px;height:27px;background:#1a3554;color:#7db9f8;border-radius:7px;font-size:var(--fs-md)}.device-name div{display:grid;gap:3px}.device-name b{font-size:var(--fs-sm);color:#dce6f3}.device-name small{font-size:var(--fs-xs);color:var(--text-secondary)}.mac{color:#91a2b7;font-family:monospace}.state{font-size:var(--fs-xs);color:#86efac;background:#173b31;padding:5px 7px;border-radius:4px}.state.offline{color:#94a3b8;background:#293548}.state.warning{color:#fcd34d;background:#45371d}.alert-count{color:#fca5a5}.empty{text-align:center;color:#8192a9;padding:24px}.table-foot{border-top:1px solid #22334b;padding:12px 10px 0;color:var(--text-secondary);font-size:var(--fs-xs)}.bottom-grid{display:grid;grid-template-columns:1fr 1fr;gap:14px;margin-top:14px}.bottom-grid .panel{padding:17px 18px}.type-row{display:grid;grid-template-columns:1fr auto;gap:8px;margin-top:16px;font-size:var(--fs-sm);color:#aebdd0}.type-row b{color:#dce6f3}.type-row div{grid-column:1/-1;height:5px;background:#1e3047;border-radius:9px;overflow:hidden}.type-row i{display:block;height:100%;background:#3b82f6;border-radius:9px}.info-panel p{font-size:var(--fs-sm);color:#91a2b7;line-height:1.7;margin:16px 0 0}.info-panel p+p{margin-top:10px}@media(max-width:900px){.stats{grid-template-columns:repeat(2,1fr)}.bottom-grid{grid-template-columns:1fr}}@media(max-width:600px){.heading{align-items:start;flex-direction:column;gap:12px}.stats{gap:8px}.stats article{padding:12px}.stats strong{font-size:var(--fs-xl)}.inventory,.bottom-grid .panel{padding:14px}.panel-head{flex-wrap:wrap}.panel-head input{width:100%}.panel-head select{flex:1}}`]})
+interface Row extends Device {
+  /** Se ha visto en el periodo. */
+  active: boolean;
+  /** En el periodo, como atacante o como objetivo. */
+  alerts: number;
+}
+
+@Component({
+  selector: 'app-devices',
+  standalone: true,
+  imports: [BytesPipe, DatePipe, DecimalPipe, FormsModule, LoadState],
+  templateUrl: './devices.html',
+  styleUrl: './devices.scss',
+})
 export class Devices {
- query=''; statusFilter='Todos';
- readonly devices=[
- {hostname:'WS-FIN-014',kind:'Estación de trabajo',ip:'192.168.1.24',mac:'00:1A:2B:3C:4D:5E',vendor:'Dell Inc.',lastSeen:'Hace 2 min',status:'Activo',alerts:2},
- {hostname:'SRV-APP-01',kind:'Servidor',ip:'192.168.1.10',mac:'00:1A:2B:AA:BB:01',vendor:'HPE',lastSeen:'Hace 1 min',status:'Activo',alerts:0},
- {hostname:'LAP-OPS-08',kind:'Portátil',ip:'192.168.1.31',mac:'A4:5E:60:12:34:56',vendor:'Lenovo',lastSeen:'Hace 5 min',status:'Revisar',alerts:1},
- {hostname:'MOB-GUEST-22',kind:'Dispositivo móvil',ip:'192.168.1.52',mac:'D0:37:45:67:89:AB',vendor:'Apple',lastSeen:'Hace 14 min',status:'Activo',alerts:0},
- {hostname:'AP-FLOOR-2',kind:'Punto de acceso',ip:'192.168.1.2',mac:'B8:27:EB:11:22:33',vendor:'Ubiquiti',lastSeen:'Hace 3 h',status:'Activo',alerts:0},
- {hostname:'UNKNOWN-09',kind:'Sin clasificar',ip:'192.168.1.89',mac:'—',vendor:'Desconocido',lastSeen:'Hace 2 días',status:'Inactivo',alerts:2},
- {hostname:'SRV-DNS-01',kind:'Servidor DNS',ip:'192.168.1.5',mac:'00:1A:2B:AA:BB:05',vendor:'VMware',lastSeen:'Hace 1 min',status:'Activo',alerts:0},
- {hostname:'WS-DESIGN-03',kind:'Estación de trabajo',ip:'192.168.1.44',mac:'3C:52:82:90:AB:CD',vendor:'HP',lastSeen:'Hace 8 min',status:'Activo',alerts:0}
- ];
- get filteredDevices(){const q=this.query.trim().toLowerCase();return this.devices.filter(d=>(this.statusFilter==='Todos'||d.status===this.statusFilter)&&(!q||[d.hostname,d.ip,d.mac,d.vendor].some(v=>v.toLowerCase().includes(q))));}
+  private readonly api = inject(NetworkApi);
+  readonly source = rangeData((bounds) => this.load(bounds));
+
+  readonly summary = computed(() => {
+    const rows = this.source.data()?.rows ?? [];
+    return {
+      active: rows.filter((row) => row.active).length,
+      unnamed: rows.filter((row) => !row.hostname).length,
+      withAlerts: rows.filter((row) => row.alerts > 0).length,
+    };
+  });
+
+  readonly query = signal('');
+  readonly activity = signal<'todos' | 'vistos' | 'no-vistos'>('todos');
+  readonly rows = computed(() => {
+    const query = this.query().trim().toLowerCase();
+    const activity = this.activity();
+    return (this.source.data()?.rows ?? []).filter(
+      (row) =>
+        (activity === 'todos' || row.active === (activity === 'vistos')) &&
+        [row.hostname, row.ip, row.mac, row.vendor].some((text) =>
+          (text ?? '').toLowerCase().includes(query),
+        ),
+    );
+  });
+
+  vendor(device: Device): string {
+    return device.vendor ?? (device.random_mac ? 'MAC aleatoria' : 'Desconocido');
+  }
+
+  private load(bounds: Bounds): Observable<{ rows: Row[]; total: number }> {
+    return this.api.devices().pipe(
+      switchMap(({ items, total }) => {
+        if (!items.length) return of({ rows: [], total });
+        const rows = items.map((device) => {
+          const active = device.last_seen >= bounds.from && device.first_seen < bounds.to;
+          // A quien no se ha visto en el periodo no se le piden: evita muchas peticiones.
+          const alerts = active
+            ? this.api.deviceAlerts(device.mac, bounds).pipe(map((page) => page.total))
+            : of(0);
+          return alerts.pipe(map((count): Row => ({ ...device, active, alerts: count })));
+        });
+        return forkJoin(rows).pipe(map((loaded) => ({ rows: loaded, total })));
+      }),
+    );
+  }
 }

@@ -1,0 +1,97 @@
+<div class="legend">
+  <span><i class="down"></i> Entrante</span>
+  <span><i class="up"></i> Saliente</span>
+  @if (hasPeaks()) {
+    <span title="Mucho más tráfico que la media del periodo"><i class="peak"></i> Pico</span>
+  }
+</div>
+<div class="chart">
+  <div class="y-labels">
+    @for (tick of ticks(); track $index) {
+      <span>{{ tick | bytes }}</span>
+    }
+  </div>
+  <div
+    class="plot"
+    tabindex="0"
+    role="group"
+    aria-label="Gráfico de tráfico entrante y saliente. Recórrelo con las flechas izquierda y derecha."
+    (pointermove)="point($event)"
+    (pointerdown)="point($event)"
+    (pointerleave)="active.set(null)"
+    (blur)="active.set(null)"
+    (keydown)="move($event)"
+  >
+    @for (tick of ticks(); track $index) {
+      <i class="gridline" [style.top.%]="$index * 25"></i>
+    }
+    @if (empty()) {
+      <p class="empty">No hay tráfico en este periodo. Prueba con un rango más largo.</p>
+    } @else {
+      @if (kind() === 'area') {
+        <svg viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true">
+          <path class="fill" [attr.d]="downArea()" />
+          <path class="line down" [attr.d]="downLine()" vector-effect="non-scaling-stroke" />
+          <path class="line up" [attr.d]="upLine()" vector-effect="non-scaling-stroke" />
+        </svg>
+      } @else {
+        <div class="bars" aria-hidden="true">
+          @for (bucket of buckets(); track bucket.start.getTime()) {
+            <div class="bar-group" [class.active]="active() === $index">
+              <b [style.height.%]="height(bucket.down)"></b>
+              <i [style.height.%]="height(bucket.up)"></i>
+            </div>
+          }
+        </div>
+      }
+      @for (bucket of buckets(); track bucket.start.getTime()) {
+        @if (bucket.peaks.length) {
+          <i
+            class="peak-mark"
+            [style.left.%]="x($index)"
+            [style.bottom.%]="height(bucket.down > bucket.up ? bucket.down : bucket.up)"
+          ></i>
+        }
+      }
+    }
+    @if (activeBucket(); as bucket) {
+      <i class="crosshair" [style.left.%]="x(active()!)"></i>
+      <div
+        class="tooltip"
+        role="status"
+        [class.flipped]="x(active()!) > 60"
+        [style.left.%]="x(active()!)"
+      >
+        <small>
+          {{ bucket.start | date: 'd MMM, HH:mm' }} –
+          {{ bucket.end | date: 'HH:mm' }}
+        </small>
+        <span
+          ><i class="down"></i><strong>{{ bucket.down | bytes }}</strong> entrante</span
+        >
+        <span
+          ><i class="up"></i><strong>{{ bucket.up | bytes }}</strong> saliente</span
+        >
+        <span
+          ><i></i><strong>{{ bucket.packets | number }}</strong> paquetes</span
+        >
+        @if (bucket.peaks.length) {
+          <span>
+            <i class="peak"></i> Pico:
+            @for (peak of shownPeaks(bucket.peaks); track peak.getTime()) {
+              {{ peak | date: 'HH:mm' }}{{ $last ? '' : ',' }}
+            }
+            @if (bucket.peaks.length > shownPeaks(bucket.peaks).length) {
+              y {{ bucket.peaks.length - shownPeaks(bucket.peaks).length }} más
+            }
+          </span>
+        }
+      </div>
+    }
+  </div>
+  <div class="x-labels" aria-hidden="true">
+    @for (label of axisLabels(); track label.x) {
+      <span [style.left.%]="label.x">{{ label.date | date: axisFormat() }}</span>
+    }
+  </div>
+</div>

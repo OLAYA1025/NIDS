@@ -1,0 +1,135 @@
+<section class="heading">
+  <div>
+    <div class="eyebrow">INTELIGENCIA DE DESTINOS</div>
+    <h1>Destinos externos</h1>
+    <p>Consulta los destinos con los que se comunica la red y su distribución geográfica.</p>
+  </div>
+</section>
+<app-load-state [source]="source" />
+@if (source.data(); as data) {
+  <div [class.stale]="source.stale()">
+    <div class="stats">
+      <article>
+        <small>Países identificados</small><strong>{{ knownCountries() | number }}</strong
+        ><span>Aproximados, según la IP</span>
+      </article>
+      <article>
+        <small>Direcciones externas</small><strong>{{ externalIps() | number }}</strong
+        ><span>IPs distintas</span>
+      </article>
+      <article>
+        <small>ASN identificados</small><strong>{{ knownAsns() | number }}</strong
+        ><span>Redes de destino</span>
+      </article>
+      <article>
+        <small>Dominios consultados</small><strong>{{ data.domains.total | number }}</strong
+        ><span>Solo se guardan 7 días</span>
+      </article>
+    </div>
+    <div class="columns">
+      <section class="panel">
+        <div class="panel-head">
+          <div>
+            <h2>Países de destino</h2>
+            <p>Distribución por volumen de datos</p>
+          </div>
+        </div>
+        @for (country of countries(); track country.name) {
+          <div class="country">
+            <div class="country-title">
+              <span class="flag">{{ country.detail }}</span><b>{{ country.name }}</b
+              ><strong>{{ country.share | percent: '1.0-1' }}</strong>
+            </div>
+            <div class="track"><i [style.width.%]="country.share * 100"></i></div>
+          </div>
+        } @empty {
+          <p class="empty">No hay tráfico externo en este periodo.</p>
+        }
+        @if (countries().length && !knownCountries()) {
+          <p class="missing">
+            No se conoce ningún país. Comprueba que el backend tiene la base de países
+            (<code>NIDS_GEOIP_COUNTRY</code>).
+          </p>
+        }
+      </section>
+      <section class="panel">
+        <div class="panel-head">
+          <div>
+            <h2>Redes autónomas (ASN)</h2>
+            <p>Empresas dueñas de las redes, por volumen de datos</p>
+          </div>
+        </div>
+        @for (asn of asns(); track asn.name) {
+          <div class="asn-row">
+            <div>
+              <b>{{ asn.name }}</b><span>{{ asn.detail }}</span>
+            </div>
+            <strong>{{ asn.share | percent: '1.0-1' }}</strong>
+          </div>
+        } @empty {
+          <p class="empty">No hay tráfico externo en este periodo.</p>
+        }
+        @if (asns().length && !knownAsns()) {
+          <p class="missing">
+            No se conoce ninguna red. Comprueba que el backend tiene la base de redes
+            (<code>NIDS_GEOIP_ASN</code>).
+          </p>
+        }
+      </section>
+    </div>
+    <section class="panel domain-panel">
+      <div class="panel-head">
+        <div>
+          <h2>Dominios observados</h2>
+          <p>Nombres que más han preguntado los dispositivos de la red</p>
+        </div>
+        <input
+          aria-label="Buscar dominio"
+          placeholder="Buscar dominio…"
+          [ngModel]="query()"
+          (ngModelChange)="query.set($event)"
+        />
+      </div>
+      <div class="table-wrap">
+        <table>
+          <thead>
+            <tr>
+              <th>Dominio</th>
+              <th>Consultas</th>
+              <th>Dispositivos</th>
+              <th>Última consulta</th>
+            </tr>
+          </thead>
+          <tbody>
+            @for (domain of domains(); track domain.domain) {
+              <tr>
+                <td>{{ domain.domain }}</td>
+                <td>{{ domain.queries | number }}</td>
+                <td>{{ domain.devices | number }}</td>
+                <td>{{ domain.last_ts | date: 'd MMM, HH:mm' }}</td>
+              </tr>
+            } @empty {
+              <tr>
+                <td colspan="4" class="empty">
+                  {{
+                    data.domains.total
+                      ? 'No hay dominios que coincidan con la búsqueda.'
+                      : 'No hay consultas en este periodo.'
+                  }}
+                </td>
+              </tr>
+            }
+          </tbody>
+        </table>
+      </div>
+      <p class="footnote">
+        @if (data.domains.total > data.domains.items.length) {
+          Se muestran los {{ data.domains.items.length }} más consultados de
+          {{ data.domains.total | number }}.
+        }
+        La visibilidad de dominios depende de que existan consultas DNS observables. DNS cifrado
+        (DoH/DoT), caché y conexiones directas pueden limitar esta información.
+      </p>
+    </section>
+  </div>
+}

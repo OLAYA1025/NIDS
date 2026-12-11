@@ -1,12 +1,63 @@
-import { Component } from '@angular/core';
+import { DatePipe, DecimalPipe, PercentPipe } from '@angular/common';
+import { Component, computed, inject } from '@angular/core';
+import { RouterLink } from '@angular/router';
+import { auditTime, forkJoin } from 'rxjs';
+import { attackerOf, targetOf } from '../../core/alert-text';
+import { AlertLabel, AlertsApi } from '../../core/alerts-api';
+import { BytesPipe } from '../../core/format';
+import { LiveAlerts } from '../../core/live-alerts';
+import { NetworkApi } from '../../core/network-api';
+import { rangeData } from '../../core/range-data';
+import { LoadState } from '../../shared/load-state/load-state';
+import { TrafficChart } from '../../shared/traffic-chart/traffic-chart';
+
+const RECENT_ALERTS = 5;
+const CLASSES: { label: AlertLabel; color: string }[] = [
+  { label: 'PortScan', color: '#3b82f6' },
+  { label: 'DoS', color: '#c98500' },
+  { label: 'FuerzaBruta', color: '#9085e9' },
+  { label: 'DDoS', color: '#e0525a' },
+];
 
 @Component({
-  selector: 'app-overview', standalone: true, template: `
-  <section class="page-heading"><div><div class="eyebrow"><span></span> CENTRO DE OPERACIONES</div><h1>Resumen</h1><p>Visión general del comportamiento y la seguridad de la red.</p></div><div class="view-tag"><i></i> DATOS DE DEMOSTRACIÓN</div></section>
-  <div class="demo-note">ⓘ <span>Entorno de demostración. Las cifras y eventos de esta vista son ilustrativos; no representan tráfico real.</span></div>
-  <section class="metrics"><article class="metric"><div class="metric-top">Alertas detectadas <b class="metric-icon blue">⌁</b></div><strong>128</strong><small><em>+12</em> frente al periodo anterior</small></article><article class="metric"><div class="metric-top">Alertas nuevas <b class="metric-icon amber">!</b></div><strong>24</strong><small>Requieren revisión</small></article><article class="metric"><div class="metric-top">Dispositivos observados <b class="metric-icon violet">▣</b></div><strong>86</strong><small>En el inventario de red</small></article><article class="metric"><div class="metric-top">Tráfico analizado <b class="metric-icon cyan">⇅</b></div><strong>2.4 <small>TB</small></strong><small>Volumen ilustrativo</small></article></section>
-  <section class="panel traffic-panel"><div class="panel-head"><div><h2>Actividad de red</h2><p>Volumen de tráfico a lo largo del periodo seleccionado</p></div><span class="legend"><i></i> Tráfico entrante <i class="out"></i> Saliente</span></div><div class="chart"><div class="y-labels"><span>800 GB</span><span>600 GB</span><span>400 GB</span><span>200 GB</span><span>0</span></div><div class="chart-body"><div class="gridlines"><i></i><i></i><i></i><i></i><i></i></div><svg viewBox="0 0 800 210" preserveAspectRatio="none" role="img" aria-label="Gráfico ilustrativo de tráfico de red"><defs><linearGradient id="trafficFill" x1="0" x2="0" y1="0" y2="1"><stop offset="0" stop-color="#3b82f6" stop-opacity=".3"/><stop offset="1" stop-color="#3b82f6" stop-opacity="0"/></linearGradient></defs><path d="M0 165 C35 155 45 145 80 150 S130 110 160 125 S205 160 240 132 S290 115 320 120 S365 72 400 92 S450 140 480 116 S525 80 560 94 S600 118 640 85 S690 65 720 78 S770 40 800 52 L800 210 L0 210Z" fill="url(#trafficFill)"/><path d="M0 165 C35 155 45 145 80 150 S130 110 160 125 S205 160 240 132 S290 115 320 120 S365 72 400 92 S450 140 480 116 S525 80 560 94 S600 118 640 85 S690 65 720 78 S770 40 800 52" fill="none" stroke="#60a5fa" stroke-width="2.5" vector-effect="non-scaling-stroke"/><path d="M0 185 C35 180 55 174 80 178 S130 165 160 170 S205 180 240 166 S290 160 320 164 S365 142 400 150 S450 178 480 164 S525 150 560 155 S600 168 640 146 S690 140 720 148 S770 125 800 132" fill="none" stroke="#22d3ee" stroke-width="2" vector-effect="non-scaling-stroke"/></svg><div class="x-labels"><span>00:00</span><span>04:00</span><span>08:00</span><span>12:00</span><span>16:00</span><span>20:00</span><span>Ahora</span></div></div></div></section>
-  <div class="lower-grid"><section class="panel"><div class="panel-head"><div><h2>Distribución de alertas</h2><p>Clasificación ilustrativa</p></div><span class="subtle">128 total</span></div><div class="distribution"><div class="donut"><div><strong>128</strong><small>alertas</small></div></div><div class="dist-list"><div><i class="p1"></i><span>PortScan</span><b>52</b></div><div><i class="p2"></i><span>DoS / DDoS</span><b>38</b></div><div><i class="p3"></i><span>Fuerza bruta</span><b>24</b></div><div><i class="p4"></i><span>Otras</span><b>14</b></div></div></div></section><section class="panel"><div class="panel-head"><div><h2>Alertas recientes</h2><p>Últimos eventos de demostración</p></div><a href="/alerts">Ver alertas →</a></div><div class="recent-row"><span class="severity high">Alta</span><div><strong>PortScan detectado</strong><small>192.168.1.24 · hace 4 min</small></div><b>0.98</b></div><div class="recent-row"><span class="severity medium">Media</span><div><strong>Intentos de fuerza bruta</strong><small>10.0.0.18 · hace 18 min</small></div><b>0.91</b></div><div class="recent-row"><span class="severity high">Alta</span><div><strong>Patrón DDoS</strong><small>203.0.113.42 · hace 31 min</small></div><b>0.95</b></div></section></div>
-  `, styleUrl: './overview.scss'
+  selector: 'app-overview',
+  standalone: true,
+  imports: [BytesPipe, DatePipe, DecimalPipe, LoadState, PercentPipe, RouterLink, TrafficChart],
+  templateUrl: './overview.html',
+  styleUrl: './overview.scss',
 })
-export class Overview {}
+export class Overview {
+  private readonly network = inject(NetworkApi);
+  private readonly alerts = inject(AlertsApi);
+
+  readonly attacker = attackerOf;
+  readonly target = targetOf;
+  readonly source = rangeData(
+    (bounds) =>
+      forkJoin({
+        overview: this.network.overview(bounds),
+        series: this.network.series(bounds),
+        recent: this.alerts.list(bounds, 1, RECENT_ALERTS),
+        counts: forkJoin(CLASSES.map(({ label }) => this.alerts.count({ ...bounds, label }))),
+      }),
+    // Un ataque puede traer muchos avisos seguidos.
+    inject(LiveAlerts).changes.pipe(auditTime(2000)),
+  );
+
+  readonly classes = computed(() => {
+    const counts = this.source.data()?.counts ?? [];
+    return CLASSES.map((item, index) => ({ ...item, count: counts[index] ?? 0 }));
+  });
+  readonly alertTotal = computed(() => this.classes().reduce((sum, { count }) => sum + count, 0));
+  readonly donut = computed(() => {
+    const total = this.alertTotal();
+    if (!total) return '#29384c';
+    let end = 0;
+    const slices = this.classes().map(({ color, count }) => {
+      const start = end;
+      end += (count / total) * 100;
+      return `${color} ${start}% ${end}%`;
+    });
+    return `conic-gradient(${slices.join(', ')})`;
+  });
+}

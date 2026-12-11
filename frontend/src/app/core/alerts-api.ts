@@ -115,7 +115,7 @@ export class AlertsApi {
   }
 }
 
-function toParams(values: Record<string, string | number | undefined>): HttpParams {
+export function toParams(values: Record<string, string | number | undefined>): HttpParams {
   const set = Object.entries(values).filter(([, value]) => value !== undefined);
   return new HttpParams({ fromObject: Object.fromEntries(set) as Record<string, string | number> });
 }

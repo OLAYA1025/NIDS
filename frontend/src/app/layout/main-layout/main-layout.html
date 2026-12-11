@@ -54,10 +54,11 @@
       </button>
       <div class="breadcrumb"><span>Workspace</span><span class="breadcrumb-separator">/</span><strong>Seguridad de red</strong></div>
       <div class="topbar-actions">
+        @if (showRange()) {
         <label class="range-control">
           <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg>
           <span>Rango</span>
-          <select [value]="selectedRange" (change)="onRangeChange($event)" aria-label="Rango de tiempo">
+          <select [value]="range.selected()" (change)="onRangeChange($event)" aria-label="Rango de tiempo">
             <option value="1h">Última hora</option>
             <option value="24h">Últimas 24 h</option>
             <option value="7d">Últimos 7 días</option>
@@ -66,6 +67,7 @@
           <svg class="chevron" viewBox="0 0 24 24" aria-hidden="true"><path d="m7 10 5 5 5-5"/></svg>
         </label>
         <span class="topbar-divider"></span>
+        }
         <button class="icon-button notification-button" type="button" aria-label="Notificaciones pendientes">
           <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M18 9a6 6 0 0 0-12 0c0 7-3 7-3 9h18c0-2-3-2-3-9m-8 13h4"/></svg>
           @if (live.newCount()) { <span class="notification-dot"></span> }
@@ -75,10 +77,6 @@
     </header>
 
     <section class="content-area">
-      <div class="backend-notice">
-        <span class="notice-icon">i</span>
-        <span><strong>Modo de desarrollo.</strong> La pantalla de Alertas ya usa los datos del backend. Las demás siguen con datos de demostración.</span>
-      </div>
       <router-outlet />
       <footer class="page-footer"><span>NIDS Monitor</span><span>Panel de monitorización de seguridad de red</span><span>Fase 2 · v3</span></footer>
     </section>

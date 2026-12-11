@@ -25,6 +25,7 @@ import {
   FLOWS_PER_PAGE,
   Flow,
 } from '../../core/alerts-api';
+import { attackerOf, targetOf } from '../../core/alert-text';
 import { LiveAlerts } from '../../core/live-alerts';
 
 const STATUS_LABELS: Record<AlertStatus, string> = {
@@ -49,6 +50,8 @@ export class Alerts {
   private readonly summaryRequests = new Subject<void>();
   private readonly detailRequests = new Subject<string>();
 
+  readonly actor = attackerOf;
+  readonly target = targetOf;
   readonly labels: AlertLabel[] = ['PortScan', 'DoS', 'DDoS', 'FuerzaBruta'];
   readonly statuses: { value: AlertStatus | 'todas'; label: string }[] = [
     { value: 'todas', label: 'Todos los estados' },
@@ -244,18 +247,6 @@ export class Alerts {
     link.href = this.api.exportUrl(range);
     link.download = '';
     link.click();
-  }
-
-  actor(alert: Alert): string {
-    return alert.role === 'destino' ? 'Varios orígenes' : alert.ip;
-  }
-
-  target(alert: Alert): string {
-    if (alert.role === 'destino') return alert.ip;
-    if (alert.target) return alert.target;
-    const { total, ips } = alert.targets;
-    if (total === 1) return ips[0] ?? '1 destino';
-    return `${total} destinos`;
   }
 
   ports(alert: Alert): string {
