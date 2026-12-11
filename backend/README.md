@@ -18,7 +18,7 @@ docker compose up -d
 cargo run --manifest-path backend/Cargo.toml
 ```
 
-El backend aplica solo las migraciones pendientes (los scripts SQL que crean las tablas). Para comprobarlo: <http://127.0.0.1:8080/api/v1/health>.
+El backend aplica solo las migraciones pendientes (los scripts SQL que crean las tablas). Para comprobarlo: <http://127.0.0.1:8080/api/v1/health>. La documentación de la API está en <http://127.0.0.1:8080/api/docs/>.
 
 En Windows, si Docker dice que el puerto 5432 no está disponible, mira si el sistema lo tiene reservado con `netsh interface ipv4 show excludedportrange protocol=tcp`.
 

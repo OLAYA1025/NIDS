@@ -28,9 +28,24 @@ en el mismo Pull Request que cambia el código.
 | `last_data_ts` en `/health` | La hora más reciente del fichero actual; si se sustituye, empieza de nuevo. | Es el último dato leído, no el de una sesión anterior. |
 | Crate añadido | `tempfile`, solo para los tests. | Permiso general para instalar lo necesario. |
 
+## Tarea 3: API de alertas (2026-12-10)
+
+Pendiente de que la revise frontend.
+
+| Tema | Decisión | Motivo |
+|---|---|---|
+| Listas | `{items, page, page_size, total}`. La primera página es la 1; 50 elementos por defecto y 500 como máximo. | La documentación solo fija `page` y `page_size`. |
+| Errores | `{error: {code, message}}`, con `invalid_request` (400), `not_found` (404), `method_not_allowed` (405) o `internal_error` (500). | El programa mira `code`; la persona lee `message`. |
+| Rango de horas | `from` entra en el rango y `to` no. En `/alerts`, sin rango, salen todas. | Dos rangos seguidos no repiten nada, y no se oculta una alerta nueva por ser antigua. |
+| Atacante → objetivo | `attackers` y `targets`: `total` y hasta 10 `ips`, sacados de los flujos. Si aún no han llegado, `total` sale de `peers` y la lista puede quedar vacía. | Un DDoS tiene varios atacantes y la alerta no los nombra. |
+| Filtro `ip` | IP exacta, en la alerta o en sus flujos. | Encuentra también a los atacantes de un DDoS. |
+| `flow_ids` | Solo en el detalle, no en la lista. | Pueden ser cientos por alerta. |
+| `/api/docs` | Abierto sin sesión. El documento está en `/api/docs/openapi.json`. | El frontend genera sus tipos desde ahí, y no muestra datos. |
+| Crates añadidos | `utoipa-axum` y `utoipa-swagger-ui`. | Documentan las rutas al registrarlas y sirven la página. |
+
 ## Pendiente de decidir
 
 Se pregunta al empezar cada tarea:
 
-- **Tareas 3 a 5:** forma de las respuestas y de los errores, rango por defecto, atacantes y objetivos, filtro por IP, sesión, `create-user`, acceso a `/api/docs`, avisos SSE de datos antiguos.
+- **Tareas 4 y 5:** sesión, `create-user`, avisos SSE de datos antiguos.
 - **Tareas 6 y 7:** duplicados en DNS y concesiones, datos más viejos que la retención, totales por dispositivo, tráfico interno, IPv6, picos, dominios, router, historial de IPs, exportación, bases GeoIP y de fabricantes.
