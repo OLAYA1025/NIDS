@@ -31,6 +31,7 @@ def make_report(
     epochs: int = 5,
     recall: float = 0.8,
     name: str | None = None,
+    val_loss: bool = True,
 ) -> Path:
     """Escribe un report_*.json con los campos que escribe nids.train."""
     folder.mkdir(parents=True, exist_ok=True)
@@ -61,6 +62,9 @@ def make_report(
              "val_loss": 1.2 / (e + 1), "val_macro_f1": 0.5 + 0.05 * e}
             for e in range(epochs)
         ]
+        if not val_loss:
+            for rec in rep["history"]:
+                del rec["val_loss"]
     path = folder / (name or f"report_{model}_x.json")
     path.write_text(json.dumps(rep))
     return path
@@ -130,11 +134,18 @@ def test_old_reports_without_new_fields(tmp_path: Path) -> None:
     assert df["seed"].isna().all() and df["val_ssp_macro_f1"].isna().all()
     assert (df["ablation"] == "ninguna").all()
     summary = results.summary_table(df)
-    assert len(summary) == 2 and (summary["n_seeds"] == 1).all()
+    # Sin semilla no hay semillas que contar: una cifra, sin desviación.
+    assert len(summary) == 2 and (summary["n_seeds"] == 0).all() and (summary["n_informes"] == 1).all()
+    assert summary["val_macro_f1_std"].isna().all()
     # Sin ssp, la elección usa val_macro_f1 y no rompe.
     assert results.select_by_validation(summary) is not None
-    results.write_report(df, tmp_path / "out")
-    assert (tmp_path / "out" / "resultados.md").stat().st_size > 0
+    import warnings
+
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")  # ni RuntimeWarning de numpy con informes antiguos
+        results.write_report(df, tmp_path / "out")
+    md = (tmp_path / "out" / "resultados.md").read_text(encoding="utf-8")
+    assert "sin semilla" in md
 
 
 def test_models_in_only_one_variant(runs: Path) -> None:
@@ -234,3 +245,144 @@ def test_cli(runs: Path, capsys: pytest.CaptureFixture) -> None:
     assert results.main(["--runs", str(runs), "--out", str(out)]) == 0
     assert (out / "resultados.md").exists()
     assert results.main(["--runs", str(runs / "no-hay"), "--out", str(out)]) == 1
+
+
+# --- Ronda 2 ------------------------------------------------------------------------------
+
+
+def _rows(*items) -> pd.DataFrame:
+    """Resumen sintético: (variant, model, val_mean, val_std)."""
+    return pd.DataFrame(
+        [(v, "ninguna", m, 3, mean, std, 0.5) for v, m, mean, std in items],
+        columns=["variant", "ablation", "model", "n_seeds", "val_ssp_macro_f1_mean", "val_ssp_macro_f1_std",
+                 "test_ssp_macro_f1_mean"],
+    )
+
+
+def test_single_seed_std_is_nan(tmp_path: Path) -> None:
+    make_report(tmp_path, "cnn1d", 0, 0.8, 0.8)
+    summary = results.summary_table(results.load_reports(tmp_path))
+    assert summary["n_seeds"].iloc[0] == 1
+    assert np.isnan(summary["val_ssp_macro_f1_std"].iloc[0])
+
+
+def test_variants_filter() -> None:
+    summary = _rows(("base", "residual_mlp", 0.90, 0.001), ("cap_lat", "residual_mlp", 0.80, 0.001),
+                    ("cap", "residual_mlp", 0.85, 0.001))
+    assert results.select_by_validation(summary)["variant"] == "base"
+    assert results.select_by_validation(summary, variants=["cap_lat", "cap"])["variant"] == "cap"
+    assert results.select_by_validation(summary, variants=["nada"]) is None
+
+
+def test_tie_within_noise_and_clear_win() -> None:
+    tied = results.choose(_rows(("cap", "rf", 0.8720, 0.0003), ("base", "rf", 0.8718, 0.0002)))
+    assert tied.tied and tied.second["variant"] == "base"
+    assert tied.margin == pytest.approx(0.0002) and tied.noise == pytest.approx(0.0003)
+    clear = results.choose(_rows(("cap", "rf", 0.90, 0.001), ("base", "rf", 0.80, 0.001)))
+    assert not clear.tied
+    assert results.choose(_rows(("cap", "rf", 0.9, 0.001))).second is None
+
+
+def test_tie_sentence_in_markdown(tmp_path: Path) -> None:
+    # rf: base y cap casi iguales (diferencia menor que la desviación entre semillas).
+    for seed, noise in enumerate((-0.01, 0.0, 0.01)):
+        make_report(tmp_path / f"a{seed}", "rf", seed, 0.80 + noise, 0.8, cap=False, lat=False, name="report_rf_a.json")
+        make_report(tmp_path / f"b{seed}", "rf", seed, 0.801 + noise, 0.8, cap=True, lat=False, name="report_rf_b.json")
+        make_report(tmp_path / f"c{seed}", "cnn1d", seed, 0.70 + noise, 0.7, name="report_cnn1d_c.json")
+    out = tmp_path / "out"
+    results.write_report(results.load_reports(tmp_path), out)
+    md = (out / "resultados.md").read_text(encoding="utf-8")
+    assert "Empate dentro del ruido entre semillas con rf (variante base)" in md.replace("empate", "Empate")
+    # La red desplegable solo compite en cap_lat y lo explica (R7).
+    assert "La mejor red desplegable" in md and "100 a 240 ms" in md and "--deploy-variants" in md
+
+
+def test_deploy_variants_option(runs: Path) -> None:
+    out = runs / "o1"
+    assert results.main(["--runs", str(runs), "--out", str(out), "--deploy-variants", "cap"]) == 0
+    md = (out / "resultados.md").read_text(encoding="utf-8")
+    deploy = md.split("### La mejor red desplegable")[1].split("###")[0]
+    assert "variante cap)" in deploy and "variante cap_lat)" not in deploy.split("Su test")[0].split("Elegido")[1]
+
+
+def _ablation_runs(tmp_path: Path, ref_vals: dict, abl_vals: dict, ref_variant_other: bool = False) -> pd.DataFrame:
+    for seed, v in ref_vals.items():
+        make_report(tmp_path / f"r{seed}", "residual_mlp", seed, v, v, name="report_r.json")
+        if ref_variant_other:  # "ninguna" de otra variante, mucho mejor: no debe usarse
+            make_report(tmp_path / f"o{seed}", "residual_mlp", seed, v + 0.1, v + 0.1, cap=True, lat=False,
+                        name="report_o.json")
+    for seed, v in abl_vals.items():
+        make_report(tmp_path / f"a{seed}", "residual_mlp", seed, v, v, ablation="sin_dropout", name="report_a.json")
+    return results.load_reports(tmp_path)
+
+
+def test_ablation_verdicts(tmp_path: Path) -> None:
+    df = _ablation_runs(tmp_path, {0: 0.80, 1: 0.82, 2: 0.84}, {0: 0.60, 1: 0.62, 2: 0.64})
+    tab = results.ablation_table(df)
+    assert tab["veredicto"].iloc[0] == "empeora" and tab["delta_val"].iloc[0] == pytest.approx(-0.2)
+    tmp2 = tmp_path / "x"
+    df2 = _ablation_runs(tmp2, {0: 0.80, 1: 0.84, 2: 0.82}, {0: 0.82, 1: 0.80, 2: 0.83})
+    assert results.ablation_table(df2)["veredicto"].iloc[0] == "sin diferencia clara"
+    out = tmp2 / "out"
+    results.write_report(df2, out)
+    assert "sin diferencia clara" in (out / "resultados.md").read_text(encoding="utf-8")
+    df3 = _ablation_runs(tmp_path / "y", {0: 0.80, 1: 0.82, 2: 0.84}, {0: 0.9, 1: 0.92, 2: 0.94})
+    assert results.ablation_table(df3)["veredicto"].iloc[0] == "mejora"
+
+
+def test_ablation_uses_same_variant_and_common_seeds(tmp_path: Path) -> None:
+    # ninguna en cap_lat (s0-s2) y en cap (mejor); ablación solo en cap_lat y solo s0, s1.
+    df = _ablation_runs(tmp_path, {0: 0.80, 1: 0.82, 2: 0.99}, {0: 0.70, 1: 0.72}, ref_variant_other=True)
+    tab = results.ablation_table(df)
+    assert len(tab) == 1 and tab["variant"].iloc[0] == "cap_lat"
+    assert tab["n_comunes"].iloc[0] == 2
+    assert tab["delta_val"].iloc[0] == pytest.approx(-0.10)  # s2 (0,99) no entra
+
+
+def test_duplicate_seed_reports(tmp_path: Path) -> None:
+    for seed in range(3):
+        make_report(tmp_path / f"s{seed}", "rf", seed, 0.80 + 0.01 * seed, 0.8, name="report_rf.json")
+    make_report(tmp_path / "zcopia", "rf", 0, 0.50, 0.5, name="report_rf.json")  # misma semilla 0, path mayor
+    df = results.load_reports(tmp_path)
+    summary = results.summary_table(df)
+    assert summary["n_seeds"].iloc[0] == 3 and summary["n_informes"].iloc[0] == 3
+    # Gana el de path mayor (zcopia): media de 0,50, 0,81 y 0,82.
+    assert summary["val_ssp_macro_f1_mean"].iloc[0] == pytest.approx((0.50 + 0.81 + 0.82) / 3)
+    out = tmp_path / "out"
+    results.write_report(df, out)
+    md = (out / "resultados.md").read_text(encoding="utf-8")
+    assert "Avisos sobre los datos" in md and "semilla 0" in md
+
+
+def test_unseeded_reports_not_counted_as_seeds(tmp_path: Path) -> None:
+    make_report(tmp_path / "a", "rf", None, 0.8, 0.8, name="report_rf.json")
+    make_report(tmp_path / "b", "rf", None, 0.9, 0.9, name="report_rf.json")
+    summary = results.summary_table(results.load_reports(tmp_path))
+    assert summary["n_seeds"].iloc[0] == 0 and summary["n_informes"].iloc[0] == 1
+    assert np.isnan(summary["val_ssp_macro_f1_std"].iloc[0])
+    # Con semilla y sin semilla en el mismo grupo: se ignoran los de sin semilla.
+    make_report(tmp_path / "c", "rf", 0, 0.7, 0.7, name="report_rf.json")
+    df = results.load_reports(tmp_path)
+    assert results.summary_table(df)["val_ssp_macro_f1_mean"].iloc[0] == pytest.approx(0.7)
+    assert any("sin semilla" in n for n in results.dedupe_reports(df)[1])
+
+
+def test_common_mean_stops_at_shortest_history() -> None:
+    hists = [[{"epoch": e, "train_loss": 1.0} for e in range(1, n + 1)] for n in (4, 6, 9)]
+    x, mean = results.common_mean(hists, "train_loss")
+    assert list(x) == [1, 2, 3, 4] and len(mean) == 4
+    assert results.common_mean(hists, "val_loss") is None  # serie ausente (informes antiguos)
+
+
+def test_learning_curves_different_lengths_and_old_reports(tmp_path: Path) -> None:
+    import warnings
+
+    for seed in range(3):
+        make_report(tmp_path / f"s{seed}", "residual_mlp", seed, 0.8, 0.8, epochs=4 + 2 * seed, name="report_m.json")
+    make_report(tmp_path / "viejo", "cnn1d", 0, 0.8, 0.8, val_loss=False, name="report_c.json")
+    df = results.load_reports(tmp_path)
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        assert results.plot_learning_curves(df, tmp_path / "c.png")
+    assert (tmp_path / "c.png").stat().st_size > 0
+    assert "parada temprana" in results.CURVES_FOOT
