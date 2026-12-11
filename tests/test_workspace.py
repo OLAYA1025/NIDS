@@ -76,12 +76,11 @@ def test_env_is_gitignored():
 
 
 def test_team_folders_have_readme():
+    # Comando de arranque que debe documentar cada README: el backend aún no
+    # existe (cómo crear el esqueleto); el frontend ya existe (cómo instalarlo).
     cases = {
         "backend": ("guia-backend.md", "cargo new --name nids-backend ."),
-        "frontend": (
-            "guia-frontend.md",
-            "ng new nids-panel --directory . --routing --style=scss",
-        ),
+        "frontend": ("guia-frontend.md", "npm ci"),
     }
     for folder, (guide, command) in cases.items():
         readme = ROOT / folder / "README.md"
