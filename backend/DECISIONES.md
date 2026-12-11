@@ -71,8 +71,29 @@ Pendiente de que la revise frontend.
 | Parada del backend | Con Ctrl-C corta las conexiones sin esperar a que terminen. | Los canales en directo no terminan nunca. |
 | Crate añadido | `futures-util`. | Construir el canal de avisos. |
 
+## Tarea 6: tráfico y resumen (2026-12-11)
+
+| Tema | Decisión | Motivo |
+|---|---|---|
+| Cuándo se resume | Al guardar cada flujo, en la misma transacción. El diseño hablaba de una tarea periódica. | Los resúmenes siempre cuadran con los flujos y ninguno cuenta dos veces. |
+| Tabla de resúmenes | Una sola, `traffic_summary`, por conversación y con una columna `step` (`minute` u `hour`). El total, los hosts y los destinos se suman al consultarla. El diseño hablaba de una tabla para cada cosa. | No hay cuatro copias que puedan desajustarse. Con 7 días de datos inventados, cada consulta tarda menos de 0,4 s. |
+| Reparto entre minutos | Se redondea lo acumulado, no cada trozo. | Las partes suman justo los bytes del flujo. |
+| Horas imposibles | Un flujo que acaba antes de empezar o dura más de una hora va entero al minuto en que acaba. | nfstream los corta a los 2 minutos: es un dato roto. |
+| Flujos de más de 7 días | No se cargan, y el log dice cuántos. | Es su plazo de retención. Releer un fichero viejo volvería a sumar flujos ya borrados. |
+| Subida y bajada | Sube lo que sale de la red. Entre dos equipos de la red (o dos de fuera), sube lo que envía quien inicia. El total cuenta cada flujo una vez. | En `/traffic/top-hosts` cada equipo ve lo suyo, así que su suma puede superar al total. |
+| Multicast y broadcast | Fuera de todos los resúmenes. | Lo pide el diseño para el total y el gráfico. |
+| Subred | `NIDS_LAN_SUBNET`, por defecto `192.168.50.0/24`. Se aplica al consultar. | Cambiarla reclasifica también lo antiguo. |
+| Rango por defecto | Las últimas 24 horas. Los intervalos que el rango corta van enteros. | El mismo que el panel. |
+| Minutos u horas | Minutos hasta 8 días de rango y horas para más, o si el rango empieza hace más de 30 días. | Los 7 días del panel van por minutos, con margen. |
+| `/traffic/series` | No pagina. Como mucho, 20 000 intervalos. | Los picos dependen de todo el rango. |
+| Picos | Sobre subida más bajada. Un intervalo vacío cuenta como 0. | Es la definición del diseño. |
+| Duración de una conversación | Suma de lo que duran sus flujos. Si hay varios a la vez, puede superar al rango. | El diseño no lo concreta. Por confirmar con frontend. |
+| Alertas nuevas en `/overview` | Todas las que están sin mirar, sea cual sea el rango. | Es el contador que el panel tiene siempre a la vista. |
+| Ataques en `/overview` | Alertas del rango, sin las falsas alarmas. | |
+| Dispositivos activos | IPs de la red que han enviado algo, sin el router (la primera de la subred). | Una IP que solo recibe puede no existir: es lo que deja un escaneo. |
+
 ## Pendiente de decidir
 
 Se pregunta al empezar cada tarea:
 
-- **Tareas 6 y 7:** duplicados en DNS y concesiones, datos más viejos que la retención, totales por dispositivo, tráfico interno, IPv6, picos, dominios, router, historial de IPs, exportación, bases GeoIP y de fabricantes.
+- **Tarea 7:** duplicados en DNS y concesiones, totales por dispositivo, destinos IPv6 locales, dominios, router en el inventario, historial de IPs, exportación, bases GeoIP y de fabricantes.
