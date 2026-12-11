@@ -46,7 +46,7 @@ Las bases de DB-IP son gratuitas con licencia CC BY 4.0: las páginas del panel 
 
 ### Problemas conocidos
 
-Si al compilar sale `found invalid metadata files for crate`, al equipo le ha faltado memoria. Repite con menos compilaciones a la vez: `cargo test -j 3`.
+Si al compilar sale `found invalid metadata files for crate`, repite con menos compilaciones a la vez: `cargo test -j 3`. Nos pasó una vez en Windows y así se arregló; puede ser falta de memoria, pero no está confirmado.
 
 La carpeta `target/` puede ocupar más de 15 GB. `cargo clean` la vacía; la siguiente compilación tardará más.
 
