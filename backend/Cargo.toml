@@ -25,3 +25,10 @@ missing_debug_implementations = "warn"
 # Clippy es el "corrector de estilo" de Rust: `cargo clippy`.
 unwrap_used = "warn"
 expect_used = "warn"
+
+# argon2 es lento a propósito; sin optimizar (modo debug) tardaría segundos en
+# cada login y en cada test. Se compila optimizado también en desarrollo.
+[profile.dev.package.argon2]
+opt-level = 3
+[profile.dev.package.blake2]
+opt-level = 3

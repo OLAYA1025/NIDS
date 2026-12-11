@@ -10,15 +10,18 @@
 //! - `/api/docs`: la documentación navegable de la API.
 
 mod alerts;
+pub mod auth;
 pub mod dto;
 pub mod error;
 mod health;
 
 use std::sync::Arc;
 
-use axum::routing::get;
+use axum::middleware::from_fn_with_state;
+use axum::routing::{get, post};
 use axum::{Json, Router};
 use nids_application::alerts::AlertService;
+use nids_application::auth::AuthService;
 use nids_application::health::HealthQuery;
 use utoipa::OpenApi;
 use utoipa_scalar::{Scalar, Servable};
@@ -31,6 +34,7 @@ use utoipa_scalar::{Scalar, Servable};
 pub struct AppState {
     pub health: Arc<dyn HealthQuery>,
     pub alerts: Arc<AlertService>,
+    pub auth: Arc<AuthService>,
 }
 
 impl std::fmt::Debug for AppState {
@@ -47,11 +51,20 @@ impl std::fmt::Debug for AppState {
         title = "NIDS — API del panel",
         version = "1",
         description = "API del backend del NIDS. Horas en ISO 8601 (UTC, milisegundos). \
-                       Los listados aceptan `from`, `to`, `page` y `page_size`."
+                       Los listados aceptan `from`, `to`, `page` y `page_size`.                        Todas las rutas salvo `/health` y `/auth/login` exigen la                        cookie de sesión `nids_session` (se obtiene con `/auth/login`);                        sin ella responden 401."
     ),
-    paths(health::health, alerts::list, alerts::detail, alerts::flows),
+    paths(
+        health::health,
+        auth::login,
+        auth::logout,
+        auth::me,
+        alerts::list,
+        alerts::detail,
+        alerts::flows,
+    ),
     tags(
         (name = "sistema", description = "Estado del backend"),
+        (name = "sesión", description = "Inicio y cierre de sesión"),
         (name = "alertas", description = "Ataques detectados y sus flujos"),
     )
 )]
@@ -59,15 +72,25 @@ impl std::fmt::Debug for AppState {
 pub struct ApiDoc;
 
 /// Todas las rutas: la API bajo `/api/v1` y la documentación bajo `/api`.
+///
+/// Las rutas protegidas llevan el middleware `require_session` (con
+/// `route_layer`, que solo se aplica a las rutas que existen: una ruta
+/// inventada sigue dando 404 y no 401).
 pub fn router(state: AppState) -> Router {
-    let api = Router::new()
+    let public = Router::new()
         .route("/health", get(health::health))
+        .route("/auth/login", post(auth::login))
+        .route("/auth/logout", post(auth::logout));
+
+    let protected = Router::new()
+        .route("/auth/me", get(auth::me))
         .route("/alerts", get(alerts::list))
         .route("/alerts/{id}", get(alerts::detail))
-        .route("/alerts/{id}/flows", get(alerts::flows));
+        .route("/alerts/{id}/flows", get(alerts::flows))
+        .route_layer(from_fn_with_state(state.clone(), auth::require_session));
 
     Router::new()
-        .nest("/api/v1", api)
+        .nest("/api/v1", public.merge(protected))
         .with_state(state)
         .route(
             "/api/openapi.json",

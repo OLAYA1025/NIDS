@@ -14,7 +14,9 @@ use axum::Router;
 use nids_adapter_files::{JsonlDirectory, SchemaError};
 use nids_adapter_http::{AppState, router};
 use nids_adapter_postgres::PgStore;
+use nids_adapter_security::{Argon2Hasher, RandomTokens};
 use nids_application::alerts::AlertService;
+use nids_application::auth::AuthService;
 use nids_application::health::CheckHealth;
 use nids_application::ingest::IngestFile;
 use nids_application::ports::{Clock, SystemClock};
@@ -55,7 +57,18 @@ impl Components {
                 self.clock.clone(),
             )),
             alerts: Arc::new(AlertService::new(store, self.clock.clone())),
+            auth: Arc::new(self.auth()),
         })
+    }
+
+    /// Casos de uso de la cuenta (también los usa `create-user`).
+    pub fn auth(&self) -> AuthService {
+        AuthService::new(
+            self.store.clone(),
+            Arc::new(Argon2Hasher),
+            Arc::new(RandomTokens),
+            self.clock.clone(),
+        )
     }
 
     /// Un caso de uso de ingesta por fichero del contrato.

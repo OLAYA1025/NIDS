@@ -5,14 +5,19 @@ use std::sync::Arc;
 
 use async_trait::async_trait;
 use axum::body::Body;
-use axum::http::{Request, StatusCode};
+use axum::http::header::{CONTENT_TYPE, COOKIE, SET_COOKIE};
+use axum::http::{HeaderMap, Request, StatusCode};
 use chrono::{DateTime, TimeZone, Utc};
 use http_body_util::BodyExt;
 use nids_application::PortError;
 use nids_application::alerts::{AlertReader, AlertService};
+use nids_application::auth::{
+    AccountStore, AuthService, PasswordHasher, SessionTokens, StoredUser,
+};
 use nids_application::health::HealthQuery;
 use nids_application::ports::Clock;
 use nids_domain::alert::{AlertFilter, AlertRecord, AlertStatus};
+use nids_domain::auth::User;
 use nids_domain::contract::{Alert, AlertRole, AttackLabel, FlowAlert};
 use nids_domain::health::{FileHealth, HealthReport, ServiceStatus};
 use nids_domain::query::{Page, PageRequest};
@@ -42,6 +47,77 @@ struct FixedHealth(HealthReport);
 impl HealthQuery for FixedHealth {
     async fn check(&self) -> HealthReport {
         self.0.clone()
+    }
+}
+
+/// Token de sesión que la cuenta falsa da por bueno.
+const TOKEN: &str = "token-valido";
+const PASSWORD: &str = "contraseña-correcta";
+
+fn admin() -> User {
+    User {
+        id: 1,
+        username: "admin".into(),
+    }
+}
+
+/// Cuenta falsa: un usuario `admin` y una sola sesión válida (`TOKEN`).
+struct FakeAccounts;
+
+#[async_trait]
+impl AccountStore for FakeAccounts {
+    async fn find_user(&self, username: &str) -> Result<Option<StoredUser>, PortError> {
+        Ok((username == "admin").then(|| StoredUser {
+            user: admin(),
+            password_hash: PASSWORD.into(),
+        }))
+    }
+    async fn any_user(&self) -> Result<Option<User>, PortError> {
+        Ok(Some(admin()))
+    }
+    async fn create_user(&self, _: &str, _: &str) -> Result<User, PortError> {
+        Ok(admin())
+    }
+    async fn set_password(&self, _: i64, _: &str) -> Result<(), PortError> {
+        Ok(())
+    }
+    async fn create_session(&self, _: &str, _: i64, _: DateTime<Utc>) -> Result<(), PortError> {
+        Ok(())
+    }
+    async fn session_user(
+        &self,
+        digest: &str,
+        _: DateTime<Utc>,
+    ) -> Result<Option<User>, PortError> {
+        Ok((digest == TOKEN).then(admin))
+    }
+    async fn delete_session(&self, _: &str) -> Result<(), PortError> {
+        Ok(())
+    }
+}
+
+/// Sin huella real: la "huella" es la propia contraseña (solo en tests).
+struct PlainHasher;
+
+#[async_trait]
+impl PasswordHasher for PlainHasher {
+    async fn hash(&self, p: &str) -> Result<String, PortError> {
+        Ok(p.into())
+    }
+    async fn verify(&self, p: &str, h: &str) -> Result<bool, PortError> {
+        Ok(p == h)
+    }
+}
+
+/// Siempre el mismo token, y la huella es el propio token.
+struct FixedTokens;
+
+impl SessionTokens for FixedTokens {
+    fn generate(&self) -> Result<String, PortError> {
+        Ok(TOKEN.into())
+    }
+    fn digest(&self, token: &str) -> String {
+        token.into()
     }
 }
 
@@ -121,18 +197,24 @@ fn app_with(health: HealthReport, reader: Arc<OneAlert>) -> axum::Router {
     router(AppState {
         health: Arc::new(FixedHealth(health)),
         alerts: Arc::new(AlertService::new(reader, Arc::new(FixedClock))),
+        auth: Arc::new(AuthService::new(
+            Arc::new(FakeAccounts),
+            Arc::new(PlainHasher),
+            Arc::new(FixedTokens),
+            Arc::new(FixedClock),
+        )),
     })
 }
 
 /// Hace una petición al router sin abrir ningún puerto de red.
-async fn get_json(app: axum::Router, uri: &str) -> (StatusCode, Value) {
-    let request = Request::get(uri).body(Body::empty()).unwrap_or_default();
+async fn send(app: axum::Router, request: Request<Body>) -> (StatusCode, Value, HeaderMap) {
     // `oneshot` envía una sola petición al router, como si llegara por red.
     let response = match app.oneshot(request).await {
         Ok(r) => r,
         Err(never) => match never {},
     };
     let status = response.status();
+    let headers = response.headers().clone();
     let bytes = response
         .into_body()
         .collect()
@@ -140,6 +222,16 @@ async fn get_json(app: axum::Router, uri: &str) -> (StatusCode, Value) {
         .map(|b| b.to_bytes())
         .unwrap_or_default();
     let body = serde_json::from_slice(&bytes).unwrap_or(Value::Null);
+    (status, body, headers)
+}
+
+/// GET con la cookie de sesión válida.
+async fn get_json(app: axum::Router, uri: &str) -> (StatusCode, Value) {
+    let request = Request::get(uri)
+        .header(COOKIE, format!("nids_session={TOKEN}"))
+        .body(Body::empty())
+        .unwrap_or_default();
+    let (status, body, _) = send(app, request).await;
     (status, body)
 }
 
@@ -252,4 +344,86 @@ async fn openapi_document_lists_the_routes() {
     ] {
         assert!(body["paths"].get(path).is_some(), "falta {path}");
     }
+}
+
+fn app() -> axum::Router {
+    app_with(report(true), Arc::default())
+}
+
+#[tokio::test]
+async fn protected_routes_without_session_are_401_json() {
+    for uri in ["/api/v1/alerts", "/api/v1/auth/me"] {
+        let request = Request::get(uri).body(Body::empty()).unwrap_or_default();
+        let (status, body, _) = send(app(), request).await;
+        assert_eq!(status, StatusCode::UNAUTHORIZED, "{uri}");
+        assert_eq!(body["error"], "hace falta iniciar sesión");
+    }
+    // Con una cookie que no corresponde a ninguna sesión, tampoco.
+    let request = Request::get("/api/v1/alerts")
+        .header(COOKIE, "nids_session=inventado")
+        .body(Body::empty())
+        .unwrap_or_default();
+    assert_eq!(send(app(), request).await.0, StatusCode::UNAUTHORIZED);
+}
+
+#[tokio::test]
+async fn health_and_docs_do_not_need_a_session() {
+    for uri in ["/api/v1/health", "/api/openapi.json", "/api/docs"] {
+        let request = Request::get(uri).body(Body::empty()).unwrap_or_default();
+        assert_eq!(send(app(), request).await.0, StatusCode::OK, "{uri}");
+    }
+}
+
+fn login_request(password: &str) -> Request<Body> {
+    let body = json!({"username": "admin", "password": password}).to_string();
+    Request::post("/api/v1/auth/login")
+        .header(CONTENT_TYPE, "application/json")
+        .body(Body::from(body))
+        .unwrap_or_default()
+}
+
+#[tokio::test]
+async fn login_sets_a_strict_http_only_cookie() {
+    let (status, body, headers) = send(app(), login_request(PASSWORD)).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(body["username"], "admin");
+    let cookie = headers
+        .get(SET_COOKIE)
+        .and_then(|v| v.to_str().ok())
+        .unwrap_or_default();
+    assert!(
+        cookie.starts_with(&format!("nids_session={TOKEN};")),
+        "{cookie}"
+    );
+    assert!(cookie.contains("HttpOnly") && cookie.contains("SameSite=Strict"));
+}
+
+#[tokio::test]
+async fn wrong_password_is_401_without_cookie() {
+    let (status, body, headers) = send(app(), login_request("mala")).await;
+    assert_eq!(status, StatusCode::UNAUTHORIZED);
+    assert_eq!(body["error"], "usuario o contraseña incorrectos");
+    assert!(headers.get(SET_COOKIE).is_none());
+}
+
+#[tokio::test]
+async fn me_returns_the_session_user() {
+    let (status, body) = get_json(app(), "/api/v1/auth/me").await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(body["username"], "admin");
+}
+
+#[tokio::test]
+async fn logout_clears_the_cookie() {
+    let request = Request::post("/api/v1/auth/logout")
+        .header(COOKIE, format!("nids_session={TOKEN}"))
+        .body(Body::empty())
+        .unwrap_or_default();
+    let (status, _, headers) = send(app(), request).await;
+    assert_eq!(status, StatusCode::NO_CONTENT);
+    let cookie = headers
+        .get(SET_COOKIE)
+        .and_then(|v| v.to_str().ok())
+        .unwrap_or_default();
+    assert!(cookie.contains("Max-Age=0"), "{cookie}");
 }

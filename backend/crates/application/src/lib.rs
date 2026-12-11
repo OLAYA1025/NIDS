@@ -8,6 +8,7 @@
 //!   en memoria, sin base de datos.
 
 pub mod alerts;
+pub mod auth;
 pub mod error;
 pub mod health;
 pub mod ingest;

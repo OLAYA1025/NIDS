@@ -45,6 +45,7 @@ macro_rules! text_enum {
 }
 
 pub mod alert;
+pub mod auth;
 pub mod contract;
 pub mod health;
 pub mod ingest;

@@ -6,6 +6,7 @@ use std::path::{Path, PathBuf};
 
 use axum::Router;
 use axum::body::Body;
+use axum::http::header::{CONTENT_TYPE, COOKIE, SET_COOKIE};
 use axum::http::{Request, StatusCode};
 use http_body_util::BodyExt;
 use nids_application::ingest::StepOutcome;
@@ -27,22 +28,63 @@ pub fn example_lines(file: &str) -> Vec<Value> {
         .collect()
 }
 
-/// La aplicación completa sobre una base de datos de test.
+pub const USER: &str = "admin";
+pub const PASSWORD: &str = "contraseña de pruebas";
+
+/// La aplicación completa sobre una base de datos de test, con la cuenta
+/// creada y una sesión iniciada (`cookie`).
 pub struct TestApp {
     pub components: Components,
     pub router: Router,
+    pub cookie: String,
 }
 
 impl TestApp {
-    pub fn new(pool: PgPool) -> Self {
+    pub async fn new(pool: PgPool) -> Self {
         let components = Components::new(pool);
         let router = components.router();
-        Self { components, router }
+        if let Err(e) = components.auth().create_user(USER, PASSWORD).await {
+            panic!("no se pudo crear la cuenta: {e}");
+        }
+        let mut app = Self {
+            components,
+            router,
+            cookie: String::new(),
+        };
+        app.cookie = app
+            .login(PASSWORD)
+            .await
+            .unwrap_or_else(|| panic!("login fallido"));
+        app
+    }
+
+    /// Inicia sesión; devuelve la cookie (`nombre=valor`) si sale bien.
+    pub async fn login(&self, password: &str) -> Option<String> {
+        let body = serde_json::json!({"username": USER, "password": password}).to_string();
+        let request = Request::post("/api/v1/auth/login")
+            .header(CONTENT_TYPE, "application/json")
+            .body(Body::from(body))
+            .unwrap_or_default();
+        let response = match self.router.clone().oneshot(request).await {
+            Ok(r) => r,
+            Err(never) => match never {},
+        };
+        if response.status() != StatusCode::OK {
+            return None;
+        }
+        response
+            .headers()
+            .get(SET_COOKIE)?
+            .to_str()
+            .ok()?
+            .split(';')
+            .next()
+            .map(str::to_owned)
     }
 
     /// Crea la aplicación e ingiere todos los ejemplos del contrato.
     pub async fn with_examples(pool: PgPool) -> Self {
-        let app = Self::new(pool);
+        let app = Self::new(pool).await;
         app.ingest(&examples_dir()).await;
         app
     }
@@ -82,8 +124,30 @@ impl TestApp {
         )
     }
 
+    /// GET con la sesión iniciada.
     pub async fn get(&self, uri: &str) -> (StatusCode, Value) {
+        let request = Request::get(uri)
+            .header(COOKIE, &self.cookie)
+            .body(Body::empty())
+            .unwrap_or_default();
+        self.send(request).await
+    }
+
+    /// GET sin cookie.
+    pub async fn get_anonymous(&self, uri: &str) -> (StatusCode, Value) {
         self.send(Request::get(uri).body(Body::empty()).unwrap_or_default())
             .await
+    }
+
+    /// Petición con cuerpo JSON y la sesión iniciada.
+    pub async fn send_json(&self, method: &str, uri: &str, body: Value) -> (StatusCode, Value) {
+        let request = Request::builder()
+            .method(method)
+            .uri(uri)
+            .header(COOKIE, &self.cookie)
+            .header(CONTENT_TYPE, "application/json")
+            .body(Body::from(body.to_string()))
+            .unwrap_or_default();
+        self.send(request).await
     }
 }

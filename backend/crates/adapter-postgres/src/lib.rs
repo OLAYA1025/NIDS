@@ -6,6 +6,7 @@
 //! adelante con `cargo sqlx prepare`.
 
 mod alerts;
+mod auth;
 mod ingest;
 
 use std::time::Duration;
