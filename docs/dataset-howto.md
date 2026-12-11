@@ -163,16 +163,15 @@ Haz lo mismo para las otras variantes (`artifacts/runs/base/s$N`, `artifacts/run
 uv run python -m nids.results --runs artifacts/runs --out resultados
 ```
 
-`nids.results` busca los `report_*.json` dentro de `--runs` (en todas las subcarpetas) y escribe en `--out`: `resultados.md` (tablas y explicaciones), `resumen.csv` y las figuras (`curvas_aprendizaje.png`, `comparacion_modelos.png` y, si hay ablaciones, `ablacion.png`). Sus opciones `--deploy-variants` (por defecto `cap_lat`) y `--deploy-models` (por defecto `residual_mlp,cnn1d`) fijan los requisitos de despliegue de la regla de elección (ver abajo). Resultados: ver `resultados.md` generado por `nids.results`.
+`nids.results` busca los `report_*.json` dentro de `--runs` (en todas las subcarpetas) y escribe en `--out`: `resultados.md` (tablas y explicaciones), `resumen.csv` y las figuras (`curvas_aprendizaje.png`, `comparacion_modelos.png` y, si hay ablaciones, `ablacion.png`). Sus opciones `--deploy-variants` (por defecto `cap_lat`) y `--deploy-models` (por defecto `residual_mlp,cnn1d`) fijan los requisitos de despliegue de la regla de elección (ver abajo).
 
 Resultados de la fase de rigor (3 semillas por modelo, CIC-IDS2017; media ± desviación; "ssp" = sin superpaquetes):
 - Mejor en general por validación: Random Forest (variante `cap`), val ssp 0,872 ± 0,000, en empate con `base`; test ssp 0,866.
-- Red desplegable elegida (requisitos R7 y R8, después validación): `residual_mlp` `cap_lat`, val ssp 0,861 ± 0,004; test macro-F1 0,988 ± 0,002, test ssp 0,862 ± 0,004.
+- Red desplegable elegida (requisitos de despliegue: tope de paquete, robustez al retraso y coste en CPU; el detector en vivo solo carga redes; ver la regla de elección en docs/dataset-howto.md, después validación): `residual_mlp` `cap_lat`, val ssp 0,861 ± 0,004; test macro-F1 0,988 ± 0,002, test ssp 0,862 ± 0,004.
 - FT-Transformer `cap_lat`: val ssp 0,870 ± 0,012, en empate con `residual_mlp` dentro del ruido; test ssp 0,860 ± 0,004.
-- Retraso fijo de la víctima (prueba E1b): con 100-240 ms, la red `cap_lat` detecta el 99 % del PortScan y el RF `cap_lat` el 42 % (igual con 5 y 10 copias aumentadas); sin aumento, las dos caen al 1 % o menos.
+- Retraso fijo de la víctima (prueba E1b): con 100-240 ms, la red `cap_lat` detecta el 99 % del PortScan y el RF `cap_lat` el 42 % (igual con 5 y 10 copias aumentadas); sin aumento, las dos caen a alrededor del 1 %. La prueba usa el mismo tipo de cambio que el aumento, así que es optimista para los modelos con aumento; la comprobación de verdad fue la grabación sintética y el vivo.
 - Ablaciones (validación ssp, diferencia media por semilla): sin pesos de clase −0,083 (DDoS ssp recall 0 en las 3 semillas); sin residual −0,032; sin dropout −0,012 y sin batchnorm −0,001, las dos sin diferencia clara.
 - Tablas y figuras completas: `python -m nids.results` (salida `resultados.md`).
-
 
 Para ver qué medidas usa cada modelo para decidir, está `nids.explain`, que calcula *gradientes integrados* (para cada flujo, cuánto empuja cada medida la salida del modelo hacia una clase, comparando el flujo con un flujo "neutro"). Por ejemplo, para comparar el modelo sin y con retraso simulado:
 

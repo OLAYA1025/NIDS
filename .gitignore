@@ -37,3 +37,6 @@ graphify-out/obsidian/
 
 # Salida por defecto de nids.explain
 explicacion/
+
+# Salida por defecto de nids.results
+resultados/

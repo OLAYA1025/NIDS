@@ -43,9 +43,9 @@ MODEL_COLORS = {
 VARIANT_COLORS = {"base": "#9aa0a6", "cap": "#5f6b7a", "cap_lat": "#1f2d3d"}
 _EXTRA_COLORS = ["#8e6bbf", "#b08968", "#4d908e", "#777777"]
 CURVE_TRAIN, CURVE_VAL = "#455a64", "#7e57c2"
-# Variantes que cumplen los requisitos de despliegue (R7 del ledger).
+# Variantes que cumplen los requisitos de despliegue (ver la regla de elección en docs/dataset-howto.md).
 DEPLOY_VARIANTS = ["cap_lat"]
-# Redes desplegables (R8): el FT-Transformer es ~93 veces más lento en CPU y no cabe en el presupuesto de vivo.
+# Redes desplegables: el FT-Transformer es ~93 veces más lento en CPU y no cabe en el presupuesto de vivo.
 DEPLOY_MODELS = ["residual_mlp", "cnn1d"]
 COST_TEXT = (
     "El FT-Transformer no es desplegable: en CPU tarda 0,34 ms por flujo frente a 0,004 ms de residual_mlp "
@@ -764,9 +764,9 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--runs", required=True, help="carpeta con los report_*.json (se busca recursivamente)")
     ap.add_argument("--out", required=True, help="carpeta de salida")
     ap.add_argument("--deploy-variants", default=",".join(DEPLOY_VARIANTS),
-                    help="variantes que cumplen los requisitos de despliegue (R7), separadas por comas")
+                    help="variantes que cumplen los requisitos de despliegue (ver la regla de elección en docs/dataset-howto.md), separadas por comas")
     ap.add_argument("--deploy-models", default=",".join(DEPLOY_MODELS),
-                    help="redes desplegables en vivo (R8: coste de inferencia), separadas por comas")
+                    help="redes desplegables en vivo (coste de inferencia; ver la regla de elección en docs/dataset-howto.md), separadas por comas")
     args = ap.parse_args(argv)
     df = load_reports(args.runs)
     if df.empty:

@@ -293,7 +293,7 @@ def test_tie_sentence_in_markdown(tmp_path: Path) -> None:
     results.write_report(results.load_reports(tmp_path), out)
     md = (out / "resultados.md").read_text(encoding="utf-8")
     assert "Empate dentro del ruido entre semillas con rf (variante base)" in md.replace("empate", "Empate")
-    # La red desplegable solo compite en cap_lat y lo explica (R7).
+    # La red desplegable solo compite en cap_lat y lo explica.
     assert "La mejor red desplegable" in md and "100 a 240 ms" in md and "--deploy-variants" in md
 
 
