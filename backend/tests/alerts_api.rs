@@ -294,7 +294,11 @@ async fn the_openapi_document_describes_every_endpoint(pool: PgPool) {
             "/api/v1/auth/logout",
             "/api/v1/auth/me",
             "/api/v1/health",
-            "/api/v1/stream"
+            "/api/v1/overview",
+            "/api/v1/stream",
+            "/api/v1/traffic/series",
+            "/api/v1/traffic/top-conversations",
+            "/api/v1/traffic/top-hosts"
         ]
     );
     // El frontend nombra sus tipos con esto: si cambia, su código deja de compilar.

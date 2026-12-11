@@ -80,7 +80,7 @@ async fn only_alerts_after_the_backlog_are_announced(pool: PgPool) {
     let alerts = example("alerts.jsonl");
     fs::write(dir.path().join("alerts.jsonl"), &alerts[0]).unwrap();
     let events = AlertEvents::default();
-    let app = api::router(pool.clone(), events.clone());
+    let app = api::router(pool.clone(), events.clone(), common::lan());
     let mut stream = open_stream(&app).await;
 
     ingest::spawn_all(&pool, dir.path(), &events);
@@ -112,7 +112,7 @@ async fn changes_reach_every_open_panel(pool: PgPool) {
     let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../contract/v1/examples");
     let alerts = ingest::Ingestor::<ingest::Alerts>::new(pool.clone(), &dir);
     alerts.ingest_new().await.unwrap();
-    let app = api::router(pool.clone(), AlertEvents::default());
+    let app = api::router(pool.clone(), AlertEvents::default(), common::lan());
     let (mut first, mut second) = (open_stream(&app).await, open_stream(&app).await);
 
     let path = format!("/api/v1/alerts/{DDOS}");

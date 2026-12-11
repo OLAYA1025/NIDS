@@ -1,0 +1,63 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT ip AS \"ip!: IpAddr\",\n                  sum(up_bytes)::bigint AS \"up_bytes!\", sum(down_bytes)::bigint AS \"down_bytes!\",\n                  sum(up_bytes + down_bytes)::bigint AS \"total_bytes!\",\n                  sum(up_packets)::bigint AS \"up_packets!\",\n                  sum(down_packets)::bigint AS \"down_packets!\"\n           FROM traffic_summary CROSS JOIN LATERAL (VALUES\n               (src_ip, src2dst_bytes, dst2src_bytes, src2dst_packets, dst2src_packets),\n               (dst_ip, dst2src_bytes, src2dst_bytes, dst2src_packets, src2dst_packets)\n           ) AS side(ip, up_bytes, down_bytes, up_packets, down_packets)\n           WHERE step = $1 AND ts >= $2 AND ts < $3 AND ip <<= $4\n           GROUP BY ip\n           ORDER BY sum(up_bytes + down_bytes) DESC, ip\n           LIMIT $5 OFFSET $6",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "ip!: IpAddr",
+        "type_info": "Inet",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 1,
+        "name": "up_bytes!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 2,
+        "name": "down_bytes!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 3,
+        "name": "total_bytes!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 4,
+        "name": "up_packets!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 5,
+        "name": "down_packets!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Text",
+        "Timestamptz",
+        "Timestamptz",
+        "Inet",
+        "Int8",
+        "Int8"
+      ]
+    },
+    "nullable": [
+      null,
+      null,
+      null,
+      null,
+      null,
+      null
+    ]
+  },
+  "hash": "79e5cda00f8634aa368f0bc5e5a0bd4e6a17acd81c355936f2dc671653c76302"
+}

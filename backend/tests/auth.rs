@@ -15,7 +15,7 @@ async fn app_with_account(pool: &PgPool) -> Router {
     auth::create_user(pool, "ana", PASSWORD, false)
         .await
         .unwrap();
-    api::router(pool.clone(), AlertEvents::default())
+    api::router(pool.clone(), AlertEvents::default(), common::lan())
 }
 
 async fn login(app: &Router, username: &str, password: &str) -> Reply {
@@ -49,6 +49,10 @@ async fn everything_but_login_health_and_docs_needs_a_session(pool: PgPool) {
         ("PATCH", format!("/alerts/{id}")),
         ("POST", format!("/alerts/{id}/notes")),
         ("GET", "/stream".into()),
+        ("GET", "/overview".into()),
+        ("GET", "/traffic/series".into()),
+        ("GET", "/traffic/top-hosts".into()),
+        ("GET", "/traffic/top-conversations".into()),
         ("GET", "/auth/me".into()),
         ("POST", "/auth/logout".into()),
     ] {
@@ -115,7 +119,12 @@ async fn wrong_credentials_all_look_the_same(pool: PgPool) {
 
 #[sqlx::test]
 async fn nobody_gets_in_before_the_account_exists(pool: PgPool) {
-    let reply = login(&api::router(pool, AlertEvents::default()), "", "").await;
+    let reply = login(
+        &api::router(pool, AlertEvents::default(), common::lan()),
+        "",
+        "",
+    )
+    .await;
     assert_eq!(reply.status, StatusCode::UNAUTHORIZED);
 }
 

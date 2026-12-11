@@ -4,19 +4,25 @@ use std::fmt;
 use std::net::SocketAddr;
 use std::path::PathBuf;
 
+use sqlx::types::ipnet::IpNet;
+
 const DEFAULT_BIND: &str = "127.0.0.1:8080";
+const DEFAULT_LAN_SUBNET: &str = "192.168.50.0/24";
 
 #[derive(Clone, PartialEq)]
 pub struct Config {
     pub database_url: String,
     pub data_dir: PathBuf,
     pub bind: SocketAddr,
+    /// Las IPs de aquí son equipos de la red; las demás, de fuera.
+    pub lan: IpNet,
 }
 
 #[derive(Debug, PartialEq)]
 pub enum ConfigError {
     Missing(&'static str),
     InvalidBind(String),
+    InvalidSubnet(String),
 }
 
 impl Config {
@@ -31,10 +37,15 @@ impl Config {
         let required = |name| get(name).ok_or(ConfigError::Missing(name));
 
         let bind = get("NIDS_BIND").unwrap_or_else(|| DEFAULT_BIND.into());
+        let lan = get("NIDS_LAN_SUBNET").unwrap_or_else(|| DEFAULT_LAN_SUBNET.into());
         Ok(Self {
             database_url: required("DATABASE_URL")?,
             data_dir: required("NIDS_DATA_DIR")?.into(),
             bind: bind.parse().map_err(|_| ConfigError::InvalidBind(bind))?,
+            lan: match lan.parse::<IpNet>() {
+                Ok(lan) => lan.trunc(),
+                Err(_) => return Err(ConfigError::InvalidSubnet(lan)),
+            },
         })
     }
 }
@@ -46,6 +57,7 @@ impl fmt::Debug for Config {
             .field("database_url", &"<oculta>")
             .field("data_dir", &self.data_dir)
             .field("bind", &self.bind)
+            .field("lan", &self.lan)
             .finish()
     }
 }
@@ -60,6 +72,10 @@ impl fmt::Display for ConfigError {
                     "NIDS_BIND no es una dirección con puerto válida: {value}"
                 )
             }
+            Self::InvalidSubnet(value) => write!(
+                f,
+                "NIDS_LAN_SUBNET no es una subred válida (ejemplo: 192.168.50.0/24): {value}"
+            ),
         }
     }
 }
@@ -98,6 +114,15 @@ mod tests {
     fn invalid_bind_is_rejected() {
         let error = load(&[URL, DIR, ("NIDS_BIND", "8080")]).err();
         assert_eq!(error, Some(ConfigError::InvalidBind("8080".into())));
+    }
+
+    #[test]
+    fn the_lan_subnet_is_checked() {
+        let lan = |value| load(&[URL, DIR, ("NIDS_LAN_SUBNET", value)]).map(|c| c.lan.to_string());
+        assert_eq!(lan(""), Ok("192.168.50.0/24".into()));
+        assert_eq!(lan("10.0.7.1/16"), Ok("10.0.0.0/16".into()));
+        let error = ConfigError::InvalidSubnet("10.0.0.0".into());
+        assert_eq!(lan("10.0.0.0"), Err(error));
     }
 
     #[test]

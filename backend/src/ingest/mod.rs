@@ -6,6 +6,7 @@
 
 mod alerts;
 mod reader;
+mod traffic;
 
 use std::fmt;
 use std::marker::PhantomData;
@@ -13,7 +14,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
 
-use chrono::{DateTime, Utc};
+use chrono::{DateTime, TimeDelta, Utc};
 use jsonschema::Validator;
 use serde::de::DeserializeOwned;
 use serde_json::Value;
@@ -24,6 +25,7 @@ use uuid::Uuid;
 use crate::events::{AlertChange, AlertEvents};
 pub use alerts::{Alerts, FlowAlerts};
 use reader::{Batch, Cursor};
+pub use traffic::Traffic;
 
 const POLL_INTERVAL: Duration = Duration::from_secs(1);
 
@@ -32,6 +34,8 @@ pub trait ContractFile: Send + Sync + 'static {
     const NAME: &'static str;
     /// JSON Schema de una línea (`contract/v1/`).
     const SCHEMA: &'static str;
+    /// Las líneas más viejas que esto no se guardan.
+    const MAX_AGE: Option<TimeDelta> = None;
     type Line: DeserializeOwned + Send + Sync + 'static;
 
     /// La hora del dato.
@@ -48,6 +52,7 @@ pub trait ContractFile: Send + Sync + 'static {
 /// Arranca una tarea por fichero. Duran lo que dure el programa.
 pub fn spawn_all(pool: &PgPool, data_dir: &Path, events: &AlertEvents) {
     tokio::spawn(Ingestor::<Alerts>::new(pool.clone(), data_dir).run(events.clone()));
+    tokio::spawn(Ingestor::<Traffic>::new(pool.clone(), data_dir).run(events.clone()));
     tokio::spawn(Ingestor::<FlowAlerts>::new(pool.clone(), data_dir).run(events.clone()));
 }
 
@@ -55,6 +60,8 @@ pub fn spawn_all(pool: &PgPool, data_dir: &Path, events: &AlertEvents) {
 pub struct Ingested {
     /// Líneas válidas, también las que ya estaban guardadas.
     pub lines: usize,
+    /// Líneas válidas que no se guardan por ser más viejas que `MAX_AGE`.
+    pub expired: usize,
     pub new_alerts: Vec<Uuid>,
 }
 
@@ -91,10 +98,21 @@ impl<F: ContractFile> Ingestor<F> {
         loop {
             ticks.tick().await;
             match self.ingest_new().await {
-                Ok(Ingested { lines, new_alerts }) => {
+                Ok(Ingested {
+                    lines,
+                    expired,
+                    new_alerts,
+                }) => {
                     last_error = None;
                     if lines > 0 {
                         tracing::info!(file = F::NAME, lines, "líneas leídas");
+                    }
+                    if expired > 0 {
+                        tracing::warn!(
+                            file = F::NAME,
+                            expired,
+                            "líneas demasiado viejas, se saltan"
+                        );
                     }
                     if caught_up && !new_alerts.is_empty() {
                         tokio::spawn(announce(self.pool.clone(), events.clone(), new_alerts));
@@ -118,6 +136,7 @@ impl<F: ContractFile> Ingestor<F> {
         let mut total = Ingested::default();
         while let Some(batch) = self.ingest_batch().await? {
             total.lines += batch.lines;
+            total.expired += batch.expired;
             total.new_alerts.extend(batch.new_alerts);
         }
         Ok(total)
@@ -136,7 +155,7 @@ impl<F: ContractFile> Ingestor<F> {
                 (batch, lines)
             }))
         });
-        let Some((batch, lines)) = read.await.expect("la lectura no entra en pánico")? else {
+        let Some((batch, mut lines)) = read.await.expect("la lectura no entra en pánico")? else {
             return Ok(None);
         };
         if batch.restarted {
@@ -146,17 +165,24 @@ impl<F: ContractFile> Ingestor<F> {
             );
         }
 
+        let valid = lines.len();
+        let newest = lines.iter().map(F::ts).max();
+        if let Some(max_age) = F::MAX_AGE {
+            let oldest = Utc::now() - max_age;
+            lines.retain(|line| F::ts(line) >= oldest);
+        }
+
         let mut transaction = self.pool.begin().await?;
         let new_alerts = if lines.is_empty() {
             Vec::new()
         } else {
             F::insert(&mut transaction, &lines).await?
         };
-        let newest = lines.iter().map(F::ts).max();
         save_cursor(&mut transaction, F::NAME, &batch, newest).await?;
         transaction.commit().await?;
         Ok(Some(Ingested {
-            lines: lines.len(),
+            lines: valid,
+            expired: valid - lines.len(),
             new_alerts,
         }))
     }
@@ -200,6 +226,11 @@ async fn announce(pool: PgPool, events: AlertEvents, alerts: Vec<Uuid>) {
     for id in alerts {
         events.send(AlertChange::Created(id));
     }
+}
+
+/// Una columna para `unnest`, que inserta muchas filas en una sola consulta.
+fn column<L, T>(lines: &[L], get: impl Fn(&L) -> T) -> Vec<T> {
+    lines.iter().map(get).collect()
 }
 
 async fn save_cursor(

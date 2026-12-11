@@ -85,7 +85,7 @@ async fn serve(config: Config, pool: PgPool) -> Result<(), Box<dyn Error>> {
     // Al parar no se espera a que acaben las conexiones: los canales de avisos no
     // terminan nunca. Cortar es seguro, porque todo se guarda en transacciones.
     tokio::select! {
-        result = axum::serve(listener, api::router(pool, events)) => Ok(result?),
+        result = axum::serve(listener, api::router(pool, events, config.lan)) => Ok(result?),
         _ = tokio::signal::ctrl_c() => Ok(()),
     }
 }

@@ -1,0 +1,31 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT count(*) FILTER (WHERE status = 'nueva') AS \"new!\",\n                  count(*) FILTER (WHERE status <> 'falsa_alarma' AND ts >= $1 AND ts < $2) AS \"attacks!\"\n           FROM alert",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "new!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 1,
+        "name": "attacks!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Timestamptz",
+        "Timestamptz"
+      ]
+    },
+    "nullable": [
+      null,
+      null
+    ]
+  },
+  "hash": "790d3c737471eb1fa502ff75f41d0bbe56dfc6cc3f567f393e2b244c3e22931d"
+}

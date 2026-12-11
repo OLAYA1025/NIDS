@@ -1,0 +1,25 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT count(DISTINCT (src_ip, dst_ip)) AS \"total!\" FROM traffic_summary\n           WHERE step = $1 AND ts >= $2 AND ts < $3",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "total!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Text",
+        "Timestamptz",
+        "Timestamptz"
+      ]
+    },
+    "nullable": [
+      null
+    ]
+  },
+  "hash": "a951c3cbf0006417209d4846d1dedf7e4eb19975d4f055bb28471c10e139ab1f"
+}

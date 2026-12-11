@@ -22,7 +22,10 @@ async fn app(pool: &PgPool) -> (Router, AlertEvents) {
     alerts.ingest_new().await.unwrap();
     common::sign_in(pool).await;
     let events = AlertEvents::default();
-    (api::router(pool.clone(), events.clone()), events)
+    (
+        api::router(pool.clone(), events.clone(), common::lan()),
+        events,
+    )
 }
 
 async fn patch(app: &Router, id: &str, body: Value) -> Reply {

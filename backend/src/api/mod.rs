@@ -7,6 +7,7 @@ mod health;
 mod params;
 mod stream;
 mod time;
+mod traffic;
 mod triage;
 
 use std::sync::Arc;
@@ -14,6 +15,7 @@ use std::sync::Arc;
 use axum::extract::FromRef;
 use axum::{Router, middleware};
 use sqlx::PgPool;
+use sqlx::types::ipnet::IpNet;
 use tokio::sync::Mutex;
 use utoipa::openapi::security::{ApiKey, ApiKeyValue, SecurityRequirement, SecurityScheme};
 use utoipa::openapi::{Components, Content, OpenApi as Document, Ref, ResponseBuilder};
@@ -37,13 +39,15 @@ struct ApiDoc;
 struct AppState {
     pool: PgPool,
     events: AlertEvents,
+    lan: IpNet,
     throttle: Arc<Mutex<LoginThrottle>>,
 }
 
-pub fn router(pool: PgPool, events: AlertEvents) -> Router {
+pub fn router(pool: PgPool, events: AlertEvents, lan: IpNet) -> Router {
     let state = AppState {
         pool,
         events,
+        lan,
         throttle: Arc::default(),
     };
     // `routes!` registra la ruta y la documenta a la vez: no pueden desajustarse.
@@ -61,6 +65,10 @@ pub fn router(pool: PgPool, events: AlertEvents) -> Router {
         .routes(routes!(triage::add_note))
         .routes(routes!(triage::history))
         .routes(routes!(stream::stream))
+        .routes(routes!(traffic::overview))
+        .routes(routes!(traffic::series))
+        .routes(routes!(traffic::top_hosts))
+        .routes(routes!(traffic::top_conversations))
         .route_layer(middleware::from_fn_with_state(
             state.clone(),
             auth::require_session,

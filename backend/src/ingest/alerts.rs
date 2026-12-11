@@ -7,7 +7,7 @@ use serde::Deserialize;
 use sqlx::PgConnection;
 use uuid::Uuid;
 
-use super::ContractFile;
+use super::{ContractFile, column};
 
 pub struct Alerts;
 
@@ -99,9 +99,6 @@ impl ContractFile for FlowAlerts {
         lines: &[FlowAlertLine],
     ) -> sqlx::Result<Vec<Uuid>> {
         // Un ataque trae miles de flujos: van todos en una sola consulta.
-        fn column<T>(lines: &[FlowAlertLine], get: impl Fn(&FlowAlertLine) -> T) -> Vec<T> {
-            lines.iter().map(get).collect()
-        }
         sqlx::query!(
             "INSERT INTO flow_alert (flow_id, ts, src_ip, src_port, dst_ip, dst_port,
                                      protocol, label, confidence, alert_id)

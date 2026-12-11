@@ -8,7 +8,12 @@ use nids_backend::api;
 use nids_backend::events::AlertEvents;
 use serde_json::Value;
 use sqlx::PgPool;
+use sqlx::types::ipnet::IpNet;
 use tower::ServiceExt;
+
+pub fn lan() -> IpNet {
+    "192.168.50.0/24".parse().unwrap()
+}
 
 pub struct Reply {
     pub status: StatusCode,
@@ -52,7 +57,7 @@ pub async fn send(
 /// Pide `path` sin sesión.
 pub async fn get_anonymous(pool: &PgPool, path: &str) -> (StatusCode, Value) {
     let reply = send(
-        &api::router(pool.clone(), AlertEvents::default()),
+        &api::router(pool.clone(), AlertEvents::default(), lan()),
         "GET",
         path,
         None,
@@ -82,7 +87,7 @@ pub async fn get(pool: &PgPool, path: &str) -> (StatusCode, Value) {
     sign_in(pool).await;
     let cookie = Some(COOKIE);
     let reply = send(
-        &api::router(pool.clone(), AlertEvents::default()),
+        &api::router(pool.clone(), AlertEvents::default(), lan()),
         "GET",
         path,
         cookie,

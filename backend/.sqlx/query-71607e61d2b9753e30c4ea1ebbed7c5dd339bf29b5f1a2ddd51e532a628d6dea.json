@@ -1,0 +1,79 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT src_ip AS \"src_ip: IpAddr\", dst_ip AS \"dst_ip: IpAddr\",\n                  sum(src2dst_bytes)::bigint AS \"src2dst_bytes!\",\n                  sum(dst2src_bytes)::bigint AS \"dst2src_bytes!\",\n                  sum(src2dst_bytes + dst2src_bytes)::bigint AS \"total_bytes!\",\n                  sum(flows)::bigint AS \"flows!\", sum(duration_ms)::bigint AS \"duration_ms!\"\n           FROM traffic_summary\n           WHERE step = $1 AND ts >= $2 AND ts < $3\n           GROUP BY src_ip, dst_ip\n           ORDER BY sum(src2dst_bytes + dst2src_bytes) DESC, src_ip, dst_ip\n           LIMIT $4 OFFSET $5",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "src_ip: IpAddr",
+        "type_info": "Inet",
+        "origin": {
+          "Table": {
+            "table": "traffic_summary",
+            "name": "src_ip"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "dst_ip: IpAddr",
+        "type_info": "Inet",
+        "origin": {
+          "Table": {
+            "table": "traffic_summary",
+            "name": "dst_ip"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "src2dst_bytes!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 3,
+        "name": "dst2src_bytes!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 4,
+        "name": "total_bytes!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 5,
+        "name": "flows!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 6,
+        "name": "duration_ms!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Text",
+        "Timestamptz",
+        "Timestamptz",
+        "Int8",
+        "Int8"
+      ]
+    },
+    "nullable": [
+      false,
+      false,
+      null,
+      null,
+      null,
+      null,
+      null
+    ]
+  },
+  "hash": "71607e61d2b9753e30c4ea1ebbed7c5dd339bf29b5f1a2ddd51e532a628d6dea"
+}
