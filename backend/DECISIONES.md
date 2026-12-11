@@ -111,8 +111,21 @@ Pendiente de que la revise frontend.
 | Limpieza | Al arrancar y cada 24 horas. Si falla, se reintenta a los 10 minutos. | |
 | Migración `0007` | Vacía el tráfico y lo vuelve a leer del fichero. | Lo ya resumido no tenía las MACs. |
 
+## Tarea 7b: destinos, fabricantes y exportación (2026-12-11)
+
+| Tema | Decisión | Motivo |
+|---|---|---|
+| Bases de países, ASN y fabricantes | No se descargan ni se versionan. Si falta una o está rota, se avisa en el log y sus datos salen a `null`. | Nadie ha autorizado la descarga, y el panel debe funcionar sin ellas. |
+| Tabla `ip_info` | No existe, aunque el diseño la cita. El país y el ASN se buscan al consultar. | Buscar en la base local es inmediato, y cambiar de base corrige también lo antiguo. |
+| Destino externo | Una IP fuera de la subred que no sea privada, local, multicast ni broadcast, en IPv4 o IPv6. | Las demás no están en Internet. |
+| Orden | Países y ASN por bytes, dominios por número de consultas. Lo desconocido va junto en un grupo. | |
+| Nombre del país | En español si la base lo trae; si no, en inglés. | |
+| Dispositivos por dominio | Por MAC, o por IP si no está en el inventario. | Un equipo que cambia de IP cuenta una vez. |
+| Lista de fabricantes | Se admiten `oui.csv` y `oui.txt` del IEEE, y `manuf` de Wireshark. Gana el prefijo más largo. Una MAC inventada no tiene fabricante. | Son los que cita el diseño. |
+| Exportación | Una alerta por línea, de la más antigua a la más nueva: lo de `/alerts/{id}` más `related_flows` y `events`. Solo las revisadas y las falsas alarmas. Sin fechas, todas. | Son etiquetas para reentrenar el modelo. |
+| Privacidad de la exportación | Lleva las notas y el nombre de usuario. | Se descarga en el navegador y no se envía a ningún sitio. |
+| Crate añadido | `maxminddb`. | Leer las bases `.mmdb`. |
+
 ## Pendiente de decidir
 
-Se pregunta al empezar cada tarea:
-
-- **Tarea 7b:** dominios de toda la red, destinos IPv6 locales, exportación, bases GeoIP y de fabricantes.
+- **Descarga de las bases:** falta que la persona la autorice o la haga.

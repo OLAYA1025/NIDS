@@ -30,7 +30,25 @@ cargo run --manifest-path backend/Cargo.toml -- create-user --username ana
 
 Para cambiar la contraseña, el mismo comando con `--reset`. También cierra las sesiones abiertas.
 
+### Países, redes y fabricantes (opcional)
+
+Sin estos ficheros, el panel muestra "desconocido" y todo lo demás funciona. No se versionan: guárdalos en `data/raw/`, que git ignora, y pon su ruta en `.env`. Se leen al arrancar.
+
+| Variable | Fichero | Dónde |
+|---|---|---|
+| `NIDS_GEOIP_COUNTRY` | Países, en formato MMDB (unos 8 MB) | [DB-IP Country Lite](https://db-ip.com/db/download/ip-to-country-lite) |
+| `NIDS_GEOIP_ASN` | Redes (ASN), en formato MMDB (unos 9 MB) | [DB-IP ASN Lite](https://db-ip.com/db/download/ip-to-asn-lite) |
+| `NIDS_OUI_FILE` | Fabricantes (unos 4 MB) | [`oui.csv` del IEEE](https://standards-oui.ieee.org/oui/oui.csv) o [`manuf` de Wireshark](https://www.wireshark.org/download/automated/data/manuf) |
+
+Si un fichero `.mmdb` viene comprimido (`.gz`), hay que descomprimirlo. También valen las bases GeoLite2 de MaxMind.
+
+Las bases de DB-IP son gratuitas con licencia CC BY 4.0: las páginas del panel que muestren países o redes deben llevar un enlace a [DB-IP.com](https://db-ip.com).
+
 ### Problemas conocidos
+
+Si al compilar sale `found invalid metadata files for crate`, al equipo le ha faltado memoria. Repite con menos compilaciones a la vez: `cargo test -j 3`.
+
+La carpeta `target/` puede ocupar más de 15 GB. `cargo clean` la vacía; la siguiente compilación tardará más.
 
 En Windows, si Docker dice que el puerto 5432 no está disponible, mira si el sistema lo tiene reservado con `netsh interface ipv4 show excludedportrange protocol=tcp`.
 
