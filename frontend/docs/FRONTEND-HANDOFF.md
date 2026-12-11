@@ -16,11 +16,12 @@ V3 es una entrega de interfaz frontend. Todas las páginas están conectadas al 
 
 | Ruta | Componente | Responsabilidad |
 |---|---|---|
-| `/overview` | `features/overview/overview.ts` | KPIs, actividad, distribución y alertas recientes |
+| `/overview` | `features/overview/overview.ts` | KPIs, actividad con las alertas marcadas, distribución, equipos con más tráfico y alertas recientes |
 | `/alerts` | `features/alerts/alerts.ts` | Listado, filtros, detalle, estado, notas, historial y exportación JSONL |
-| `/traffic` | `features/traffic/traffic.ts` | Volumen, paquetes, velocidad y conversaciones principales |
+| `/traffic` | `features/traffic/traffic.ts` | Volumen, paquetes, velocidad, equipos con más tráfico y conversaciones principales |
 | `/destinations` | `features/destinations/destinations.ts` | Países, ASN, dominios y búsqueda local |
 | `/devices` | `features/devices/devices.ts` | Inventario, alertas de cada equipo y búsqueda/filtro local |
+| `/devices/:mac` | `features/device/device.ts` | Un dispositivo: tráfico, conversaciones, dominios, alertas e IPs que ha tenido |
 
 ## De dónde sale cada dato
 
@@ -40,12 +41,7 @@ La maqueta mostraba datos que la API no da:
 
 ## Pendiente
 
-El diseño de la Fase 2 lo pide y la API ya lo da:
-
-- Equipos que más datos mueven, en Resumen y Tráfico (`/traffic/top-hosts`).
-- Alertas como puntos en el gráfico del Resumen.
-- Detalle de un dispositivo: tráfico, conversaciones, dominios y alertas (`/devices/{mac}/*`).
-- Aviso de que no llegan datos (`/health`).
+- `/devices/{mac}/alerts` tarda unos 0,75 s por equipo con 72 alertas y 11 000 flujos de alerta. Por eso Dispositivos enseña primero el inventario y después cuenta las alertas. El arreglo está en la consulta del backend.
 
 ## Contrato funcional que debe respetarse
 

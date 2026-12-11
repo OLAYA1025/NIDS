@@ -12,6 +12,7 @@ Panel web para el proyecto NIDS, construido con Angular standalone y SCSS.
 - Los cambios de estado y las notas se guardan en el backend.
 - El inicio y el cierre de sesión son reales: los hace el backend (`src/app/core/auth.ts`). Sin sesión no se puede ver el panel.
 - Resumen, Tráfico, Destinos externos y Dispositivos muestran el rango elegido arriba (`src/app/core/time-range.ts`) y se actualizan cada minuto (`src/app/core/range-data.ts`). Alertas no lo usa, porque tiene sus propios filtros de fecha.
+- Arriba sale un aviso si el detector lleva más de 10 minutos sin mandar datos o si el backend no puede leer la base de datos.
 - Los países, las redes (ASN) y los fabricantes salen como desconocidos si el backend no tiene sus bases: ver [backend/README.md](../backend/README.md).
 
 ## Requisitos
@@ -28,10 +29,6 @@ npm start
 Abre `http://localhost:4200`.
 
 El backend tiene que estar arrancado en `http://127.0.0.1:8080` y tener una cuenta creada: ver [backend/README.md](../backend/README.md). `proxy.conf.mjs` le manda las peticiones a `/api`, así que la cookie de sesión funciona sin configurar nada más.
-
-## Próximo paso
-
-Lo que pide el diseño y todavía no está: ver «Pendiente» en [docs/FRONTEND-HANDOFF.md](docs/FRONTEND-HANDOFF.md).
 
 ## Documentación del proyecto
 
