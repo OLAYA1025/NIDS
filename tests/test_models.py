@@ -518,3 +518,122 @@ def test_train_model_with_augment_is_reproducible():
     m3 = ResidualMLP(8, N_CLASSES, width=16, n_blocks=1)
     train_model(m3, X, y, X, y, epochs=3, batch_size=64, patience=10, seed=7)
     assert any(not torch.equal(m1.state_dict()[k], m3.state_dict()[k]) for k in m1.state_dict())
+
+
+# --- Dispositivo, optimizador y ablaciones (T2) ----------------------------------
+
+
+def _n_params(model) -> int:
+    return sum(p.numel() for p in model.parameters())
+
+
+def test_train_model_explicit_cpu_matches_default():
+    X, y = _toy(n_features=8)
+    states = []
+    for kwargs in ({}, {"device": "cpu"}):
+        torch.manual_seed(0)
+        model = ResidualMLP(8, N_CLASSES, width=16, n_blocks=2)
+        train_model(model, X, y, X, y, epochs=3, batch_size=64, seed=0, **kwargs)
+        states.append(model.state_dict())
+    for k in states[0]:
+        assert torch.equal(states[0][k], states[1][k])
+
+
+@pytest.mark.skipif(not torch.cuda.is_available(), reason="sin GPU")
+def test_train_model_on_cuda_returns_cpu_model():
+    X, y = _toy(n_features=8)
+    torch.manual_seed(0)
+    model = ResidualMLP(8, N_CLASSES, width=16, n_blocks=1)
+    out = train_model(model, X, y, X, y, epochs=2, batch_size=64, seed=0, device="cuda")
+    assert all(p.device.type == "cpu" for p in model.parameters())
+    assert np.isfinite(out["history"][0]["val_loss"])
+
+
+def test_batchnorm_ablation_removes_two_params_per_feature_per_block():
+    with_bn = ResidualMLP(10, N_CLASSES, width=16, n_blocks=3)
+    without = ResidualMLP(10, N_CLASSES, width=16, n_blocks=3, batchnorm=False)
+    assert _n_params(with_bn) - _n_params(without) == 2 * 16 * 3
+    assert not any(isinstance(m, torch.nn.BatchNorm1d) for m in without.modules())
+
+
+def test_residual_ablation_changes_output_with_same_weights():
+    torch.manual_seed(0)
+    a = ResidualMLP(10, N_CLASSES, width=16, n_blocks=2)
+    b = ResidualMLP(10, N_CLASSES, width=16, n_blocks=2, residual=False)
+    b.load_state_dict(a.state_dict())  # mismas claves: solo cambia el atajo
+    a.eval()
+    b.eval()
+    x = torch.randn(5, 10)
+    with torch.no_grad():
+        assert not torch.allclose(a(x), b(x))
+
+
+def test_ablation_flags_roundtrip_in_artifact(tmp_path):
+    cols = feature_columns()
+    X, y = _toy(n_features=len(cols))
+    torch.manual_seed(0)
+    model = ResidualMLP(len(cols), N_CLASSES, width=16, n_blocks=1, residual=False, batchnorm=False)
+    out = train_model(model, X, y, X, y, epochs=2, batch_size=64, seed=0)
+    path = tmp_path / "abl.pt"
+    save_artifact(str(path), model, out["scaler_mean"], out["scaler_std"], CLASSES, cols, "residual_mlp")
+    art = load_artifact(str(path))
+    assert art.model.init_kwargs["residual"] is False
+    assert art.model.init_kwargs["batchnorm"] is False
+    expected = torch.softmax(model(torch.from_numpy(preprocess(X, out["scaler_mean"], out["scaler_std"]))), 1)
+    np.testing.assert_allclose(art.predict_proba(X), expected.detach().numpy(), rtol=1e-4, atol=1e-5)
+
+
+def test_old_payload_without_ablation_keys_loads(tmp_path):
+    cols = feature_columns()
+    model, out, X = _trained_small_mlp(len(cols))
+    kwargs = dict(model.init_kwargs)
+    kwargs.pop("residual")
+    kwargs.pop("batchnorm")
+    payload = {
+        "format_version": 2,
+        "arch": "residual_mlp",
+        "model_kwargs": kwargs,
+        "state_dict": {k: v.detach().cpu() for k, v in model.state_dict().items()},
+        "scaler_mean": torch.as_tensor(out["scaler_mean"]),
+        "scaler_std": torch.as_tensor(out["scaler_std"]),
+        "classes": list(CLASSES),
+        "feature_columns": list(cols),
+        "use_dst_port": False,
+        "cap_ps": False,
+    }
+    path = tmp_path / "old.pt"
+    torch.save(payload, str(path))
+    art = load_artifact(str(path))
+    assert art.model.init_kwargs["residual"] is True and art.model.init_kwargs["batchnorm"] is True
+    assert art.predict_proba(X).shape == (len(X), N_CLASSES)
+
+
+def test_class_weighted_false_uses_unweighted_cross_entropy(monkeypatch):
+    import torch.nn.functional as F
+
+    X, y = _toy(n_per_class=60, n_features=8)
+    keep = np.concatenate([np.flatnonzero(y == 0)[:60]] + [np.flatnonzero(y == k)[:8] for k in range(1, N_CLASSES)])
+    X, y = X[keep], y[keep]  # clases desbalanceadas: los pesos "balanced" no son 1
+    seen = []
+    real = torch.nn.CrossEntropyLoss
+
+    def spy(*a, **k):
+        seen.append(k.get("weight"))
+        return real(*a, **k)
+
+    monkeypatch.setattr(torch.nn, "CrossEntropyLoss", spy)
+    vals = {}
+    for weighted in (True, False):
+        torch.manual_seed(0)
+        model = ResidualMLP(8, N_CLASSES, width=16, n_blocks=1)
+        # lr=0: los pesos no cambian, así que val_loss es calculable a mano.
+        out = train_model(model, X, y, X, y, epochs=1, lr=0.0, batch_size=32, seed=0, class_weighted=weighted)
+        vals[weighted] = out["history"][0]["val_loss"]
+        Z = preprocess(X, out["scaler_mean"], out["scaler_std"])
+        model.eval()
+        with torch.no_grad():
+            logits = model(torch.from_numpy(Z))
+        if not weighted:
+            np.testing.assert_allclose(vals[False], F.cross_entropy(logits, torch.from_numpy(y)).item(), rtol=1e-5)
+    assert seen[0] is not None and seen[1] is None
+    assert vals[True] != pytest.approx(vals[False])

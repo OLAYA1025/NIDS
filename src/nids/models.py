@@ -191,22 +191,29 @@ def augment_latency(
 
 
 class _ResidualBlock(nn.Module):
-    def __init__(self, width: int, dropout: float):
+    def __init__(self, width: int, dropout: float, residual: bool = True, batchnorm: bool = True):
         super().__init__()
-        self.body = nn.Sequential(
-            nn.Linear(width, width),
-            nn.BatchNorm1d(width),
-            nn.ReLU(),
-            nn.Dropout(dropout),
-        )
+        layers: list[nn.Module] = [nn.Linear(width, width)]
+        if batchnorm:
+            layers.append(nn.BatchNorm1d(width))
+        layers += [nn.ReLU(), nn.Dropout(dropout)]
+        self.body = nn.Sequential(*layers)
+        self.residual = residual
 
     def forward(self, x: torch.Tensor) -> torch.Tensor:
         # Conexión residual (atajo): la salida del bloque se suma a su entrada.
-        return x + self.body(x)
+        # Sin atajo (ablación) el bloque devuelve solo `body(x)`.
+        return x + self.body(x) if self.residual else self.body(x)
 
 
 class ResidualMLP(nn.Module):
-    """Red densa con bloques residuales. Entrada (batch, n_features) → logits."""
+    """Red densa con bloques residuales. Entrada (batch, n_features) → logits.
+
+    `residual` y `batchnorm` sirven para las *ablaciones*: una ablación es
+    quitar una pieza de la red cada vez (aquí el atajo residual o la capa
+    BatchNorm) y ver cuánto empeora el resultado; así se mide qué aporta cada
+    pieza. Por defecto están las dos (la red completa).
+    """
 
     def __init__(
         self,
@@ -215,6 +222,8 @@ class ResidualMLP(nn.Module):
         width: int = 128,
         n_blocks: int = 3,
         dropout: float = 0.2,
+        residual: bool = True,
+        batchnorm: bool = True,
     ):
         super().__init__()
         self.init_kwargs = {
@@ -223,10 +232,12 @@ class ResidualMLP(nn.Module):
             "width": width,
             "n_blocks": n_blocks,
             "dropout": dropout,
+            "residual": residual,
+            "batchnorm": batchnorm,
         }
         self.n_classes = n_classes
         self.input = nn.Linear(n_features, width)
-        self.blocks = nn.Sequential(*[_ResidualBlock(width, dropout) for _ in range(n_blocks)])
+        self.blocks = nn.Sequential(*[_ResidualBlock(width, dropout, residual, batchnorm) for _ in range(n_blocks)])
         self.head = nn.Linear(width, n_classes)
 
     def forward(self, x: torch.Tensor) -> torch.Tensor:
@@ -280,14 +291,17 @@ def class_weights(y: np.ndarray, n_classes: int) -> np.ndarray:
     return np.minimum(w, MAX_CLASS_WEIGHT).astype(np.float32)
 
 
-def _predict_logits(model: nn.Module, Z: np.ndarray) -> torch.Tensor:
+def _predict_logits(model: nn.Module, Z: np.ndarray, device: str = "cpu") -> torch.Tensor:
+    """Logits de `model` sobre `Z`, por lotes. El modelo debe estar en `device`
+    y el resultado queda en `device` (por defecto CPU: es lo que usa el detector
+    en vivo)."""
     model.eval()
     outs = []
     with torch.no_grad():
         for i in range(0, len(Z), PREDICT_BATCH):
-            outs.append(model(torch.from_numpy(Z[i : i + PREDICT_BATCH])))
+            outs.append(model(torch.from_numpy(Z[i : i + PREDICT_BATCH]).to(device)))
     if not outs:
-        return torch.empty(0, model.n_classes)
+        return torch.empty(0, model.n_classes, device=device)
     return torch.cat(outs)
 
 
@@ -303,12 +317,20 @@ def train_model(
     patience: int = 5,
     seed: int = 0,
     augment: Callable[[np.ndarray, np.random.Generator], np.ndarray] | None = None,
+    device: str = "cpu",
+    weight_decay: float = 1e-4,
+    class_weighted: bool = True,
 ) -> dict:
     """Entrena `model` y lo deja con los pesos de la mejor época.
 
     - Preprocesado con `preprocess`; media/desviación calculadas solo con el train.
-    - Optimizador AdamW (Adam con decaimiento de pesos, una regularización).
-    - Pérdida de entropía cruzada con pesos por clase (`class_weights`).
+    - Optimizador AdamW (Adam con decaimiento de pesos, una regularización):
+      tasa de aprendizaje `lr` y decaimiento `weight_decay`.
+    - Pérdida de entropía cruzada con pesos por clase (`class_weights`); con
+      `class_weighted=False` es la entropía cruzada normal, sin pesos (ablación).
+    - `device` ("cpu" o "cuda"): el modelo y cada lote (también en la
+      validación) se mueven a ese dispositivo. Al terminar el modelo vuelve a
+      CPU, que es donde trabajan `Artifact` y `save_artifact`.
     - Parada temprana (early stopping): tras cada época se mide el macro-F1 en
       validación; si no mejora en `patience` épocas seguidas se para, y se
       restauran los pesos de la mejor época.
@@ -328,6 +350,7 @@ def train_model(
     `y_*` son índices de `config.CLASSES`.
     """
     torch.manual_seed(seed)
+    model.to(device)
     n_classes = model.n_classes
     names = np.array(_class_names(n_classes))
 
@@ -347,8 +370,10 @@ def train_model(
         )
 
     loader = None if augment is not None else make_loader(preprocess(X_train, mean, std))
-    loss_fn = nn.CrossEntropyLoss(weight=torch.from_numpy(class_weights(y_train, n_classes)))
-    opt = torch.optim.AdamW(model.parameters(), lr=lr, weight_decay=1e-4)
+    weight = torch.from_numpy(class_weights(y_train, n_classes)).to(device) if class_weighted else None
+    loss_fn = nn.CrossEntropyLoss(weight=weight)
+    y_val_t = torch.from_numpy(y_val).to(device)
+    opt = torch.optim.AdamW(model.parameters(), lr=lr, weight_decay=weight_decay)
 
     best_f1, best_epoch, best_state = -1.0, 0, copy.deepcopy(model.state_dict())
     history: list[dict] = []
@@ -365,6 +390,7 @@ def train_model(
         model.train()
         total, seen = 0.0, 0
         for xb, yb in loader:
+            xb, yb = xb.to(device), yb.to(device)
             if len(xb) < 2:  # BatchNorm no admite lotes de un solo ejemplo
                 continue
             opt.zero_grad()
@@ -374,11 +400,9 @@ def train_model(
             total += loss.item() * len(xb)
             seen += len(xb)
 
-        logits_val = _predict_logits(model, Z_val)
-        pred = logits_val.argmax(dim=1).numpy()
-        val_loss = (
-            loss_fn(logits_val, torch.from_numpy(y_val)).item() if len(y_val) else float("nan")
-        )
+        logits_val = _predict_logits(model, Z_val, device)
+        pred = logits_val.argmax(dim=1).cpu().numpy()
+        val_loss = loss_fn(logits_val, y_val_t).item() if len(y_val) else float("nan")
         val_f1 = evaluate(names[y_val], names[pred], list(names))["macro_f1"]
         history.append({
             "epoch": epoch,
@@ -396,6 +420,7 @@ def train_model(
                 break
 
     model.load_state_dict(best_state)
+    model.to("cpu")
     model.eval()
     return {
         "best_macro_f1": float(best_f1),
