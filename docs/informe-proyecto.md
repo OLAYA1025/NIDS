@@ -1,16 +1,16 @@
 # Detector de intrusiones en red con deep learning: informe técnico
 
-Asignatura de Deep Learning, Universidad Nacional de Colombia, 2026-2. Autores: el equipo del proyecto. Versión del 11 de diciembre de 2026.
+Asignatura de Deep Learning, Universidad Nacional de Colombia, 2026-2. Autores: Daniel Felipe Garzon Acosta, Luis Alejandro Martinez Ramirez, David Villa Alzate, Jeronimo Olaya Saldarriaga, Angel Efrain Pimienta Duran. Versión del 11 de diciembre de 2026.
 
 ## 0. Resumen
 
-Construimos un NIDS que clasifica el tráfico de una red de laboratorio en cinco clases: `Benigno`, `PortScan`, `DoS`, `DDoS` y `FuerzaBruta`. Un PC con Linux hace de punto de acceso Wi-Fi y router, agrupa los paquetes en flujos con nfstream y los clasifica con una red densa residual entrenada con CIC-IDS2017; si muchos flujos sospechosos coinciden, escribe una alerta. Comparamos cuatro modelos con tres semillas cada uno. El Random Forest gana la métrica del dataset por unas 0,01, pero con una víctima que tarda 100 ms solo detecta el 42 % de un escaneo; la red entrenada con retraso simulado, el 99 %. Es el hilo del proyecto: el dataset tiene atajos que su test no revela y el vivo sí. Del lado de seguridad, el laboratorio es aislado y reversible, los ataques van solo contra equipos propios y la agregación convierte miles de flujos en una alerta por ataque.
+Construimos un NIDS que clasifica el tráfico de una red de laboratorio en cinco clases: `Benigno`, `PortScan`, `DoS`, `DDoS` y `FuerzaBruta`. Un PC con Linux hace de punto de acceso Wi-Fi y router, agrupa los paquetes en flujos con nfstream y los clasifica con una red densa residual entrenada con CIC-IDS2017; si muchos flujos sospechosos coinciden, escribe una alerta. Comparamos cuatro modelos con tres semillas cada uno. El Random Forest gana la métrica del dataset por unas 0,01, pero con una víctima que tarda de 100 a 240 ms solo detecta el 42-43 % de un escaneo; la red entrenada con retraso simulado, el 99 %. Es el hilo del proyecto: el dataset tiene atajos que su test no revela y el vivo sí. Del lado de seguridad, el laboratorio es aislado y reversible, los ataques van solo contra equipos propios y la agregación convierte miles de flujos en una alerta por ataque.
 
 | Cifra clave | Valor |
 |---|---|
 | Flujos de CIC-IDS2017 | 1.871.659 (75 % benignos, 0,4 % fuerza bruta) |
-| Macro-F1 de la red desplegada, test sin superpaquetes | 0,862 ± 0,004 (3 semillas) |
-| Escaneo detectado con víctima a 100-240 ms | red 99 %, Random Forest 42 % |
+| Macro-F1 de la receta desplegada, test sin superpaquetes | 0,862 ± 0,004 (media de 3 semillas; la semilla desplegada, 0,863) |
+| Escaneo detectado con víctima a 100-240 ms | red 99 %, Random Forest 42-43 % |
 | Coste en CPU del FT-Transformer | 93 veces el de la red desplegada |
 | Falsas alarmas agregadas con un móvil real | 0 |
 
@@ -63,7 +63,7 @@ flowchart LR
 ```
 
 1. **Laboratorio** (2.1). Todo el tráfico de los equipos conectados pasa por el PC.
-2. **Flujos.** nfstream escucha el puente o lee un **PCAP** (grabación de paquetes) con el mismo código. Un **flujo** son los paquetes de una conversación (mismas IPs, puertos y protocolo, en los dos sentidos). Se cierra tras 15 s sin paquetes o 120 s de duración, así que las alertas llegan entre 15 y 30 s después del ataque.
+2. **Flujos.** nfstream escucha el puente o lee un **PCAP** (grabación de paquetes) con el mismo código. Un **flujo** son los paquetes de una conversación (mismas IPs, puertos y protocolo, en los dos sentidos). Se cierra tras 15 s sin paquetes o a los 120 s de duración, y solo entonces se clasifica: el detector ve cada flujo unos segundos después de que termine.
 3. **Cola acotada.** Si el modelo no da abasto, se descartan flujos y se cuentan, en vez de agotar la memoria.
 4. **Umbral.** Si gana una clase de ataque con probabilidad de 0,8 o más, el flujo es una *alerta de flujo*.
 5. **Agregación** (2.2). Muchos flujos iguales en poco tiempo dan una sola alerta por ataque.
@@ -197,7 +197,22 @@ La **conexión residual** suma la entrada del bloque a su salida: el bloque solo
 
 **FT-Transformer** (Gorishniy y otros, NeurIPS 2021). Convierte cada *feature* en un **token** (un vector de 48 números) y añade un token **CLS**, aprendido, que resume el flujo. Tres bloques de **atención** con 4 cabezas reescriben cada token como mezcla ponderada de todos, con pesos que salen de compararlos entre sí; la clase se predice desde el CLS. Tiene casi los mismos parámetros que la ResidualMLP, a propósito: se comparan arquitecturas, no tamaños.
 
-### 4.1 Las familias del curso
+### 4.1 Por qué estos tres modelos
+
+No son modelos al azar: repiten el diseño de Gorishniy y otros (NeurIPS 2021), el artículo que propuso el FT-Transformer. Allí se comparan, en muchas tablas de datos, árboles de decisión, una red densa con conexiones residuales (casi igual a nuestra ResidualMLP) y el FT-Transformer. Sus conclusiones: la red residual es una base sorprendentemente fuerte, el FT-Transformer suele ganar por poco pero cuesta más, y ningún modelo supera siempre a los árboles. Cada modelo responde una pregunta:
+
+| Modelo | Pregunta que responde |
+|---|---|
+| Random Forest | ¿Basta un modelo clásico? |
+| ResidualMLP | ¿Basta una red densa sencilla? |
+| FT-Transformer | ¿Aporta la atención? |
+| CNN1D | ¿Sirve suponer que las medidas vecinas están relacionadas? (contraste) |
+
+**Qué aporta la atención, en teoría.** Para entender «banco» en «me senté en el banco del parque», un modelo de texto mira «parque». La atención reescribe cada palabra como mezcla de las demás, con pesos que dependen de la frase concreta. En el FT-Transformer cada medida del flujo es una palabra, y para cada flujo decide qué medidas combinar: con dos paquetes, los SYN y los RST; con un flujo largo, los tiempos. Una red densa también mezcla todas las medidas, pero con los mismos pesos para todos los flujos; la atención, con pesos que cambian de un flujo a otro.
+
+**Por qué no seguimos con él.** Empató con la red residual (7.4) y es 93 veces más lento, porque la atención compara cada token con todos los demás (60 × 60 pares por cabeza y bloque). Lo que movió el resultado fue arreglar los datos (5.2), no cambiar de arquitectura; hacerlo más grande lo haría más lento y, con 390 flujos de PortScan para entrenar, más propenso a memorizar. Además, nuestra entrada no aprovecha lo que la atención hace mejor: cada flujo es una fila fija de 59 números sin orden, no una secuencia. Encajaría en la secuencia de paquetes de una conexión o en la de flujos de un equipo a lo largo del tiempo (sección 12).
+
+### 4.2 Las familias del curso
 
 | Familia (sesión) | ¿Probada? | Motivo |
 |---|---|---|
@@ -285,7 +300,7 @@ Recall por clase de la red desplegada (test sin superpaquetes): Benigno 0,995, P
 
 *Figura 5. Curvas de aprendizaje (`cap_lat`); los puntos marcan la época elegida. La ResidualMLP llega arriba en 2 épocas y luego oscila; la CNN es la más ruidosa; el FT-Transformer sube despacio y suave. La pérdida de validación queda bajo la de entrenamiento porque al entrenar hay* dropout *y retraso simulado.*
 
-### 7.2 Robustez con víctima lenta (E1b)
+### 7.2 Robustez con víctima lenta
 
 Se sumó un retraso fijo a la respuesta de todos los flujos del test y se midió qué fracción del PortScan se detecta con confianza de 0,8 o más. Media de 3 semillas:
 
@@ -320,11 +335,11 @@ Sin pesos de clase, la macro-F1 global de validación **sube** (0,995 frente a 0
 
 ### 7.4 El Transformer y su coste
 
-Con la semilla 0 sola, el FT-Transformer parecía mejor (0,871 en validación). Con tres semillas empata con la ResidualMLP: 0,870 ± 0,012 frente a 0,861 ± 0,004 en validación y 0,860 frente a 0,862 en test. Es más inestable y **93 veces más lento** en CPU (0,34 frente a 0,004 ms por flujo), porque la atención compara 60 × 60 pares de tokens por cabeza y bloque. Eso limita el detector a unos 3.000 flujos por segundo, en el límite de un escaneo, así que no se despliega. En estos datos, la atención no mejora claramente a una red densa del mismo tamaño, algo coherente con la literatura sobre datos tabulares.
+Con la semilla 0 sola, el FT-Transformer parecía mejor (0,871 en validación). Con tres semillas empata con la ResidualMLP: 0,870 ± 0,012 frente a 0,861 ± 0,004 en validación y 0,860 frente a 0,862 en test. Es más inestable y **93 veces más lento** en CPU (0,34 frente a 0,0037 ms por flujo), porque la atención compara 60 × 60 pares de tokens por cabeza y bloque. Eso limita el detector a unos 3.000 flujos por segundo, en el límite de un escaneo, así que no se despliega. En estos datos, la atención no mejora claramente a una red densa del mismo tamaño, algo coherente con la literatura sobre datos tabulares.
 
 ### 7.5 Falsas alarmas por flujo
 
-Con cualquier retraso, todos los modelos marcan como ataque el 0,2-0,3 % de los flujos normales. En una muestra del test (semilla 0), la red sin aumento marca el 0,14 %; con aumento, el 0,35 %; el FT-Transformer, el 0,50 %. Son flujos sueltos que la agregación absorbe.
+En la prueba de víctima lenta, los modelos marcan como ataque entre el 0,2 % y el 0,4 % de los flujos normales, con cualquier retraso. En otra muestra del test (semilla 0), que también incluye el modelo sin aumento y el FT-Transformer, la red sin aumento marca el 0,14 %; con aumento, el 0,35 %; el FT-Transformer, el 0,50 %. Son flujos sueltos que la agregación absorbe.
 
 ## 8. Interpretabilidad
 
@@ -364,7 +379,7 @@ Los ataques se lanzaron desde el *namespace* `atk` (2.1). Primero, un escaneo si
 | hping3 (inundación SYN, contraste) | Sale como `PortScan` |
 | Móvil navegando 15 min y grabación de 23 min | 0 alertas agregadas |
 
-### 9.2 Cambio de modelo del 11-12
+### 9.2 Cambio de modelo del 11 de diciembre
 
 Desde el 11 de diciembre se despliega la ResidualMLP `cap_lat` de la semilla 1, la mejor en validación sin superpaquetes (0,8635, en empate con la semilla 2). Frente al modelo de la Fase 1 (misma receta, otro entrenamiento) mejora el test sin superpaquetes (0,863 frente a 0,856) y la precisión de fuerza bruta (0,987 frente a 0,949). Pasa el escaneo sintético por el detector completo con 1.000/1.000 y una alerta en todos los retrasos. **Falta repetir la validación en vivo** con él. El modelo de la Fase 1 queda como respaldo (`best_cap_lat_fase1.pt`).
 
