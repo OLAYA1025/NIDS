@@ -22,7 +22,8 @@
 .connection-card div { display: grid; gap: 3px; }
 .connection-card strong { color: #cbd5e1; font-size: var(--fs-sm); font-weight: 600; }
 .connection-card small { color: var(--text-secondary); font-size: var(--fs-sm); }
-.sidebar-link { min-height: 40px; font-size: var(--fs-md); }
+.sidebar-link { width: 100%; min-height: 40px; background: transparent; font: inherit; font-size: var(--fs-md); font-weight: 500; cursor: pointer; }
+.logout-error { margin: 0 12px 8px; color: #fca5a5; font-size: var(--fs-sm); line-height: 1.5; }
 .sidebar-footer { display: flex; align-items: center; gap: 7px; margin: 20px 8px 0; color: var(--text-secondary); font-size: var(--fs-xs); letter-spacing: .06em; }
 .footer-indicator { width: 5px; height: 5px; border-radius: 50%; background: #3b82f6; }
 .main-area { min-height: 100vh; margin-left: 258px; }

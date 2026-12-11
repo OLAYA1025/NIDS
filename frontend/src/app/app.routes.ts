@@ -1,4 +1,5 @@
 import { Routes } from '@angular/router';
+import { authGuard } from './core/auth';
 import { MainLayout } from './layout/main-layout/main-layout';
 import { Login } from './features/login/login';
 import { Overview } from './features/overview/overview';
@@ -12,6 +13,7 @@ export const routes: Routes = [
   {
     path: '',
     component: MainLayout,
+    canActivate: [authGuard],
     children: [
       { path: '', pathMatch: 'full', redirectTo: 'overview' },
       { path: 'overview', component: Overview, title: 'Resumen | NIDS Monitor' },

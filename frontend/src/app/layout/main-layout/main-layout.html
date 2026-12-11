@@ -36,12 +36,13 @@
     <div class="sidebar-bottom">
       <div class="connection-card">
         <span class="connection-dot"></span>
-        <div><strong>Integración pendiente</strong><small>API del backend</small></div>
+        <div><strong>Integración en curso</strong><small>Datos de ejemplo</small></div>
       </div>
-      <a class="sidebar-link" routerLink="/login" (click)="closeMenu()">
+      @if (logoutFailed()) { <p class="logout-error" role="alert">No se pudo cerrar la sesión. Vuelve a probar.</p> }
+      <button class="sidebar-link" type="button" (click)="logout()">
         <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M10 17l5-5-5-5m5 5H3m9-9h6a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2h-6"/></svg>
         <span>Cerrar sesión</span>
-      </a>
+      </button>
       <div class="sidebar-footer"><span class="footer-indicator"></span> NIDS PANEL <span>·</span> FASE 2 · V3</div>
     </div>
   </aside>
@@ -69,14 +70,14 @@
           <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M18 9a6 6 0 0 0-12 0c0 7-3 7-3 9h18c0-2-3-2-3-9m-8 13h4"/></svg>
           <span class="notification-dot"></span>
         </button>
-        <div class="user-avatar" aria-label="Responsable de seguridad">RS</div>
+        <div class="user-avatar" role="img" [attr.aria-label]="'Sesión de ' + username()" [title]="username() ?? ''">{{ initials() }}</div>
       </div>
     </header>
 
     <section class="content-area">
       <div class="backend-notice">
         <span class="notice-icon">i</span>
-        <span><strong>Modo de desarrollo.</strong> La conexión con la API y las alertas en tiempo real se integrarán en una siguiente etapa.</span>
+        <span><strong>Modo de desarrollo.</strong> El inicio de sesión ya es real. Los datos de las pantallas siguen siendo de demostración.</span>
       </div>
       <router-outlet />
       <footer class="page-footer"><span>NIDS Monitor</span><span>Panel de monitorización de seguridad de red</span><span>Fase 2 · v3</span></footer>
