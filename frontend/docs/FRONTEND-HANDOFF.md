@@ -39,10 +39,6 @@ La maqueta mostraba datos que la API no da:
 - Destinos externos: la categoría y la clasificación de los dominios.
 - Dispositivos: el tipo y el estado de cada equipo. En su lugar se filtra por si se ha visto en el periodo.
 
-## Pendiente
-
-- `/devices/{mac}/alerts` tarda unos 0,75 s por equipo con 72 alertas y 11 000 flujos de alerta. Por eso Dispositivos enseña primero el inventario y después cuenta las alertas. El arreglo está en la consulta del backend.
-
 ## Contrato funcional que debe respetarse
 
 - Clases de alerta esperadas: `PortScan`, `DoS`, `DDoS`, `FuerzaBruta`.
