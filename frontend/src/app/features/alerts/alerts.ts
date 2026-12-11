@@ -82,7 +82,13 @@ export class Alerts {
   closeAlert(): void { this.selected = null; }
   statusOf(alert: DemoAlert): AlertStatus { return this.statusById[alert.alert_id]; }
   actor(alert: DemoAlert): string { return alert.role === 'destino' ? 'Varios orígenes' : alert.ip; }
-  target(alert: DemoAlert): string { return alert.role === 'destino' ? alert.ip : (alert.target ?? 'Múltiples destinos'); }
+  target(alert: DemoAlert): string {
+    if (alert.role === 'destino') return alert.ip;
+    if (alert.target) return alert.target;
+    const dstIps = new Set(alert.sample_flows.map(flow => flow.dst_ip));
+    if (dstIps.size === 1) return [...dstIps][0];
+    return alert.peers === 1 ? '1 destino' : `${alert.peers} destinos`;
+  }
   ports(alert: DemoAlert): string { return alert.dst_ports.join(', '); }
   confidenceClass(value: number): string { return value >= 0.9 ? 'high' : value >= 0.75 ? 'medium' : 'low'; }
 
