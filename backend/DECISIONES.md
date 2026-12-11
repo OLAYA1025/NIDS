@@ -92,8 +92,27 @@ Pendiente de que la revise frontend.
 | Ataques en `/overview` | Alertas del rango, sin las falsas alarmas. | |
 | Dispositivos activos | IPs de la red que han enviado algo, sin el router (la primera de la subred). | Una IP que solo recibe puede no existir: es lo que deja un escaneo. |
 
+## Tarea 7a: DNS, dispositivos y limpieza (2026-12-11)
+
+| Tema | Decisión | Motivo |
+|---|---|---|
+| Duplicados en DNS | Una consulta es su hora, cliente, nombre y tipo. Dos líneas con eso igual cuentan como una. | El contrato no les da identificador y los ficheros se releen. |
+| Concesiones DHCP | No se guarda cada línea: actualizan el inventario por la hora del dato. | Releerlas no cambia nada, llegue antes este fichero o el del tráfico. |
+| DNS de más de 7 días | No se carga, como el tráfico. | Es su plazo de retención. |
+| Nombres raros | Se salta la línea si un nombre de equipo o dominio lleva un carácter nulo o pasa de 255 bytes. | Los elige quien se conecta, y no deben poder atascar la ingesta. |
+| Qué es un dispositivo | Una MAC con una IP de la subred que tiene concesión o ha enviado algo. El router no cuenta. | Quien solo recibe puede no existir: es lo que deja un escaneo. Un equipo con IP fija no tiene concesión. |
+| Bytes del dispositivo | Se acumulan desde que se vio y no bajan con la limpieza. Sin multicast ni broadcast. | Cuadran con `/traffic`. |
+| Tráfico de cada dispositivo | `traffic_summary` guarda también las MACs. | Si una IP cambia de manos, no se mezclan, ni dentro de la misma hora. |
+| IP de alertas y DNS | `device_ip` guarda de quién es cada IP y desde cuándo, hasta que la usa otro. | Esos datos solo traen la IP. |
+| Última vez visto | La del último flujo o concesión. | Al arrancar, el colector repite las concesiones vigentes, así que puede adelantarse a la real. |
+| Fabricante | `vendor` es `null` hasta la tarea 7b. `random_mac` marca las MAC inventadas. | Falta autorizar la descarga de la lista. |
+| `from` y `to` en `/devices` | Sin ellos salen todos. Con ellos, los vistos en ese periodo. | Es un inventario, no una medida del rango. |
+| Dominios | Cuentan todas las consultas, de cualquier tipo y resultado, sin distinguir mayúsculas. | |
+| Limpieza | Al arrancar y cada 24 horas. Si falla, se reintenta a los 10 minutos. | |
+| Migración `0007` | Vacía el tráfico y lo vuelve a leer del fichero. | Lo ya resumido no tenía las MACs. |
+
 ## Pendiente de decidir
 
 Se pregunta al empezar cada tarea:
 
-- **Tarea 7:** duplicados en DNS y concesiones, totales por dispositivo, destinos IPv6 locales, dominios, router en el inventario, historial de IPs, exportación, bases GeoIP y de fabricantes.
+- **Tarea 7b:** dominios de toda la red, destinos IPv6 locales, exportación, bases GeoIP y de fabricantes.
