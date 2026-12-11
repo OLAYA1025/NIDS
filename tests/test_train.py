@@ -205,3 +205,105 @@ def test_train_cli_augment_latency_changes_rf_train_only(tmp_path, monkeypatch):
     _run_cli(tmp_path, "--augment-latency")
     # RF: una sola copia aumentada; red: una por época (1 época). Mismo tamaño (train).
     assert len(calls) == 2 and calls[0] == calls[1]
+
+
+def test_report_has_full_run_record(tmp_path):
+    import json
+
+    out = _run_cli(tmp_path, "--cap-packet-size")
+    classes = {"Benigno", "PortScan", "DoS", "DDoS", "FuerzaBruta"}
+    rf = json.loads((out / "report_rf_cap.json").read_text())
+    mlp = json.loads((out / "report_residual_mlp_cap.json").read_text())
+    for rep in (rf, mlp):
+        assert rep["seed"] == 0 and rep["epochs"] == 1
+        assert rep["max_rows_per_class"] is None and rep["days"] == ["monday"]
+        assert rep["git_commit"] is None or isinstance(rep["git_commit"], str)
+        assert isinstance(rep["train_seconds"], float) and rep["train_seconds"] >= 0
+        for k in ("n_train", "n_val", "n_test"):
+            assert set(rep[k]) == classes and all(isinstance(v, int) for v in rep[k].values())
+        assert rep["n_test"]["DoS"] > 0 and rep["n_val"]["DoS"] > 0
+        assert {"macro_f1", "per_class", "confusion"} <= set(rep["val"])
+        assert sum(sum(r) for r in rep["val"]["confusion"]) == sum(rep["n_val"].values())
+    assert rf["n_params"] is None
+    assert isinstance(mlp["n_params"], int) and mlp["n_params"] > 0
+    assert {"val_loss", "epoch_seconds"} <= set(mlp["history"][0])
+
+
+def test_val_sin_superpaquetes_counts_original_flows(tmp_path):
+    import json
+
+    for extra in ((), ("--cap-packet-size",)):
+        sub_dir = tmp_path / ("cap" if extra else "nocap")
+        sub_dir.mkdir()
+        out = _run_cli(sub_dir, *extra)
+        sfx = "_cap" if extra else ""
+        rep = json.loads((out / f"report_rf{sfx}.json").read_text())
+        sub, n_val = rep["val_sin_superpaquetes"], sum(rep["n_val"].values())
+        # Los DoS con super-paquetes quedan fuera aunque el tope los deje en 1514.
+        assert 0 < sub["n"] < n_val
+        assert sum(sum(r) for r in sub["confusion"]) == sub["n"]
+        assert {"macro_f1", "per_class", "confusion"} <= set(sub)
+        # Mitad de los DoS tienen super-paquetes: se excluye algo de DoS, no de las demas.
+        assert sub["per_class"]["DoS"]["support"] < rep["val"]["per_class"]["DoS"]["support"]
+        assert sub["per_class"]["PortScan"]["support"] == rep["val"]["per_class"]["PortScan"]["support"]
+
+
+def test_comparison_has_val_parity_table(tmp_path):
+    out = _run_cli(tmp_path, "--cap-packet-size")
+    text = (out / "report_comparison_cap.md").read_text()
+    assert "## Test sin super-paquetes (paridad con la captura en vivo)" in text
+    assert "## Validación sin super-paquetes" in text
+    section = text.split("## Validación sin super-paquetes")[1]
+    assert "Flujos de validación con `bidirectional_max_ps <= 1514`" in section
+    assert "rf" in section and "residual_mlp" in section and "recall DoS" in section
+
+
+def test_ablation_sin_residual_writes_abl_names(tmp_path):
+    import json
+
+    from nids.models import load_artifact
+
+    out = _run_cli(tmp_path, "--cap-packet-size", "--ablation", "sin_residual")
+    names = {p.name for p in out.iterdir()}
+    assert {"best_cap_abl-sin_residual.pt", "report_rf_cap_abl-sin_residual.json",
+            "report_residual_mlp_cap_abl-sin_residual.json",
+            "report_comparison_cap_abl-sin_residual.md"} <= names
+    rep = json.loads((out / "report_residual_mlp_cap_abl-sin_residual.json").read_text())
+    assert rep["ablation"] == "sin_residual"
+    assert load_artifact(str(out / "best_cap_abl-sin_residual.pt")).model.init_kwargs["residual"] is False
+
+
+def test_ablation_sin_dropout_and_sin_batchnorm_build_the_net(tmp_path):
+    import json
+
+    from nids.models import load_artifact
+
+    out = _run_cli(tmp_path, "--ablation", "sin_dropout")
+    assert load_artifact(str(out / "best_abl-sin_dropout.pt")).model.init_kwargs["dropout"] == 0.0
+    (tmp_path / "bn").mkdir()
+    out = _run_cli(tmp_path / "bn", "--ablation", "sin_batchnorm")
+    assert load_artifact(str(out / "best_abl-sin_batchnorm.pt")).model.init_kwargs["batchnorm"] is False
+    rep = json.loads((out / "report_rf_abl-sin_batchnorm.json").read_text())
+    assert rep["ablation"] == "sin_batchnorm"
+
+
+def test_no_ablation_keeps_names_and_reports_defaults(tmp_path):
+    import json
+
+    out = _run_cli(tmp_path)
+    assert not any("abl" in p.name for p in out.iterdir())
+    rep = json.loads((out / "report_residual_mlp.json").read_text())
+    assert rep["ablation"] == "ninguna"
+    assert rep["lr"] == 1e-3 and rep["weight_decay"] == 1e-4
+    assert rep["device"] in ("cpu", "cuda")
+    rf = json.loads((out / "report_rf.json").read_text())
+    assert rf["lr"] is None and rf["weight_decay"] is None and rf["device"] is None
+
+
+def test_lr_and_weight_decay_options_reach_report(tmp_path):
+    import json
+
+    out = _run_cli(tmp_path, "--lr", "0.01", "--weight-decay", "0.001", "--device", "cpu")
+    rep = json.loads((out / "report_residual_mlp.json").read_text())
+    assert rep["lr"] == 0.01 and rep["weight_decay"] == 0.001 and rep["device"] == "cpu"
+    assert (out / "report_residual_mlp.json").exists() and not any("abl" in p.name for p in out.iterdir())

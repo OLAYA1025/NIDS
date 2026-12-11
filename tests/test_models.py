@@ -10,6 +10,7 @@ from sklearn.ensemble import RandomForestClassifier
 from nids.config import CLASSES, feature_columns
 from nids.models import (
     CNN1D,
+    FTTransformer,
     ResidualMLP,
     load_artifact,
     preprocess,
@@ -82,7 +83,12 @@ def test_train_model_learns_separable_toy_data():
     assert out["best_macro_f1"] > 0.9
     assert isinstance(out["best_epoch"], int)
     assert len(out["history"]) >= out["best_epoch"]
-    assert set(out["history"][0]) == {"epoch", "train_loss", "val_macro_f1"}
+    assert set(out["history"][0]) == {
+        "epoch", "train_loss", "val_macro_f1", "val_loss", "epoch_seconds",
+    }
+    for h in out["history"]:
+        assert np.isfinite(h["val_loss"]) and h["val_loss"] >= 0
+        assert np.isfinite(h["epoch_seconds"]) and h["epoch_seconds"] >= 0
     assert out["scaler_mean"].shape == (X_tr.shape[1],)
     assert out["scaler_std"].shape == (X_tr.shape[1],)
     assert (out["scaler_std"] >= 1e-2).all()
@@ -513,3 +519,275 @@ def test_train_model_with_augment_is_reproducible():
     m3 = ResidualMLP(8, N_CLASSES, width=16, n_blocks=1)
     train_model(m3, X, y, X, y, epochs=3, batch_size=64, patience=10, seed=7)
     assert any(not torch.equal(m1.state_dict()[k], m3.state_dict()[k]) for k in m1.state_dict())
+
+
+# --- Dispositivo, optimizador y ablaciones (T2) ----------------------------------
+
+
+def _n_params(model) -> int:
+    return sum(p.numel() for p in model.parameters())
+
+
+def test_train_model_explicit_cpu_matches_default():
+    X, y = _toy(n_features=8)
+    states = []
+    for kwargs in ({}, {"device": "cpu"}):
+        torch.manual_seed(0)
+        model = ResidualMLP(8, N_CLASSES, width=16, n_blocks=2)
+        train_model(model, X, y, X, y, epochs=3, batch_size=64, seed=0, **kwargs)
+        states.append(model.state_dict())
+    for k in states[0]:
+        assert torch.equal(states[0][k], states[1][k])
+
+
+@pytest.mark.skipif(not torch.cuda.is_available(), reason="sin GPU")
+def test_train_model_on_cuda_returns_cpu_model():
+    X, y = _toy(n_features=8)
+    torch.manual_seed(0)
+    model = ResidualMLP(8, N_CLASSES, width=16, n_blocks=1)
+    out = train_model(model, X, y, X, y, epochs=2, batch_size=64, seed=0, device="cuda")
+    assert all(p.device.type == "cpu" for p in model.parameters())
+    assert np.isfinite(out["history"][0]["val_loss"])
+
+
+def test_batchnorm_ablation_removes_two_params_per_feature_per_block():
+    with_bn = ResidualMLP(10, N_CLASSES, width=16, n_blocks=3)
+    without = ResidualMLP(10, N_CLASSES, width=16, n_blocks=3, batchnorm=False)
+    assert _n_params(with_bn) - _n_params(without) == 2 * 16 * 3
+    assert not any(isinstance(m, torch.nn.BatchNorm1d) for m in without.modules())
+
+
+def test_residual_ablation_changes_output_with_same_weights():
+    torch.manual_seed(0)
+    a = ResidualMLP(10, N_CLASSES, width=16, n_blocks=2)
+    b = ResidualMLP(10, N_CLASSES, width=16, n_blocks=2, residual=False)
+    b.load_state_dict(a.state_dict())  # mismas claves: solo cambia el atajo
+    a.eval()
+    b.eval()
+    x = torch.randn(5, 10)
+    with torch.no_grad():
+        assert not torch.allclose(a(x), b(x))
+
+
+def test_ablation_flags_roundtrip_in_artifact(tmp_path):
+    cols = feature_columns()
+    X, y = _toy(n_features=len(cols))
+    torch.manual_seed(0)
+    model = ResidualMLP(len(cols), N_CLASSES, width=16, n_blocks=1, residual=False, batchnorm=False)
+    out = train_model(model, X, y, X, y, epochs=2, batch_size=64, seed=0)
+    path = tmp_path / "abl.pt"
+    save_artifact(str(path), model, out["scaler_mean"], out["scaler_std"], CLASSES, cols, "residual_mlp")
+    art = load_artifact(str(path))
+    assert art.model.init_kwargs["residual"] is False
+    assert art.model.init_kwargs["batchnorm"] is False
+    expected = torch.softmax(model(torch.from_numpy(preprocess(X, out["scaler_mean"], out["scaler_std"]))), 1)
+    np.testing.assert_allclose(art.predict_proba(X), expected.detach().numpy(), rtol=1e-4, atol=1e-5)
+
+
+def test_old_payload_without_ablation_keys_loads(tmp_path):
+    cols = feature_columns()
+    model, out, X = _trained_small_mlp(len(cols))
+    kwargs = dict(model.init_kwargs)
+    kwargs.pop("residual")
+    kwargs.pop("batchnorm")
+    payload = {
+        "format_version": 2,
+        "arch": "residual_mlp",
+        "model_kwargs": kwargs,
+        "state_dict": {k: v.detach().cpu() for k, v in model.state_dict().items()},
+        "scaler_mean": torch.as_tensor(out["scaler_mean"]),
+        "scaler_std": torch.as_tensor(out["scaler_std"]),
+        "classes": list(CLASSES),
+        "feature_columns": list(cols),
+        "use_dst_port": False,
+        "cap_ps": False,
+    }
+    path = tmp_path / "old.pt"
+    torch.save(payload, str(path))
+    art = load_artifact(str(path))
+    assert art.model.init_kwargs["residual"] is True and art.model.init_kwargs["batchnorm"] is True
+    assert art.predict_proba(X).shape == (len(X), N_CLASSES)
+
+
+def test_default_residual_mlp_artifact_omits_ablation_keys(tmp_path):
+    # Compatible con main: un modelo normal se guarda con el formato de siempre.
+    cols = feature_columns()
+    model, out, X = _trained_small_mlp(len(cols))
+    path = tmp_path / "default.pt"
+    save_artifact(str(path), model, out["scaler_mean"], out["scaler_std"], CLASSES, cols, "residual_mlp")
+    kwargs = torch.load(str(path), weights_only=True)["model_kwargs"]
+    assert "residual" not in kwargs and "batchnorm" not in kwargs
+    art = load_artifact(str(path))
+    assert art.model.init_kwargs["residual"] is True and art.model.init_kwargs["batchnorm"] is True
+    np.testing.assert_allclose(art.predict_proba(X), _proba(model, out, X), rtol=1e-4, atol=1e-5)
+
+
+def test_ablation_artifact_keeps_only_non_default_keys(tmp_path):
+    cols = feature_columns()
+    X, y = _toy(n_features=len(cols))
+    torch.manual_seed(0)
+    model = ResidualMLP(len(cols), N_CLASSES, width=16, n_blocks=1, residual=False)
+    out = train_model(model, X, y, X, y, epochs=2, batch_size=64, seed=0)
+    path = tmp_path / "abl_res.pt"
+    save_artifact(str(path), model, out["scaler_mean"], out["scaler_std"], CLASSES, cols, "residual_mlp")
+    kwargs = torch.load(str(path), weights_only=True)["model_kwargs"]
+    assert kwargs["residual"] is False
+    assert "batchnorm" not in kwargs
+    art = load_artifact(str(path))
+    assert art.model.init_kwargs["residual"] is False and art.model.init_kwargs["batchnorm"] is True
+    np.testing.assert_allclose(art.predict_proba(X), _proba(model, out, X), rtol=1e-4, atol=1e-5)
+
+
+def test_artifact_with_explicit_true_ablation_keys_loads(tmp_path):
+    # Formato de la noche del 2026-12-10: las claves están, con True.
+    cols = feature_columns()
+    model, out, X = _trained_small_mlp(len(cols))
+    assert model.init_kwargs["residual"] is True
+    payload = {
+        "format_version": 2,
+        "arch": "residual_mlp",
+        "model_kwargs": dict(model.init_kwargs),
+        "state_dict": {k: v.detach().cpu() for k, v in model.state_dict().items()},
+        "scaler_mean": torch.as_tensor(out["scaler_mean"]),
+        "scaler_std": torch.as_tensor(out["scaler_std"]),
+        "classes": list(CLASSES),
+        "feature_columns": list(cols),
+        "use_dst_port": False,
+        "cap_ps": False,
+    }
+    path = tmp_path / "explicit.pt"
+    torch.save(payload, str(path))
+    art = load_artifact(str(path))
+    np.testing.assert_allclose(art.predict_proba(X), _proba(model, out, X), rtol=1e-4, atol=1e-5)
+
+
+def _proba(model, out, X):
+    with torch.no_grad():
+        model.eval()
+        Z = torch.from_numpy(preprocess(X, out["scaler_mean"], out["scaler_std"]))
+        return torch.softmax(model(Z), 1).numpy()
+
+
+def test_class_weighted_false_uses_unweighted_cross_entropy(monkeypatch):
+    import torch.nn.functional as F
+
+    X, y = _toy(n_per_class=60, n_features=8)
+    keep = np.concatenate([np.flatnonzero(y == 0)[:60]] + [np.flatnonzero(y == k)[:8] for k in range(1, N_CLASSES)])
+    X, y = X[keep], y[keep]  # clases desbalanceadas: los pesos "balanced" no son 1
+    seen = []
+    real = torch.nn.CrossEntropyLoss
+
+    def spy(*a, **k):
+        seen.append(k.get("weight"))
+        return real(*a, **k)
+
+    monkeypatch.setattr(torch.nn, "CrossEntropyLoss", spy)
+    vals = {}
+    for weighted in (True, False):
+        torch.manual_seed(0)
+        model = ResidualMLP(8, N_CLASSES, width=16, n_blocks=1)
+        # lr=0: los pesos no cambian, así que val_loss es calculable a mano.
+        out = train_model(model, X, y, X, y, epochs=1, lr=0.0, batch_size=32, seed=0, class_weighted=weighted)
+        vals[weighted] = out["history"][0]["val_loss"]
+        Z = preprocess(X, out["scaler_mean"], out["scaler_std"])
+        model.eval()
+        with torch.no_grad():
+            logits = model(torch.from_numpy(Z))
+        if not weighted:
+            np.testing.assert_allclose(vals[False], F.cross_entropy(logits, torch.from_numpy(y)).item(), rtol=1e-5)
+    assert seen[0] is not None and seen[1] is None
+    assert vals[True] != pytest.approx(vals[False])
+
+
+# --- FT-Transformer -------------------------------------------------------------
+
+
+def _small_ft(n_features: int = 8, **kw):
+    kw = {"d_token": 16, "n_blocks": 2, "n_heads": 2, **kw}
+    return FTTransformer(n_features, N_CLASSES, **kw)
+
+
+def test_ft_transformer_output_shape_and_param_count():
+    m = _small_ft(10)
+    m.eval()
+    with torch.no_grad():
+        assert m(torch.randn(7, 10)).shape == (7, N_CLASSES)
+    assert m.n_classes == N_CLASSES
+    assert m.init_kwargs["d_token"] == 16 and m.init_kwargs["n_blocks"] == 2
+    # Tamaño por defecto con las 59 features reales: ~63.000 parámetros (R3).
+    full = FTTransformer(len(feature_columns()), N_CLASSES)
+    n = sum(p.numel() for p in full.parameters())
+    assert 0.85 * 63_000 <= n <= 1.15 * 63_000, n
+
+
+def test_ft_transformer_attention_maps():
+    m = _small_ft(8)
+    maps = m.attention_maps(torch.randn(20, 8))
+    assert maps.shape == (2, 8)
+    assert (maps >= 0).all() and (maps <= 1).all()
+    assert (maps.sum(dim=1) <= 1 + 1e-5).all()
+    assert maps.requires_grad is False
+
+
+def test_ft_transformer_artifact_roundtrip(tmp_path):
+    cols = feature_columns()
+    X, y = _toy(n_features=len(cols))
+    torch.manual_seed(0)
+    model = FTTransformer(len(cols), N_CLASSES, d_token=16, n_blocks=1, n_heads=2)
+    out = train_model(model, X, y, X, y, epochs=1, batch_size=64, seed=0, lr=1e-4)
+    path = tmp_path / "ft.pt"
+    save_artifact(str(path), model, out["scaler_mean"], out["scaler_std"], CLASSES, cols, "ft_transformer")
+    art = load_artifact(str(path))
+    assert art.arch == "ft_transformer"
+    p = art.predict_proba(X)
+    assert p.shape == (len(X), N_CLASSES)
+    np.testing.assert_allclose(p.sum(axis=1), 1.0, rtol=1e-5)
+    mean, std = out["scaler_mean"], out["scaler_std"]
+    with torch.no_grad():
+        direct = torch.softmax(model.eval()(torch.from_numpy(preprocess(X, mean, std))), dim=1).numpy()
+    np.testing.assert_allclose(p, direct, rtol=1e-5, atol=1e-6)
+
+
+def test_ft_transformer_learns_separable_toy_data():
+    X_tr, y_tr = _toy(seed=0)
+    X_va, y_va = _toy(seed=0, n_per_class=20)
+    torch.manual_seed(0)
+    model = _small_ft(X_tr.shape[1])
+    out = train_model(model, X_tr, y_tr, X_va, y_va, epochs=3, batch_size=32, seed=0, lr=1e-3)
+    assert out["best_macro_f1"] > 0.9
+
+
+def test_cli_ft_transformer_only_when_requested(tmp_path):
+    from nids.train import ARCH_DEFAULTS, DEFAULT_MODELS, main
+
+    assert DEFAULT_MODELS == ["rf", "residual_mlp", "cnn1d"]
+    assert ARCH_DEFAULTS["ft_transformer"] == {"lr": 1e-4, "weight_decay": 1e-5}
+    processed = tmp_path / "processed"
+    processed.mkdir()
+    for i, day in enumerate(["monday", "tuesday"]):
+        _synthetic_day(i).to_parquet(processed / f"{day}.parquet", index=False)
+    common = [
+        "--processed", str(processed), "--days", "monday", "tuesday",
+        "--epochs", "1", "--max-rows-per-class", "40", "--seed", "0", "--device", "cpu",
+    ]
+    out1 = tmp_path / "a1"
+    assert main([*common, "--out", str(out1)]) == 0
+    assert not (out1 / "report_ft_transformer.json").exists()
+    out2 = tmp_path / "a2"
+    assert main([*common, "--out", str(out2), "--models", "ft_transformer"]) == 0
+    assert (out2 / "report_ft_transformer.json").exists()
+
+
+def test_predict_batch_small_for_ft_transformer_default_for_others():
+    from nids.models import PREDICT_BATCH, _predict_logits
+
+    assert PREDICT_BATCH == 65536
+    assert FTTransformer.predict_batch == 2048
+    assert not hasattr(ResidualMLP, "predict_batch")
+    sizes = {}
+    for name, model in {"ft": _small_ft(6), "mlp": ResidualMLP(6, N_CLASSES, width=8, n_blocks=1)}.items():
+        sizes[name] = []
+        model.register_forward_hook(lambda m, i, o, k=name: sizes[k].append(len(i[0])))
+        _predict_logits(model, np.zeros((5000, 6), dtype=np.float32))
+    assert sizes["ft"] == [2048, 2048, 904]
+    assert sizes["mlp"] == [5000]

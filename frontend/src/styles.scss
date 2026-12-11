@@ -1,5 +1,3 @@
-@import url('https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600;700&family=Manrope:wght@400;500;600;700;800&display=swap');
-
 :root {
   color-scheme: dark;
   --bg: #0a111d;
@@ -8,6 +6,14 @@
   --border: #22334b;
   --text: #e8eef7;
   --muted: #8798af;
+  --text-secondary: #8798af;
+  --fs-xs: 0.75rem;
+  --fs-sm: 0.8125rem;
+  --fs-md: 0.875rem;
+  --fs-lg: 1rem;
+  --fs-xl: 1.25rem;
+  --fs-2xl: 1.75rem;
+  --fs-3xl: 2rem;
   --blue: #3b82f6;
   --blue-light: #60a5fa;
   font-family: 'DM Sans', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
@@ -20,5 +26,6 @@
 html, body { min-width: 320px; min-height: 100%; margin: 0; background: var(--bg); }
 body { color: var(--text); }
 button, input, select { font: inherit; }
+::placeholder { color: var(--text-secondary); opacity: 1; }
 button, a, select { -webkit-tap-highlight-color: transparent; }
 ::selection { color: #eff6ff; background: #2563eb88; }

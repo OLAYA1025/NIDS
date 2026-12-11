@@ -41,3 +41,9 @@ graphify-out/obsidian/
 
 # Ajustes locales de Docker de cada equipo (p. ej. otro puerto)
 docker-compose.override.yml
+
+# Salida por defecto de nids.explain
+explicacion/
+
+# Salida por defecto de nids.results
+resultados/
