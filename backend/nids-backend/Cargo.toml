@@ -1,0 +1,33 @@
+[package]
+name = "nids-backend"
+version = "0.1.0"
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+anyhow = "1.0.105"
+axum = "0.8.9"
+dotenvy = "0.15.7"
+nids-adapter-enrich = { version = "0.1.0", path = "../crates/adapter-enrich" }
+nids-adapter-files = { version = "0.1.0", path = "../crates/adapter-files" }
+nids-adapter-http = { version = "0.1.0", path = "../crates/adapter-http" }
+nids-adapter-postgres = { version = "0.1.0", path = "../crates/adapter-postgres" }
+nids-adapter-security = { version = "0.1.0", path = "../crates/adapter-security" }
+nids-application = { version = "0.1.0", path = "../crates/application" }
+nids-domain = { version = "0.1.0", path = "../crates/domain" }
+rpassword = "7.5.5"
+sqlx = { version = "0.9.1", default-features = false, features = ["postgres", "runtime-tokio"] }
+tokio = { version = "1.54.1", features = ["macros", "rt-multi-thread", "signal", "net", "time"] }
+tracing = "0.1.44"
+tracing-subscriber = { version = "0.3.23", features = ["env-filter"] }
+
+[dev-dependencies]
+chrono = "0.4.46"
+http-body-util = "0.1.5"
+serde_json = "1.0.157"
+tokio = { version = "1.54.1", features = ["macros"] }
+tower = { version = "0.5.3", features = ["util"] }

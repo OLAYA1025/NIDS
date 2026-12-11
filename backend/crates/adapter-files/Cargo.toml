@@ -1,0 +1,26 @@
+[package]
+name = "nids-adapter-files"
+version = "0.1.0"
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+async-trait = "0.1.92"
+chrono = { version = "0.4.46", features = ["serde"] }
+jsonschema = { version = "0.65.0", default-features = false }
+nids-application = { version = "0.1.0", path = "../application" }
+nids-domain = { version = "0.1.0", path = "../domain" }
+serde = { version = "1.0.230", features = ["derive"] }
+serde_json = "1.0.157"
+sha2 = "0.11.3"
+tokio = { version = "1.54.1", features = ["rt"] }
+tracing = "0.1.44"
+uuid = { version = "1.29.3", features = ["serde"] }
+
+[lints]
+workspace = true
+
+[dev-dependencies]
+tempfile = "3.27.0"
+tokio = { version = "1.54.1", features = ["macros", "rt"] }

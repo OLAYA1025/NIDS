@@ -2,6 +2,9 @@
 .worktrees/
 .superpowers/
 
+# Rust (backend): carpeta de compilación
+backend/target/
+
 # Python
 .venv/
 __pycache__/
@@ -13,6 +16,7 @@ data/raw/
 data/processed/
 data/live/
 data/sample/
+data/geo/
 artifacts/
 *.pcap
 *.pcapng
@@ -34,6 +38,9 @@ sesiones/
 graphify-out/cache/
 graphify-out/.graphify_*
 graphify-out/obsidian/
+
+# Ajustes locales de Docker de cada equipo (p. ej. otro puerto)
+docker-compose.override.yml
 
 # Salida por defecto de nids.explain
 explicacion/
