@@ -1,0 +1,27 @@
+# Workspace del backend del panel NIDS (arquitectura hexagonal).
+#
+# Dirección de las dependencias (el compilador la hace cumplir, porque cada
+# crate solo puede usar lo que declara en su Cargo.toml):
+#
+#   nids-backend (binario) ──► adapter-http ──► application ──► domain
+#                          └─► adapter-postgres ──┘
+#
+# `domain` no depende de nada del workspace, ni de bases de datos ni de HTTP.
+[workspace]
+resolver = "3"
+members = ["crates/*", "nids-backend"]
+
+[workspace.package]
+edition = "2024"
+license = "UNLICENSED"
+publish = false
+
+# Avisos del compilador comunes a todo el workspace.
+[workspace.lints.rust]
+unsafe_code = "forbid"
+missing_debug_implementations = "warn"
+
+[workspace.lints.clippy]
+# Clippy es el "corrector de estilo" de Rust: `cargo clippy`.
+unwrap_used = "warn"
+expect_used = "warn"
