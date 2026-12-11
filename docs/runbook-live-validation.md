@@ -617,3 +617,34 @@ El modelo anterior solo detecta el escaneo con confianza alta hasta 1 ms de retr
 - **Test de CIC-IDS2017 por herramienta (medido con `best_cap.pt`; no repetido con `best_cap_lat.pt`):** todas las herramientas de ataque (PortScan, DoS Hulk, GoldenEye, slowloris, Slowhttptest, DDoS LOIT, FTP-Patator y SSH-Patator) generan alertas agregadas con 20 flujos.
 
 La macro-F1 baja en el test sin super-paquetes sobre todo por la precisión. En ese subconjunto quedan pocos flujos de ataque, así que unos pocos flujos benignos mal clasificados pesan mucho frente a ellos y la precisión de las clases de ataque cae. El recall sigue alto: el modelo sigue encontrando casi todos los ataques.
+
+#### Cambio de modelo en la fase rigor (2026-12-11)
+
+- **Qué es.** El nuevo `artifacts/best_cap_lat.pt` es un `residual_mlp` entrenado con tope de paquetes y aumento de latencia (`cap_lat`), **semilla 1**. Se eligió por la validación, sin mirar el test: es la mejor en macro-F1 sin super-paquetes (0,8635; la semilla 2 empata con 0,8633 y la semilla 0 queda en 0,8557). La arquitectura y las cifras de la Fase 1 de arriba no cambian: es el mismo modelo con otra semilla.
+- **Escaneo sintético de 1.000 puertos** pasado por `nids.live` completo, con RTT de 0,03 a 240 ms:
+
+| Modelo | Resultado en todos los retrasos (0,03 a 240 ms) |
+|---|---|
+| Anterior (fase 1) | 1.000 / 1.000 `PortScan` y 1 alerta agregada |
+| Nuevo, semilla 1 | 1.000 / 1.000 `PortScan` y 1 alerta agregada |
+| Semilla 2 (comparación) | 1.000 / 1.000 `PortScan` y 1 alerta agregada |
+| Control `best_cap.pt` (sin aumento de latencia) | 0 desde 20 ms (como en la tabla de arriba) |
+
+- **El anterior** queda como `artifacts/best_cap_lat_fase1.pt` (con su informe `best_cap_lat_fase1.json`). Para volver a él, copiarlo sobre `best_cap_lat.pt`.
+- **Compatibilidad.** El artefacto se guarda sin las opciones `residual` y `batchnorm` cuando valen lo de por defecto, así que carga con el código de `main` y con el de la rama (mismos pesos, diferencia de probabilidades 0,0).
+- **Pendiente de repetir con el modelo nuevo** (solo en el PC del laboratorio):
+  1. `movil.pcap`, falsas alarmas:
+     ```bash
+     uv run python -m nids.live --source ~/movil.pcap --model artifacts/best_cap_lat.pt --alerts /tmp/movil-alerts.jsonl
+     ```
+     Esperado: 0 alertas agregadas (`alerts.jsonl` vacío).
+  2. `lab-ataques.pcap`, ataques propios:
+     ```bash
+     uv run python -m nids.live --source ~/lab-ataques.pcap --model artifacts/best_cap_lat.pt --alerts /tmp/lab-alerts.jsonl
+     ```
+     Esperado: 1 alerta `PortScan` (nmap), 1 `FuerzaBruta` (hydra) y 1 `DoS` o `FuerzaBruta` (slowhttptest), las tres con atacante `192.168.50.200`.
+  3. Prueba en vivo (la ejecuta el usuario con `sudo`; ataques solo desde `atk`):
+     ```bash
+     sudo .venv/bin/python -m nids.live --source br-nids --model artifacts/best_cap_lat.pt --alerts alerts.jsonl
+     ```
+     Esperado: `nmap` contra el PC y contra el móvil dan alerta `PortScan`, `hydra` da `FuerzaBruta` y `slowhttptest` se detecta como ataque (la clase puede salir `FuerzaBruta`); con el móvil navegando, 0 falsas alarmas.

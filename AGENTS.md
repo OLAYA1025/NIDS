@@ -72,7 +72,7 @@ sudo .venv/bin/python -m nids.live --source br-nids --model artifacts/best_cap_l
 uv run python -m nids.live --source ~/movil.pcap --model artifacts/best_cap_lat.pt --alerts /tmp/movil-alerts.jsonl   # falsos positivos: 0 alertas agregadas
 # nids.live: alerts.jsonl = agregadas; detalle en alerts.flows.jsonl y alerts.lowconf.jsonl; --agg-window 60 --agg-min-flows 20
 # FuerzaBruta tiene ajuste propio (120 s / 10 flujos, por origen y destino): --agg-class FuerzaBruta=120:10; --agg-window/--agg-min-flows no le afectan
-# modelo recomendado en vivo: artifacts/best_cap_lat.pt; alternativa anterior: artifacts/best_cap.pt
+# modelo recomendado: artifacts/best_cap_lat.pt (fase rigor, semilla 1; pendiente de repetir la validación en vivo); alternativa validada en vivo en la Fase 1: artifacts/best_cap_lat_fase1.pt
 sudo scripts/net-up.sh --dry-run --pass <clave>   # solo lo ejecuta el usuario
 # Fase 2 (panel): ficheros del contrato en un directorio (docs/fase2/contrato.md)
 sudo .venv/bin/python -m nids.live --source br-nids --model artifacts/best_cap_lat.pt --out-dir data/live   # alerts*.jsonl (3) + traffic.flows.jsonl; solo lo ejecuta el usuario
