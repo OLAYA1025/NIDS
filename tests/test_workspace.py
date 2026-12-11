@@ -1,6 +1,7 @@
 """Espacio de trabajo del equipo: PostgreSQL en Docker, .env.example y carpetas."""
 
 import subprocess
+import tomllib
 from pathlib import Path
 
 import yaml
@@ -88,3 +89,10 @@ def test_team_folders_have_readme():
         text = readme.read_text(encoding="utf-8")
         assert f"../docs/fase2/{guide}" in text
         assert command in text
+
+
+def test_matplotlib_is_a_main_dependency():
+    """nids.results y nids.explain dibujan siempre: matplotlib debe instalarse con `uv sync`."""
+    data = tomllib.loads((ROOT / "pyproject.toml").read_text(encoding="utf-8"))
+    names = [d.split(">")[0].split("=")[0].split("<")[0].strip() for d in data["project"]["dependencies"]]
+    assert "matplotlib" in names

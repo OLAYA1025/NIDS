@@ -17,7 +17,9 @@ from __future__ import annotations
 
 import argparse
 import json
+import subprocess
 import sys
+import time
 from collections.abc import Sequence
 from pathlib import Path
 
@@ -41,9 +43,21 @@ from nids.models import (
     train_random_forest,
 )
 
+TRAIN_FRAC = 0.7  # parte de cada día (y herramienta) que va a train+val; el resto, a test
 VAL_FRAC_OF_TRAIN = 0.85
 GAP_S = 120
 ALL_MODELS = ["rf", *ARCHS]
+# Los que se entrenan si no se pasa --models (ft_transformer solo si se pide).
+DEFAULT_MODELS = ["rf", "residual_mlp", "cnn1d"]
+# Tasa de aprendizaje y decaimiento de pesos por arquitectura, cuando no se
+# pasan --lr / --weight-decay.
+ARCH_DEFAULTS: dict[str, dict[str, float]] = {
+    "residual_mlp": {"lr": 1e-3, "weight_decay": 1e-4},
+    "cnn1d": {"lr": 1e-3, "weight_decay": 1e-4},
+    "ft_transformer": {"lr": 1e-4, "weight_decay": 1e-5},
+}
+# Ablación = quitar una pieza cada vez y medir cuánto empeora el modelo.
+ABLATIONS = ["ninguna", "sin_residual", "sin_batchnorm", "sin_dropout", "sin_pesos"]
 
 
 def subsample_per_class(df: pd.DataFrame, max_rows: int | None, seed: int = 0) -> pd.DataFrame:
@@ -108,20 +122,45 @@ def attack_count_table(train: pd.DataFrame, val: pd.DataFrame, test: pd.DataFram
 
 
 PARITY_TITLE = "Test sin super-paquetes (paridad con la captura en vivo)"
+VAL_PARITY_TITLE = "Validación sin super-paquetes"
 
 
-def format_parity_section(results: dict[str, dict]) -> str:
-    """Tabla Markdown de `test_sin_superpaquetes` (macro-F1 y recall por clase).
+def git_commit() -> str | None:
+    """Salida de `git rev-parse HEAD` en el directorio actual; `None` si falla."""
+    try:
+        r = subprocess.run(
+            ["git", "rev-parse", "HEAD"], capture_output=True, text=True, timeout=5, check=True
+        )
+    except (OSError, subprocess.SubprocessError):
+        return None
+    return r.stdout.strip() or None
 
-    Es el test restringido a flujos con `bidirectional_max_ps <= 1514` en el
-    test original: los únicos tamaños que puede ver la captura en vivo.
+
+def _counts_by_class(y: np.ndarray) -> dict[str, int]:
+    """Flujos por clase (índices de `CLASSES`) como dict clase -> n."""
+    counts = np.bincount(y, minlength=len(CLASSES))
+    return {c: int(counts[i]) for i, c in enumerate(CLASSES)}
+
+
+def format_parity_section(
+    results: dict[str, dict],
+    key: str = "test_sin_superpaquetes",
+    title: str = PARITY_TITLE,
+    split: str = "test",
+) -> str:
+    """Tabla Markdown de `key` (macro-F1 y recall por clase) de cada modelo.
+
+    Por defecto es `test_sin_superpaquetes`: el test restringido a flujos con
+    `bidirectional_max_ps <= 1514` en el original, los únicos tamaños que puede
+    ver la captura en vivo. Con `key="val_sin_superpaquetes"` es lo mismo en
+    validación (`split` solo cambia la palabra de la frase introductoria).
     """
-    subs = {name: res["test_sin_superpaquetes"] for name, res in results.items()}
+    subs = {name: res[key] for name, res in results.items()}
     if not subs:
         return ""
-    lines = ["## " + PARITY_TITLE, ""]
+    lines = ["## " + title, ""]
     n = next(iter(subs.values()))["n"]
-    lines.append(f"Flujos de test con `bidirectional_max_ps <= {PS_CAP_BYTES}` (antes del tope): {n}.")
+    lines.append(f"Flujos de {split} con `bidirectional_max_ps <= {PS_CAP_BYTES}` (antes del tope): {n}.")
     lines.append("")
     header = ["Modelo", "macro-F1"] + [f"recall {c}" for c in CLASSES]
     lines.append("| " + " | ".join(header) + " |")
@@ -146,10 +185,30 @@ def _parser() -> argparse.ArgumentParser:
     p.add_argument("--days", nargs="+", default=["monday", "tuesday", "wednesday", "friday"])
     p.add_argument("--out", default="artifacts", help="carpeta de salida")
     p.add_argument("--use-dst-port", action="store_true", help="experimento: añadir dst_port como feature")
-    p.add_argument("--models", nargs="+", choices=ALL_MODELS, default=ALL_MODELS)
+    p.add_argument("--models", nargs="+", choices=ALL_MODELS, default=DEFAULT_MODELS)
     p.add_argument("--epochs", type=int, default=30)
     p.add_argument("--max-rows-per-class", type=int, default=None, help="submuestreo del train (no del test)")
-    p.add_argument("--seed", type=int, default=0)
+    p.add_argument(
+        "--seed",
+        type=int,
+        default=0,
+        help="semilla: fija la inicialización de la red, el barajado, el aumento de latencia y el "
+        "submuestreo. Para varias semillas, lanza varias ejecuciones con --seed y --out distintos",
+    )
+    p.add_argument("--device", choices=["auto", "cpu", "cuda"], default="auto",
+                   help="dispositivo de las redes; auto = cuda si hay GPU, si no cpu")
+    p.add_argument("--lr", type=float, default=None,
+                   help="tasa de aprendizaje de las redes (por defecto, la de ARCH_DEFAULTS)")
+    p.add_argument("--weight-decay", type=float, default=None,
+                   help="decaimiento de pesos de AdamW (por defecto, el de ARCH_DEFAULTS)")
+    p.add_argument(
+        "--ablation",
+        choices=ABLATIONS,
+        default="ninguna",
+        help="quitar una pieza: sin_residual, sin_batchnorm y sin_dropout (dropout 0) solo afectan a "
+        "residual_mlp; sin_pesos (pérdida sin pesos por clase) afecta a todas las redes. "
+        "El Random Forest no cambia",
+    )
     p.add_argument(
         "--schedule",
         default="data/attack_schedule.yaml",
@@ -193,12 +252,17 @@ def main(argv: Sequence[str] | None = None) -> int:
         ("_dstport" if args.use_dst_port else "")
         + ("_cap" if args.cap_packet_size else "")
         + ("_lat" if args.augment_latency else "")
+        + ("" if args.ablation == "ninguna" else f"_abl-{args.ablation}")
     )
+    device = ("cuda" if torch.cuda.is_available() else "cpu") if args.device == "auto" else args.device
+    if device == "cuda" and not torch.cuda.is_available():
+        print("--device cuda pedido, pero no hay GPU disponible", file=sys.stderr)
+        return 1
     out = Path(args.out)
     out.mkdir(parents=True, exist_ok=True)
 
     schedule = load_schedule(str(schedule_path))
-    train_all, test = load_splits(str(processed), list(args.days), train_frac=0.7, gap_s=GAP_S, schedule=schedule)
+    train_all, test = load_splits(str(processed), list(args.days), train_frac=TRAIN_FRAC, gap_s=GAP_S, schedule=schedule)
     train, val = split_train_val(train_all, train_frac=VAL_FRAC_OF_TRAIN, gap_s=GAP_S)
     del train_all
     train = subsample_per_class(train, args.max_rows_per_class, seed=args.seed)
@@ -213,6 +277,9 @@ def main(argv: Sequence[str] | None = None) -> int:
     test_attack = test["attack"].to_numpy(dtype=object)
     # Máscara con el test ORIGINAL (sin tope), antes de liberarlo.
     no_super = (test["bidirectional_max_ps"] <= PS_CAP_BYTES).to_numpy()
+    no_super_va = (val["bidirectional_max_ps"] <= PS_CAP_BYTES).to_numpy()
+    n_counts = {k: _counts_by_class(y) for k, y in (("n_train", y_tr), ("n_val", y_va), ("n_test", y_te))}
+    commit = git_commit()
     del train, val, test  # ya están en X_* / y_*: se libera memoria
     names = np.array(CLASSES)
     cols = feature_columns(args.use_dst_port)
@@ -228,21 +295,41 @@ def main(argv: Sequence[str] | None = None) -> int:
     for name in args.models:
         print(f"entrenando {name}...")
         extra: dict = {}
+        run_cfg: dict = {"device": None, "lr": None, "weight_decay": None}
+        t_fit = time.perf_counter()
         if name == "rf":
             # Una sola copia aumentada (sustituye al train: mismo tamaño).
             X_rf = augment(X_tr, np.random.default_rng(args.seed)) if augment is not None else X_tr
             rf = train_random_forest(X_rf, names[y_tr], random_state=args.seed)
             del X_rf
-            val_f1[name] = evaluate(names[y_va], rf.predict(X_va), CLASSES)["macro_f1"] if len(X_va) else 0.0
+            pred_va = rf.predict(X_va) if len(X_va) else np.array([], dtype=str)
+            val_f1[name] = evaluate(names[y_va], pred_va, CLASSES)["macro_f1"] if len(X_va) else 0.0
+            n_params = None
             pred_te = rf.predict(X_te) if len(X_te) else np.array([], dtype=str)
+            train_seconds = time.perf_counter() - t_fit
         else:
             torch.manual_seed(args.seed)
-            model = ARCHS[name](X_tr.shape[1], len(CLASSES))
-            fit = train_model(model, X_tr, y_tr, X_va, y_va, epochs=args.epochs, seed=args.seed, augment=augment)
+            arch_kwargs = {"dropout": 0.0} if name == "residual_mlp" and args.ablation == "sin_dropout" else {}
+            if name == "residual_mlp" and args.ablation == "sin_residual":
+                arch_kwargs["residual"] = False
+            if name == "residual_mlp" and args.ablation == "sin_batchnorm":
+                arch_kwargs["batchnorm"] = False
+            model = ARCHS[name](X_tr.shape[1], len(CLASSES), **arch_kwargs)
+            lr = args.lr if args.lr is not None else ARCH_DEFAULTS[name]["lr"]
+            wd = args.weight_decay if args.weight_decay is not None else ARCH_DEFAULTS[name]["weight_decay"]
+            run_cfg = {"device": device, "lr": lr, "weight_decay": wd}
+            fit = train_model(
+                model, X_tr, y_tr, X_va, y_va, epochs=args.epochs, lr=lr, seed=args.seed,
+                augment=augment, device=device, weight_decay=wd,
+                class_weighted=args.ablation != "sin_pesos",
+            )
             val_f1[name] = fit["best_macro_f1"]
             extra = {"best_epoch": fit["best_epoch"], "history": fit["history"]}
             # X_* ya están topados si hace falta: cap_ps=False evita topar dos veces.
+            train_seconds = time.perf_counter() - t_fit
+            n_params = int(sum(p.numel() for p in model.parameters() if p.requires_grad))
             art = Artifact(model, fit["scaler_mean"], fit["scaler_std"], list(CLASSES), cols, args.use_dst_port, name)
+            pred_va = names[art.predict_proba(X_va).argmax(axis=1)] if len(X_va) else np.array([], dtype=str)
             pred_te = names[art.predict_proba(X_te).argmax(axis=1)] if len(X_te) else np.array([], dtype=str)
             if val_f1[name] > best_val:
                 best_name, best_val = name, val_f1[name]
@@ -252,6 +339,9 @@ def main(argv: Sequence[str] | None = None) -> int:
         res["recall_by_attack"] = recall_by_group(names[y_te], pred_te, test_attack)
         sub = evaluate(names[y_te][no_super], pred_te[no_super], CLASSES)
         res["test_sin_superpaquetes"] = {**sub, "n": int(no_super.sum())}
+        val_res = evaluate(names[y_va], pred_va, CLASSES)
+        val_sub = evaluate(names[y_va][no_super_va], pred_va[no_super_va], CLASSES)
+        res["val_sin_superpaquetes"] = {**val_sub, "n": int(no_super_va.sum())}
         results[name] = res
         report = {
             "model": name,
@@ -259,6 +349,17 @@ def main(argv: Sequence[str] | None = None) -> int:
             "cap_packet_size": args.cap_packet_size,
             "augment_latency": args.augment_latency,
             "val_macro_f1": val_f1[name],
+            "seed": args.seed,
+            "ablation": args.ablation,
+            **run_cfg,
+            "epochs": args.epochs,
+            "max_rows_per_class": args.max_rows_per_class,
+            "days": list(args.days),
+            "git_commit": commit,
+            "train_seconds": train_seconds,
+            "n_params": n_params,
+            **n_counts,
+            "val": val_res,
             **extra,
             **res,
         }
@@ -268,6 +369,9 @@ def main(argv: Sequence[str] | None = None) -> int:
     text = format_report(results)
     if results:
         text += "\n" + format_parity_section(results)
+        text += "\n" + format_parity_section(
+            results, "val_sin_superpaquetes", VAL_PARITY_TITLE, "validación"
+        )
     text += "\n"
     flags = f"use_dst_port={args.use_dst_port}, cap_packet_size={args.cap_packet_size}, augment_latency={args.augment_latency}"
     if best_name is not None:
