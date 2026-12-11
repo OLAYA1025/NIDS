@@ -1,59 +1,51 @@
-# NidsPanel
+# NIDS Monitor — Frontend
 
-This project was generated using [Angular CLI](https://github.com/angular/angular-cli) version 22.2.4.
+Frontend Angular del panel de monitorización de seguridad de red (NIDS).
 
-## Development server
+## Requisitos
 
-To start a local development server, run:
+- Node.js compatible con la versión de Angular del proyecto.
+- npm.
+- Angular CLI no es obligatorio instalarlo globalmente: se puede ejecutar con `npx ng`.
 
-```bash
-ng serve
-```
+## Desarrollo local
 
-Once the server is running, open your browser and navigate to `http://localhost:4200/`. The application will automatically reload whenever you modify any of the source files.
-
-## Code scaffolding
-
-Angular CLI includes powerful code scaffolding tools. To generate a new component, run:
+Desde esta carpeta:
 
 ```bash
-ng generate component component-name
+npm install
+npm start
 ```
 
-For a complete list of available schematics (such as `components`, `directives`, or `pipes`), run:
+La aplicación estará disponible en `http://localhost:4200`.
+
+Para compilar:
 
 ```bash
-ng generate --help
+npm run build
 ```
 
-## Building
+## Estado de esta versión
 
-To build the project run:
+Esta primera versión implementa la estructura visual y el enrutamiento:
 
-```bash
-ng build
-```
+- Inicio de sesión (interfaz preparada; autenticación aún no conectada).
+- Resumen.
+- Alertas.
+- Tráfico.
+- Destinos externos.
+- Dispositivos.
+- Layout compartido con navegación lateral, selector de rango y aviso de integración pendiente.
 
-This will compile your project and store the build artifacts in the `dist/` directory. By default, the production build optimizes your application for performance and speed.
+Las páginas de monitorización muestran estados de preparación, no datos ficticios presentados como información real.
 
-## Running unit tests
+## Documentación del proyecto
 
-To execute unit tests with the [Vitest](https://vitest.dev/) test runner, use the following command:
+La guía funcional y técnica está en [`../docs/fase2/guia-frontend.md`](../docs/fase2/guia-frontend.md). El diseño de Fase 2 tiene prioridad si existe alguna diferencia con la guía.
 
-```bash
-ng test
-```
+## Próximas etapas
 
-## Running end-to-end tests
-
-For end-to-end (e2e) testing, run:
-
-```bash
-ng e2e
-```
-
-Angular CLI does not come with an end-to-end testing framework by default. You can choose one that suits your needs.
-
-## Additional Resources
-
-For more information on using the Angular CLI, including detailed command references, visit the [Angular CLI Overview and Command Reference](https://angular.dev/tools/cli) page.
+1. Implementar la página de Alertas con mocks basados en `contract/v1/examples/`.
+2. Integrar el contrato de la API y los tipos generados desde OpenAPI.
+3. Conectar autenticación, manejo de sesión y SSE.
+4. Implementar estadísticas, tráfico, destinos y dispositivos.

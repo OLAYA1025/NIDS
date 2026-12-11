@@ -1,0 +1,35 @@
+<section class="page-heading">
+  <div>
+    <div class="eyebrow"><span class="eyebrow-line"></span>{{ eyebrow }}</div>
+    <h1>{{ title }}</h1>
+    <p>{{ description }}</p>
+  </div>
+  <div class="heading-meta"><span class="live-dot"></span> VISTA DE DESARROLLO</div>
+</section>
+
+<section class="placeholder-panel">
+  <div class="placeholder-art">
+    <div class="art-ring ring-outer"></div>
+    <div class="art-ring ring-inner"></div>
+    <div class="art-core">
+      @switch (icon) {
+        @case ('overview') { <svg viewBox="0 0 24 24"><rect x="3" y="3" width="8" height="8" rx="1.5"/><rect x="14" y="3" width="7" height="5" rx="1.5"/><rect x="14" y="11" width="7" height="10" rx="1.5"/><rect x="3" y="14" width="8" height="7" rx="1.5"/></svg> }
+        @case ('alerts') { <svg viewBox="0 0 24 24"><path d="M12 3 21 7v5.5c0 4.7-3.2 7.7-9 9.5-5.8-1.8-9-4.8-9-9.5V7l9-4Z"/><path d="M12 8v5m0 3h.01"/></svg> }
+        @case ('traffic') { <svg viewBox="0 0 24 24"><path d="M3 12h4l3-8 4 16 3-8h4"/></svg> }
+        @case ('destinations') { <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M3.5 9h17M3.5 15h17M12 3c2.2 2.4 3.3 5.4 3.3 9s-1.1 6.6-3.3 9c-2.2-2.4-3.3-5.4-3.3-9S9.8 5.4 12 3Z"/></svg> }
+        @case ('devices') { <svg viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="13" rx="2"/><path d="M8 21h8m-4-4v4"/></svg> }
+      }
+    </div>
+  </div>
+  <div class="placeholder-copy">
+    <span class="status-pill"><span></span> ESTRUCTURA LISTA</span>
+    <h2>Esta vista se está preparando</h2>
+    <p>La navegación y la estructura principal ya están configuradas. El contenido funcional de esta sección se implementará en las siguientes etapas, siguiendo el contrato de datos del proyecto.</p>
+    <div class="planned-list">
+      @for (detail of details; track detail) {
+        <div class="planned-item"><span class="planned-check">✓</span>{{ detail }}</div>
+      }
+    </div>
+    <div class="placeholder-footnote"><span class="info-symbol">i</span> No se muestran datos simulados para evitar confundirlos con información real de la red.</div>
+  </div>
+</section>
