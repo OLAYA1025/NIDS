@@ -1,51 +1,34 @@
 # NIDS Monitor — Frontend
 
-Frontend Angular del panel de monitorización de seguridad de red (NIDS).
-
-## Requisitos
-
-- Node.js compatible con la versión de Angular del proyecto.
-- npm.
-- Angular CLI no es obligatorio instalarlo globalmente: se puede ejecutar con `npx ng`.
-
-## Desarrollo local
-
-Desde esta carpeta:
-
-```bash
-npm install
-npm start
-```
-
-La aplicación estará disponible en `http://localhost:4200`.
-
-Para compilar:
-
-```bash
-npm run build
-```
+Panel web para el proyecto NIDS, construido con Angular standalone y SCSS.
 
 ## Estado de esta versión
 
-Esta primera versión implementa la estructura visual y el enrutamiento:
+**V2 — Página de Alertas funcional con datos de demostración.**
 
-- Inicio de sesión (interfaz preparada; autenticación aún no conectada).
-- Resumen.
-- Alertas.
-- Tráfico.
-- Destinos externos.
-- Dispositivos.
-- Layout compartido con navegación lateral, selector de rango y aviso de integración pendiente.
+- Se conserva el layout oscuro, navegación y diseño responsive de V1.
+- La página Alertas usa los ejemplos oficiales de `contract/v1/examples/alerts.jsonl` y `alerts.flows.jsonl` del repositorio NIDS.
+- Incluye filtros por estado, clase, IP y fechas; detalle; resumen de indicadores; tabla de flujos; historial y notas locales; clasificación de operador; exportación JSONL de las alertas revisadas/falsas alarmas que coincidan con los filtros.
+- Los cambios de estado y notas se mantienen solo mientras la aplicación está abierta. No se envían ni guardan en el backend.
+- Las demás páginas siguen siendo placeholders. Login, SSE, autenticación, API real y persistencia todavía no están integrados.
 
-Las páginas de monitorización muestran estados de preparación, no datos ficticios presentados como información real.
+## Requisitos
+
+Usa una versión de Node.js compatible con la versión de Angular resuelta en `package-lock.json`.
+
+## Ejecutar
+
+```bash
+npm ci
+npm start
+```
+
+Abre `http://localhost:4200`.
+
+## Próximo paso
+
+Integrar la página con el endpoint real `GET /api/v1/alerts` cuando el backend publique su contrato OpenAPI, y trasladar cambios de estado/notas al backend (`PATCH /alerts/{id}` y `POST /alerts/{id}/notes`).
 
 ## Documentación del proyecto
 
-La guía funcional y técnica está en [`../docs/fase2/guia-frontend.md`](../docs/fase2/guia-frontend.md). El diseño de Fase 2 tiene prioridad si existe alguna diferencia con la guía.
-
-## Próximas etapas
-
-1. Implementar la página de Alertas con mocks basados en `contract/v1/examples/`.
-2. Integrar el contrato de la API y los tipos generados desde OpenAPI.
-3. Conectar autenticación, manejo de sesión y SSE.
-4. Implementar estadísticas, tráfico, destinos y dispositivos.
+Consulta `../docs/fase2/guia-frontend.md` y `../docs/superpowers/specs/2026-12-03-nids-phase2-design.md`. El diseño de fase 2 prevalece si hay diferencias.
