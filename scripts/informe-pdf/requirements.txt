@@ -1,4 +1,0 @@
-fonttools==4.69.1
-mistune==3.4.0
-pymupdf==2.2
-pypdf==7.3.1
