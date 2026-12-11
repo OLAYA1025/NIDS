@@ -1,0 +1,16 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "DELETE FROM device_ip\n             WHERE ip = $1 AND mac = $3::text::macaddr\n               AND since = (SELECT min(since) FROM device_ip WHERE ip = $1 AND since > $2)",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Inet",
+        "Timestamptz",
+        "Text"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "deb03bf4de8e78f886f44a8d75df98520dd0980b9a53fb125a777a542a3e2e7e"
+}

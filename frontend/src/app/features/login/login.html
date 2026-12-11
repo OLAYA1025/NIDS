@@ -9,14 +9,15 @@
     <div class="login-eyebrow">ACCESO RESTRINGIDO</div>
     <h1>Bienvenido de nuevo</h1>
     <p class="login-description">Inicia sesión para acceder al panel de monitorización de seguridad de red.</p>
-    <form>
+    <form (ngSubmit)="submit()" novalidate>
       <label for="username">Usuario</label>
-      <div class="input-wrap"><svg viewBox="0 0 24 24"><circle cx="12" cy="8" r="4"/><path d="M4 21a8 8 0 0 1 16 0"/></svg><input id="username" name="username" type="text" placeholder="Tu usuario" autocomplete="username" disabled></div>
+      <div class="input-wrap"><svg viewBox="0 0 24 24"><circle cx="12" cy="8" r="4"/><path d="M4 21a8 8 0 0 1 16 0"/></svg><input id="username" name="username" type="text" placeholder="Tu usuario" autocomplete="username" [(ngModel)]="username"></div>
       <label for="password">Contraseña</label>
-      <div class="input-wrap"><svg viewBox="0 0 24 24"><rect x="4" y="10" width="16" height="11" rx="2"/><path d="M8 10V7a4 4 0 0 1 8 0v3"/></svg><input id="password" name="password" type="password" placeholder="Tu contraseña" autocomplete="current-password" disabled></div>
-      <button type="button" disabled>Autenticación pendiente <span>→</span></button>
+      <div class="input-wrap"><svg viewBox="0 0 24 24"><rect x="4" y="10" width="16" height="11" rx="2"/><path d="M8 10V7a4 4 0 0 1 8 0v3"/></svg><input id="password" name="password" type="password" placeholder="Tu contraseña" autocomplete="current-password" [(ngModel)]="password"></div>
+      @if (error()) { <p class="login-error" role="alert">{{ error() }}</p> }
+      <button type="submit" [disabled]="sending()">{{ sending() ? 'Entrando…' : 'Entrar' }} <span>→</span></button>
     </form>
-    <div class="login-notice"><span>i</span> El inicio de sesión estará disponible cuando se integre el servicio de autenticación del backend.</div>
+    <div class="login-notice"><span>i</span> La cuenta se crea en el equipo del backend. Si no la tienes, pídesela a quien lo administra.</div>
   </main>
   <footer class="login-footer">NIDS MONITOR <span>·</span> PANEL DE SEGURIDAD <span>·</span> FASE 2</footer>
 </div>

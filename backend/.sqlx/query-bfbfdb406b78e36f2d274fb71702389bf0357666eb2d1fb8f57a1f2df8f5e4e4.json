@@ -1,0 +1,23 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "INSERT INTO flow_alert (flow_id, ts, src_ip, src_port, dst_ip, dst_port,\n                                     protocol, label, confidence, alert_id)\n             SELECT * FROM unnest($1::uuid[], $2::timestamptz[], $3::inet[], $4::int[],\n                                  $5::inet[], $6::int[], $7::smallint[], $8::text[],\n                                  $9::float8[], $10::uuid[])\n             ON CONFLICT DO NOTHING",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "UuidArray",
+        "TimestamptzArray",
+        "InetArray",
+        "Int4Array",
+        "InetArray",
+        "Int4Array",
+        "Int2Array",
+        "TextArray",
+        "Float8Array",
+        "UuidArray"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "bfbfdb406b78e36f2d274fb71702389bf0357666eb2d1fb8f57a1f2df8f5e4e4"
+}

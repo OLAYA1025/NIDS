@@ -1,0 +1,103 @@
+<section class="heading">
+  <div>
+    <div class="eyebrow">ANÁLISIS DE TRÁFICO</div>
+    <h1>Tráfico</h1>
+    <p>Explora el volumen de datos y las conversaciones observadas en la red.</p>
+  </div>
+</section>
+<app-load-state [source]="source" />
+@if (source.data(); as data) {
+  <div [class.stale]="source.stale()">
+    <div class="stats">
+      <article>
+        <small>Volumen total</small><strong>{{ totals().bytes | bytes }}</strong
+        ><em>Entrante y saliente</em>
+      </article>
+      <article>
+        <small>Paquetes observados</small><strong>{{ totals().packets | number }}</strong
+        ><em>En el periodo</em>
+      </article>
+      <article>
+        <small>Conversaciones</small><strong>{{ data.conversations.total | number }}</strong
+        ><em>Parejas de equipos distintas</em>
+      </article>
+      <article>
+        <small>Mayor velocidad media</small>
+        @if (totals().busiest; as busiest) {
+          <strong>{{ busiest.rate }}</strong>
+          <em>
+            En {{ data.series.step === 'hour' ? 'una hora' : 'un minuto' }}:
+            {{ busiest.ts | date: 'd MMM, HH:mm' }}
+          </em>
+        } @else {
+          <strong>—</strong><em>Sin tráfico</em>
+        }
+      </article>
+    </div>
+    <section class="panel">
+      <div class="panel-head">
+        <div>
+          <h2>Transferencia de datos</h2>
+          <p>Comparación de tráfico entrante y saliente</p>
+        </div>
+      </div>
+      <app-traffic-chart kind="bars" [series]="data.series" />
+    </section>
+    <section class="panel">
+      <div class="panel-head">
+        <div>
+          <h2>Equipos con más tráfico</h2>
+          <p>Lo que se envían dos equipos de la red cuenta para los dos</p>
+        </div>
+        <span class="count">
+          {{ data.hosts.items.length }} de {{ data.hosts.total | number }}
+        </span>
+      </div>
+      <app-top-hosts [hosts]="data.hosts.items" />
+    </section>
+    <section class="panel table-panel">
+      <div class="panel-head">
+        <div>
+          <h2>Conversaciones principales</h2>
+          <p>Parejas de equipos que más datos se han enviado</p>
+        </div>
+        <span class="count">
+          {{ data.conversations.items.length }} de {{ data.conversations.total | number }}
+        </span>
+      </div>
+      <div class="table-wrap">
+        <table>
+          <thead>
+            <tr>
+              <th>Origen</th>
+              <th>Destino</th>
+              <th>Flujos</th>
+              <th>Enviado</th>
+              <th>Recibido</th>
+              <th>Volumen</th>
+            </tr>
+          </thead>
+          <tbody>
+            @for (row of data.conversations.items; track row.src_ip + ' ' + row.dst_ip) {
+              <tr>
+                <td>{{ row.src_ip }}</td>
+                <td>{{ row.dst_ip }}</td>
+                <td>{{ row.flows | number }}</td>
+                <td>{{ row.src2dst_bytes | bytes }}</td>
+                <td>{{ row.dst2src_bytes | bytes }}</td>
+                <td>{{ row.total_bytes | bytes }}</td>
+              </tr>
+            } @empty {
+              <tr>
+                <td colspan="6" class="empty">No hay conversaciones en este periodo.</td>
+              </tr>
+            }
+          </tbody>
+        </table>
+      </div>
+      <div class="footnote">
+        El origen es quien inicia la conexión. Enviado es lo que va del origen al destino.
+      </div>
+    </section>
+  </div>
+}

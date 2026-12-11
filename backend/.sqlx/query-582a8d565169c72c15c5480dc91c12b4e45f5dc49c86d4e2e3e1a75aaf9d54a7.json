@@ -1,0 +1,44 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "INSERT INTO traffic_flow (flow_id, first_ts, last_ts, src_ip, src_port, src_mac,\n                                       dst_ip, dst_port, dst_mac, protocol, ip_version,\n                                       src2dst_bytes, dst2src_bytes, src2dst_packets,\n                                       dst2src_packets, in_scope, expiration)\n             SELECT * FROM unnest($1::uuid[], $2::timestamptz[], $3::timestamptz[], $4::inet[],\n                                  $5::int[], $6::text[]::macaddr[], $7::inet[], $8::int[],\n                                  $9::text[]::macaddr[], $10::smallint[], $11::smallint[],\n                                  $12::bigint[], $13::bigint[], $14::bigint[], $15::bigint[],\n                                  $16::bool[], $17::text[])\n             ON CONFLICT DO NOTHING\n             RETURNING flow_id",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "flow_id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "traffic_flow",
+            "name": "flow_id"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "UuidArray",
+        "TimestamptzArray",
+        "TimestamptzArray",
+        "InetArray",
+        "Int4Array",
+        "TextArray",
+        "InetArray",
+        "Int4Array",
+        "TextArray",
+        "Int2Array",
+        "Int2Array",
+        "Int8Array",
+        "Int8Array",
+        "Int8Array",
+        "Int8Array",
+        "BoolArray",
+        "TextArray"
+      ]
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "582a8d565169c72c15c5480dc91c12b4e45f5dc49c86d4e2e3e1a75aaf9d54a7"
+}

@@ -1,0 +1,16 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "INSERT INTO app_user AS u (username, password_hash) VALUES ($1, $2)\n         ON CONFLICT (id) DO UPDATE SET password_hash = excluded.password_hash\n            WHERE $3 AND u.username = excluded.username",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Text",
+        "Text",
+        "Bool"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "65fe7964f74a7dc14e51d43b9b2b7f2dd8d2901eebd0833691b03fbc5368932c"
+}

@@ -1,0 +1,97 @@
+<section class="page-heading">
+  <div>
+    <div class="eyebrow"><span></span> CENTRO DE OPERACIONES</div>
+    <h1>Resumen</h1>
+    <p>Visión general del comportamiento y la seguridad de la red.</p>
+  </div>
+</section>
+<app-load-state [source]="source" />
+@if (source.data(); as data) {
+  <div [class.stale]="source.stale()">
+    <section class="metrics">
+      <article class="metric">
+        <div class="metric-top">Ataques detectados <b class="metric-icon blue">⌁</b></div>
+        <strong>{{ data.overview.attacks | number }}</strong>
+        <small>En el periodo, sin las falsas alarmas</small>
+      </article>
+      <article class="metric">
+        <div class="metric-top">Alertas nuevas <b class="metric-icon amber">!</b></div>
+        <strong>{{ data.overview.new_alerts | number }}</strong>
+        <small>Sin revisar, de cualquier fecha</small>
+      </article>
+      <article class="metric">
+        <div class="metric-top">Dispositivos activos <b class="metric-icon violet">▣</b></div>
+        <strong>{{ data.overview.active_devices | number }}</strong>
+        <small>Han enviado algo en el periodo</small>
+      </article>
+      <article class="metric">
+        <div class="metric-top">Tráfico analizado <b class="metric-icon cyan">⇅</b></div>
+        <strong>{{ data.overview.traffic.total_bytes | bytes }}</strong>
+        <small>
+          {{ data.overview.traffic.down_bytes | bytes }} entrante ·
+          {{ data.overview.traffic.up_bytes | bytes }} saliente
+        </small>
+      </article>
+    </section>
+    <section class="panel traffic-panel">
+      <div class="panel-head">
+        <div>
+          <h2>Actividad de red</h2>
+          <p>Volumen de tráfico a lo largo del periodo seleccionado</p>
+        </div>
+      </div>
+      <app-traffic-chart [series]="data.series" [alerts]="data.alerts.items" />
+      @if (data.alerts.total > data.alerts.items.length) {
+        <p class="note">
+          En el gráfico solo se marcan las {{ data.alerts.items.length }} alertas más recientes.
+        </p>
+      }
+    </section>
+    <div class="lower-grid">
+      <div>
+        <section class="panel">
+          <div class="panel-head">
+            <div>
+              <h2>Distribución de alertas</h2>
+              <p>Por clase de ataque, con las falsas alarmas</p>
+            </div>
+          </div>
+          <div class="distribution">
+            <div class="donut" [style.background]="donut()">
+              <div>
+                <strong>{{ alertTotal() | number }}</strong><small>alertas</small>
+              </div>
+            </div>
+            <div class="dist-list">
+              @for (item of classes(); track item.label) {
+                <div>
+                  <i [style.background]="item.color"></i><span>{{ item.label }}</span
+                  ><b>{{ item.count | number }}</b>
+                </div>
+              }
+            </div>
+          </div>
+        </section>
+        <section class="panel hosts-panel">
+          <div class="panel-head">
+            <div>
+              <h2>Equipos con más tráfico</h2>
+              <p>Los {{ data.hosts.items.length }} que más datos mueven en el periodo</p>
+            </div>
+          </div>
+          <app-top-hosts [hosts]="data.hosts.items" />
+        </section>
+      </div>
+      <section class="panel">
+        <div class="panel-head">
+          <div>
+            <h2>Alertas recientes</h2>
+            <p>Las últimas del periodo, con la confianza del modelo</p>
+          </div>
+          <a routerLink="/alerts">Ver alertas →</a>
+        </div>
+        <app-alert-list [alerts]="recent()" />
+      </section>
+    </div>
+  </div>
+}

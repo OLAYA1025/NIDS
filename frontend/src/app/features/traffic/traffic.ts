@@ -1,9 +1,47 @@
-import { Component } from '@angular/core';
+import { DatePipe, DecimalPipe } from '@angular/common';
+import { Component, computed, inject } from '@angular/core';
+import { forkJoin } from 'rxjs';
+import { BytesPipe, formatRate } from '../../core/format';
+import { NetworkApi } from '../../core/network-api';
+import { rangeData } from '../../core/range-data';
+import { LoadState } from '../../shared/load-state/load-state';
+import { stepMs } from '../../shared/traffic-chart/buckets';
+import { TopHosts } from '../../shared/top-hosts/top-hosts';
+import { TrafficChart } from '../../shared/traffic-chart/traffic-chart';
 
-@Component({selector:'app-traffic',standalone:true,template:`
-<section class="heading"><div><div class="eyebrow">ANÁLISIS DE TRÁFICO</div><h1>Tráfico</h1><p>Explora el volumen de datos y las conversaciones observadas en la red.</p></div><span class="tag">DATOS DE DEMOSTRACIÓN</span></section>
-<div class="notice">ⓘ Datos ficticios para construir y validar la interfaz. No hay captura ni consulta de tráfico real.</div>
-<div class="stats"><article><small>Volumen total</small><strong>2.4 TB</strong><em>↑ 8.2% vs. periodo anterior</em></article><article><small>Paquetes observados</small><strong>18.6 M</strong><em>Conteo ilustrativo</em></article><article><small>Flujos registrados</small><strong>42,891</strong><em>Conversaciones simuladas</em></article><article><small>Pico de transferencia</small><strong>842 Mbps</strong><em>Máximo ilustrativo</em></article></div>
-<section class="panel"><div class="panel-head"><div><h2>Transferencia de datos</h2><p>Comparación de tráfico entrante y saliente</p></div><div class="legend"><i></i> Entrante <i class="cyan"></i> Saliente</div></div><div class="bars"><div class="axis"><span>800 GB</span><span>600 GB</span><span>400 GB</span><span>200 GB</span><span>0</span></div><div class="plot"><div class="line"></div><div class="line"></div><div class="line"></div><div class="line"></div><div class="line"></div><div class="bar-group" aria-label="00 horas"><b style="height:42%"></b><i style="height:24%"></i><small>00 h</small></div><div class="bar-group"><b style="height:55%"></b><i style="height:31%"></i><small>04 h</small></div><div class="bar-group"><b style="height:68%"></b><i style="height:39%"></i><small>08 h</small></div><div class="bar-group"><b style="height:80%"></b><i style="height:48%"></i><small>12 h</small></div><div class="bar-group"><b style="height:63%"></b><i style="height:36%"></i><small>16 h</small></div><div class="bar-group"><b style="height:91%"></b><i style="height:52%"></i><small>20 h</small></div><div class="bar-group"><b style="height:72%"></b><i style="height:41%"></i><small>Ahora</small></div></div></div></section>
-<section class="panel table-panel"><div class="panel-head"><div><h2>Conversaciones principales</h2><p>Flujos con mayor volumen de datos (muestra)</p></div><span class="count">5 registros</span></div><div class="table-wrap"><table><thead><tr><th>Origen</th><th>Destino</th><th>Protocolo</th><th>Paquetes</th><th>Volumen</th><th>Estado</th></tr></thead><tbody><tr><td>192.168.1.24:52144</td><td>198.51.100.10:443</td><td>TCP</td><td>84,210</td><td>1.82 GB</td><td><span class="ok">Normal</span></td></tr><tr><td>192.168.1.18:53002</td><td>203.0.113.21:443</td><td>TCP</td><td>61,809</td><td>940 MB</td><td><span class="ok">Normal</span></td></tr><tr><td>10.0.0.14:5353</td><td>224.0.0.251:5353</td><td>UDP</td><td>42,117</td><td>128 MB</td><td><span class="ok">Normal</span></td></tr><tr><td>192.168.1.31:49822</td><td>198.51.100.45:80</td><td>TCP</td><td>31,902</td><td>86 MB</td><td><span class="review">Revisar</span></td></tr><tr><td>192.168.1.52:60112</td><td>203.0.113.80:53</td><td>UDP</td><td>18,402</td><td>24 MB</td><td><span class="ok">Normal</span></td></tr></tbody></table></div><div class="footnote">Las direcciones reservadas para documentación (RFC 5737) se usan únicamente como ejemplos.</div></section>
-`,styles:[`:host{display:block;color:#e8eef7}.heading{display:flex;justify-content:space-between;align-items:end;margin:3px 0 20px}.eyebrow{font-size:var(--fs-sm);color:#6f9ed7;font-weight:700;letter-spacing:.06em}h1{font:650 var(--fs-3xl) Manrope,sans-serif;margin:9px 0 6px;letter-spacing:-.04em}.heading p,.panel-head p{margin:0;color:#8192a9;font-size:var(--fs-md)}.tag,.count{font-size:var(--fs-xs);color:#a5b4c8;border:1px solid #2b3d55;background:#111d2d;padding:8px 10px;border-radius:6px}.notice{padding:11px 13px;background:#121e2e;border:1px solid #34445a;border-radius:8px;color:#9db0c8;font-size:var(--fs-sm);margin-bottom:14px}.stats{display:grid;grid-template-columns:repeat(4,1fr);gap:12px}.stats article,.panel{background:#101c2c;border:1px solid #22334b;border-radius:10px}.stats article{padding:16px;display:grid;gap:8px}.stats small{color:#91a2b7;font-size:var(--fs-sm)}.stats strong{font:700 var(--fs-2xl) Manrope}.stats em{font-style:normal;color:#7c9fc4;font-size:var(--fs-sm)}.panel{padding:17px 18px;margin-top:14px}.panel-head{display:flex;justify-content:space-between;align-items:start;gap:10px}.panel-head h2{font-size:var(--fs-lg);margin:0 0 5px}.legend{display:flex;align-items:center;gap:7px;color:#91a2b7;font-size:var(--fs-sm)}.legend i{width:7px;height:7px;background:#60a5fa;border-radius:50%}.legend .cyan{background:#22d3ee}.bars{height:230px;display:grid;grid-template-columns:55px 1fr;margin-top:20px}.axis{display:flex;flex-direction:column;justify-content:space-between;padding-bottom:23px;color:var(--text-secondary);font-size:var(--fs-xs)}.plot{position:relative;display:flex;justify-content:space-around;align-items:end;padding:0 10px 23px}.line{position:absolute;left:0;right:0;border-top:1px dashed #2b3b50}.line:nth-child(1){top:0}.line:nth-child(2){top:25%}.line:nth-child(3){top:50%}.line:nth-child(4){top:75%}.line:nth-child(5){bottom:23px}.bar-group{height:100%;width:8%;display:flex;align-items:end;justify-content:center;gap:4px;position:relative}.bar-group b,.bar-group i{display:block;width:13px;max-width:35%;border-radius:4px 4px 0 0;background:#3b82f6;z-index:1}.bar-group i{background:#22d3ee}.bar-group small{position:absolute;bottom:-19px;color:var(--text-secondary);font-size:var(--fs-xs);white-space:nowrap}.table-panel{padding-bottom:12px}.table-wrap{overflow:auto;margin-top:16px}table{width:100%;border-collapse:collapse;white-space:nowrap;text-align:left}th{font-size:var(--fs-xs);color:var(--text-secondary);text-transform:uppercase;letter-spacing:.06em;font-weight:600;padding:10px;border-bottom:1px solid #293b52}td{font-size:var(--fs-sm);color:#b5c2d2;padding:13px 10px;border-bottom:1px solid #202f43}tbody tr:last-child td{border:0}.ok,.review{padding:5px 7px;border-radius:4px;font-size:var(--fs-xs)}.ok{color:#86efac;background:#173b31}.review{color:#fcd34d;background:#45371d}.footnote{border-top:1px solid #22334b;padding:12px 10px 0;color:var(--text-secondary);font-size:var(--fs-xs)}@media(max-width:900px){.stats{grid-template-columns:repeat(2,1fr)}}@media(max-width:600px){.heading{align-items:start;flex-direction:column;gap:12px}.stats{gap:8px}.stats article{padding:12px}.stats strong{font-size:var(--fs-xl)}.panel{padding:14px}.legend{font-size:var(--fs-xs)}}`]}) export class Traffic {}
+const CONVERSATIONS = 10;
+const HOSTS = 10;
+
+@Component({
+  selector: 'app-traffic',
+  standalone: true,
+  imports: [BytesPipe, DatePipe, DecimalPipe, LoadState, TopHosts, TrafficChart],
+  templateUrl: './traffic.html',
+  styleUrl: './traffic.scss',
+})
+export class Traffic {
+  private readonly api = inject(NetworkApi);
+  readonly source = rangeData((bounds) =>
+    forkJoin({
+      series: this.api.series(bounds),
+      hosts: this.api.topHosts(bounds, HOSTS),
+      conversations: this.api.topConversations(bounds, CONVERSATIONS),
+    }),
+  );
+
+  readonly totals = computed(() => {
+    const series = this.source.data()?.series;
+    const totals = { bytes: 0, packets: 0, busiest: null as { ts: string; rate: string } | null };
+    let most = 0;
+    for (const item of series?.items ?? []) {
+      const bytes = item.down_bytes + item.up_bytes;
+      totals.bytes += bytes;
+      totals.packets += item.down_packets + item.up_packets;
+      if (bytes > most) {
+        most = bytes;
+        totals.busiest = { ts: item.ts, rate: formatRate(bytes, stepMs(series!) / 1000) };
+      }
+    }
+    return totals;
+  });
+}

@@ -1,0 +1,92 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT event_id, ts, username, from_status AS \"from_status: AlertStatus\",\n                  to_status AS \"to_status: AlertStatus\", note\n           FROM alert_event\n           WHERE alert_id = $1\n             AND ($2::timestamptz IS NULL OR ts >= $2)\n             AND ($3::timestamptz IS NULL OR ts < $3)\n           ORDER BY event_id\n           LIMIT $4 OFFSET $5",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "event_id",
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "alert_event",
+            "name": "event_id"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "ts",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "alert_event",
+            "name": "ts"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "username",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "alert_event",
+            "name": "username"
+          }
+        }
+      },
+      {
+        "ordinal": 3,
+        "name": "from_status: AlertStatus",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "alert_event",
+            "name": "from_status"
+          }
+        }
+      },
+      {
+        "ordinal": 4,
+        "name": "to_status: AlertStatus",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "alert_event",
+            "name": "to_status"
+          }
+        }
+      },
+      {
+        "ordinal": 5,
+        "name": "note",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "alert_event",
+            "name": "note"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Timestamptz",
+        "Timestamptz",
+        "Int8",
+        "Int8"
+      ]
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      true,
+      true,
+      true
+    ]
+  },
+  "hash": "6ff1da622ec2783c0a97710a8c60f95bcbf02947f77a227993aab871de0aaaa9"
+}

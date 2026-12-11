@@ -4,13 +4,16 @@ Panel web para el proyecto NIDS, construido con Angular standalone y SCSS.
 
 ## Estado de esta versión
 
-**V2 — Página de Alertas funcional con datos de demostración.**
+**Todas las páginas están conectadas al backend.**
 
 - Se conserva el layout oscuro, navegación y diseño responsive de V1.
-- La página Alertas usa los ejemplos oficiales de `contract/v1/examples/alerts.jsonl` y `alerts.flows.jsonl` del repositorio NIDS.
-- Incluye filtros por estado, clase, IP y fechas; detalle; resumen de indicadores; tabla de flujos; historial y notas locales; clasificación de operador; exportación JSONL de las alertas revisadas/falsas alarmas que coincidan con los filtros.
-- Los cambios de estado y notas se mantienen solo mientras la aplicación está abierta. No se envían ni guardan en el backend.
-- Las demás páginas siguen siendo placeholders. Login, SSE, autenticación, API real y persistencia todavía no están integrados.
+- Las alertas, sus flujos y su historial vienen del backend (`src/app/core/alerts-api.ts`), y las nuevas aparecen solas (`src/app/core/live-alerts.ts`).
+- Incluye filtros por estado, clase, IP y fechas; detalle; resumen de indicadores; tabla de flujos; historial y notas; clasificación de operador; exportación JSONL de las alertas revisadas y las falsas alarmas (solo cuentan los filtros de fecha).
+- Los cambios de estado y las notas se guardan en el backend.
+- El inicio y el cierre de sesión son reales: los hace el backend (`src/app/core/auth.ts`). Sin sesión no se puede ver el panel.
+- Resumen, Tráfico, Destinos externos y Dispositivos muestran el rango elegido arriba (`src/app/core/time-range.ts`) y se actualizan cada minuto (`src/app/core/range-data.ts`). Alertas no lo usa, porque tiene sus propios filtros de fecha.
+- Arriba sale un aviso si el detector lleva más de 10 minutos sin mandar datos o si el backend no puede leer la base de datos.
+- Los países, las redes (ASN) y los fabricantes salen como desconocidos si el backend no tiene sus bases: ver [backend/README.md](../backend/README.md).
 
 ## Requisitos
 
@@ -25,9 +28,7 @@ npm start
 
 Abre `http://localhost:4200`.
 
-## Próximo paso
-
-Integrar la página con el endpoint real `GET /api/v1/alerts` cuando el backend publique su contrato OpenAPI, y trasladar cambios de estado/notas al backend (`PATCH /alerts/{id}` y `POST /alerts/{id}/notes`).
+El backend tiene que estar arrancado en `http://127.0.0.1:8080` y tener una cuenta creada: ver [backend/README.md](../backend/README.md). `proxy.conf.mjs` le manda las peticiones a `/api`, así que la cookie de sesión funciona sin configurar nada más.
 
 ## Documentación del proyecto
 

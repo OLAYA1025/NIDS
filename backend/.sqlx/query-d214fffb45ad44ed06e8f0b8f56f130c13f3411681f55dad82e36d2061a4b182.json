@@ -1,0 +1,16 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "INSERT INTO device_ip (ip, since, mac)\n         SELECT $1, $2, $3::text::macaddr\n         WHERE $3::text::macaddr IS DISTINCT FROM (\n             SELECT mac FROM device_ip WHERE ip = $1 AND since <= $2 ORDER BY since DESC LIMIT 1)\n         ON CONFLICT DO NOTHING",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Inet",
+        "Timestamptz",
+        "Text"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "d214fffb45ad44ed06e8f0b8f56f130c13f3411681f55dad82e36d2061a4b182"
+}

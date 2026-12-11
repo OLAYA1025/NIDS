@@ -1,0 +1,19 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "INSERT INTO device AS d (mac, ip, hostname, hostname_ts, first_seen, last_seen)\n         SELECT * FROM unnest($1::text[]::macaddr[], $2::inet[], $3::text[], $4::timestamptz[],\n                              $5::timestamptz[], $6::timestamptz[])\n         ON CONFLICT (mac) DO UPDATE SET\n            ip = CASE WHEN excluded.last_seen >= d.last_seen THEN excluded.ip ELSE d.ip END,\n            hostname = CASE WHEN excluded.hostname_ts >= coalesce(d.hostname_ts, '-infinity')\n                THEN excluded.hostname ELSE d.hostname END,\n            hostname_ts = greatest(d.hostname_ts, excluded.hostname_ts),\n            first_seen = least(d.first_seen, excluded.first_seen),\n            last_seen = greatest(d.last_seen, excluded.last_seen)",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "TextArray",
+        "InetArray",
+        "TextArray",
+        "TimestamptzArray",
+        "TimestamptzArray",
+        "TimestamptzArray"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "6cd2f2e1742b1ca7fa44f875fbdaaca1bcded92ff5ff2a0418626759e2756191"
+}

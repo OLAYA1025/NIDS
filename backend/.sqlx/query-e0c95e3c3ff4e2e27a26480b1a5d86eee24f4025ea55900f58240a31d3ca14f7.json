@@ -1,0 +1,16 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE device d SET up_bytes = d.up_bytes + t.up, down_bytes = d.down_bytes + t.down\n         FROM unnest($1::text[]::macaddr[], $2::bigint[], $3::bigint[]) AS t(mac, up, down)\n         WHERE d.mac = t.mac",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "TextArray",
+        "Int8Array",
+        "Int8Array"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "e0c95e3c3ff4e2e27a26480b1a5d86eee24f4025ea55900f58240a31d3ca14f7"
+}

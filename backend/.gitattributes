@@ -1,0 +1,3 @@
+# SQLx guarda una huella de cada migración aplicada. Si git cambiara los finales
+# de línea (en Windows lo hace por defecto), la daría por modificada y fallaría.
+* text=auto eol=lf

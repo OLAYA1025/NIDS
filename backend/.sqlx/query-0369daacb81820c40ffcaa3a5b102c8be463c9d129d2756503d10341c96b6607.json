@@ -1,0 +1,25 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT count(*) AS \"total!\"\n           FROM alert_flow JOIN flow_alert f USING (flow_id)\n           WHERE alert_flow.alert_id = $1\n             AND ($2::timestamptz IS NULL OR f.ts >= $2)\n             AND ($3::timestamptz IS NULL OR f.ts < $3)",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "total!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Timestamptz",
+        "Timestamptz"
+      ]
+    },
+    "nullable": [
+      null
+    ]
+  },
+  "hash": "0369daacb81820c40ffcaa3a5b102c8be463c9d129d2756503d10341c96b6607"
+}

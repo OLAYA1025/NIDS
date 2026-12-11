@@ -1,0 +1,128 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT f.flow_id, f.ts, f.src_ip AS \"src_ip: IpAddr\", f.src_port,\n                  f.dst_ip AS \"dst_ip: IpAddr\", f.dst_port, f.protocol,\n                  f.label AS \"label: AttackLabel\", f.confidence\n           FROM alert_flow JOIN flow_alert f USING (flow_id)\n           WHERE alert_flow.alert_id = $1\n             AND ($2::timestamptz IS NULL OR f.ts >= $2)\n             AND ($3::timestamptz IS NULL OR f.ts < $3)\n           ORDER BY f.ts, f.flow_id\n           LIMIT $4 OFFSET $5",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "flow_id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "flow_alert",
+            "name": "flow_id"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "ts",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "flow_alert",
+            "name": "ts"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "src_ip: IpAddr",
+        "type_info": "Inet",
+        "origin": {
+          "Table": {
+            "table": "flow_alert",
+            "name": "src_ip"
+          }
+        }
+      },
+      {
+        "ordinal": 3,
+        "name": "src_port",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "flow_alert",
+            "name": "src_port"
+          }
+        }
+      },
+      {
+        "ordinal": 4,
+        "name": "dst_ip: IpAddr",
+        "type_info": "Inet",
+        "origin": {
+          "Table": {
+            "table": "flow_alert",
+            "name": "dst_ip"
+          }
+        }
+      },
+      {
+        "ordinal": 5,
+        "name": "dst_port",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "flow_alert",
+            "name": "dst_port"
+          }
+        }
+      },
+      {
+        "ordinal": 6,
+        "name": "protocol",
+        "type_info": "Int2",
+        "origin": {
+          "Table": {
+            "table": "flow_alert",
+            "name": "protocol"
+          }
+        }
+      },
+      {
+        "ordinal": 7,
+        "name": "label: AttackLabel",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "flow_alert",
+            "name": "label"
+          }
+        }
+      },
+      {
+        "ordinal": 8,
+        "name": "confidence",
+        "type_info": "Float8",
+        "origin": {
+          "Table": {
+            "table": "flow_alert",
+            "name": "confidence"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Timestamptz",
+        "Timestamptz",
+        "Int8",
+        "Int8"
+      ]
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false
+    ]
+  },
+  "hash": "d140d1d749ae7bac29b003bebee26a80ef40336a10e4f3e857a776536bc27a77"
+}

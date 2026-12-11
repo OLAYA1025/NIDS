@@ -1,0 +1,23 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT NOT EXISTS (\n                   SELECT 1 FROM alert a CROSS JOIN LATERAL unnest(a.flow_ids) AS listed(flow_id)\n                   LEFT JOIN flow_alert f USING (flow_id)\n                   WHERE a.alert_id = ANY($1) AND f.flow_id IS NULL\n               ) AS \"complete!\"",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "complete!",
+        "type_info": "Bool",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "UuidArray"
+      ]
+    },
+    "nullable": [
+      null
+    ]
+  },
+  "hash": "d6dacde6d581e7835782110f71fc5194661f1213e34e57531b2a4c6ac48a9113"
+}

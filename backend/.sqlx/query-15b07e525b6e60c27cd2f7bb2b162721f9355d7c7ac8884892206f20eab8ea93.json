@@ -1,0 +1,50 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT file, last_data_ts, last_read_at FROM ingest_offset",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "file",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "ingest_offset",
+            "name": "file"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "last_data_ts",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "ingest_offset",
+            "name": "last_data_ts"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "last_read_at",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "ingest_offset",
+            "name": "last_read_at"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": []
+    },
+    "nullable": [
+      false,
+      true,
+      false
+    ]
+  },
+  "hash": "15b07e525b6e60c27cd2f7bb2b162721f9355d7c7ac8884892206f20eab8ea93"
+}

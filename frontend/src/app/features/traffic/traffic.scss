@@ -1,0 +1,149 @@
+:host {
+  display: block;
+  color: #e8eef7;
+}
+.heading {
+  display: flex;
+  justify-content: space-between;
+  align-items: end;
+  margin: 3px 0 20px;
+}
+.eyebrow {
+  font-size: var(--fs-sm);
+  color: #6f9ed7;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+}
+h1 {
+  font:
+    650 var(--fs-3xl) Manrope,
+    sans-serif;
+  margin: 9px 0 6px;
+  letter-spacing: -0.04em;
+}
+.heading p,
+.panel-head p {
+  margin: 0;
+  color: #8192a9;
+  font-size: var(--fs-md);
+}
+.tag,
+.count {
+  font-size: var(--fs-xs);
+  color: #a5b4c8;
+  border: 1px solid #2b3d55;
+  background: #111d2d;
+  padding: 8px 10px;
+  border-radius: 6px;
+}
+.stats {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 12px;
+}
+.stats article,
+.panel {
+  background: #101c2c;
+  border: 1px solid #22334b;
+  border-radius: 10px;
+}
+.stats article {
+  padding: 16px;
+  display: grid;
+  gap: 8px;
+}
+.stats small {
+  color: #91a2b7;
+  font-size: var(--fs-sm);
+}
+.stats strong {
+  font: 700 var(--fs-2xl) Manrope;
+}
+.stats em {
+  font-style: normal;
+  color: #7c9fc4;
+  font-size: var(--fs-sm);
+}
+.panel {
+  padding: 17px 18px;
+  margin-top: 14px;
+}
+.panel-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: start;
+  gap: 10px;
+}
+.panel-head h2 {
+  font-size: var(--fs-lg);
+  margin: 0 0 5px;
+}
+.table-panel {
+  padding-bottom: 12px;
+}
+.table-wrap {
+  overflow: auto;
+  margin-top: 16px;
+}
+table {
+  width: 100%;
+  border-collapse: collapse;
+  white-space: nowrap;
+  text-align: left;
+}
+th {
+  font-size: var(--fs-xs);
+  color: var(--text-secondary);
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  font-weight: 600;
+  padding: 10px;
+  border-bottom: 1px solid #293b52;
+}
+td {
+  font-size: var(--fs-sm);
+  color: #b5c2d2;
+  padding: 13px 10px;
+  border-bottom: 1px solid #202f43;
+}
+tbody tr:last-child td {
+  border: 0;
+}
+.footnote {
+  border-top: 1px solid #22334b;
+  padding: 12px 10px 0;
+  color: var(--text-secondary);
+  font-size: var(--fs-xs);
+}
+@media (max-width: 900px) {
+  .stats {
+    grid-template-columns: repeat(2, 1fr);
+  }
+}
+@media (max-width: 600px) {
+  .heading {
+    align-items: start;
+    flex-direction: column;
+    gap: 12px;
+  }
+  .stats {
+    gap: 8px;
+  }
+  .stats article {
+    padding: 12px;
+  }
+  .stats strong {
+    font-size: var(--fs-xl);
+  }
+  .panel {
+    padding: 14px;
+  }
+}
+.stale {
+  opacity: 0.5;
+}
+.empty {
+  text-align: center;
+  color: #8192a9;
+  padding: 24px;
+}

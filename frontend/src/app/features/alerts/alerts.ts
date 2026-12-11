@@ -1,39 +1,41 @@
 import { CommonModule, DatePipe, PercentPipe } from '@angular/common';
-import { Component } from '@angular/core';
+import { Component, computed, inject, signal } from '@angular/core';
+import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { FormsModule } from '@angular/forms';
-import { ALERTS_DEMO } from './data/alerts-demo';
+import {
+  EMPTY,
+  Observable,
+  Subject,
+  auditTime,
+  catchError,
+  firstValueFrom,
+  forkJoin,
+  map,
+  switchMap,
+} from 'rxjs';
+import {
+  ALERTS_PER_PAGE,
+  Alert,
+  AlertEvent,
+  AlertFilter,
+  AlertLabel,
+  AlertStatus,
+  AlertsApi,
+  DateRange,
+  FLOWS_PER_PAGE,
+  Flow,
+} from '../../core/alerts-api';
+import { attackerOf, targetOf } from '../../core/alert-text';
+import { LiveAlerts } from '../../core/live-alerts';
 
-type AlertStatus = 'nueva' | 'revisada' | 'falsa_alarma';
-type AlertLabel = 'PortScan' | 'DoS' | 'DDoS' | 'FuerzaBruta';
-interface DemoFlow {
-  flow_id: string;
-  ts: string;
-  src_ip: string;
-  src_port: number;
-  dst_ip: string;
-  dst_port: number;
-  protocol: number;
-  label: AlertLabel;
-  confidence: number;
-}
-interface DemoAlert {
-  alert_id: string;
-  ts: string;
-  type: string;
-  label: AlertLabel;
-  role: 'origen' | 'destino';
-  ip: string;
-  target?: string;
-  flows: number;
-  confidence: number;
-  first_ts: string;
-  last_ts: string;
-  dst_ports: number[];
-  peers: number;
-  flow_ids: string[];
-  sample_flows: DemoFlow[];
-}
-interface AlertEvent { action: string; note?: string; at: string; }
+const STATUS_LABELS: Record<AlertStatus, string> = {
+  nueva: 'Nueva',
+  revisada: 'Revisada',
+  falsa_alarma: 'Falsa alarma',
+};
+
+/** El backend da como mucho estos puertos por alerta. */
+const MAX_PORTS = 10;
 
 @Component({
   selector: 'app-alerts',
@@ -43,6 +45,13 @@ interface AlertEvent { action: string; note?: string; at: string; }
   styleUrl: './alerts.scss',
 })
 export class Alerts {
+  private readonly api = inject(AlertsApi);
+  private readonly listRequests = new Subject<void>();
+  private readonly summaryRequests = new Subject<void>();
+  private readonly detailRequests = new Subject<string>();
+
+  readonly actor = attackerOf;
+  readonly target = targetOf;
   readonly labels: AlertLabel[] = ['PortScan', 'DoS', 'DDoS', 'FuerzaBruta'];
   readonly statuses: { value: AlertStatus | 'todas'; label: string }[] = [
     { value: 'todas', label: 'Todos los estados' },
@@ -50,73 +59,275 @@ export class Alerts {
     { value: 'revisada', label: 'Revisada' },
     { value: 'falsa_alarma', label: 'Falsa alarma' },
   ];
-  readonly alerts: DemoAlert[] = ALERTS_DEMO.map((alert) => ({ ...alert, dst_ports: [...alert.dst_ports], flow_ids: [...alert.flow_ids], sample_flows: alert.sample_flows.map((flow) => ({ ...flow })) } as DemoAlert));
-  readonly statusById: Record<string, AlertStatus> = Object.fromEntries(this.alerts.map(a => [a.alert_id, 'nueva' as AlertStatus]));
-  readonly eventsById: Record<string, AlertEvent[]> = Object.fromEntries(this.alerts.map(a => [a.alert_id, [{ action: 'Alerta recibida por el sistema', at: a.ts }]]));
-  selected: DemoAlert | null = null;
-  statusFilter: AlertStatus | 'todas' = 'todas';
-  labelFilter: AlertLabel | 'todas' = 'todas';
-  ipFilter = '';
-  fromDate = '';
-  toDate = '';
-  note = '';
-  activeTab: 'overview' | 'flows' | 'history' = 'overview';
-  showExportInfo = false;
 
-  get filteredAlerts(): DemoAlert[] {
-    const ip = this.ipFilter.trim().toLowerCase();
-    return [...this.alerts]
-      .filter(a => this.statusFilter === 'todas' || this.statusById[a.alert_id] === this.statusFilter)
-      .filter(a => this.labelFilter === 'todas' || a.label === this.labelFilter)
-      .filter(a => !ip || a.ip.toLowerCase().includes(ip) || (a.target ?? '').toLowerCase().includes(ip))
-      .filter(a => !this.fromDate || new Date(a.ts) >= new Date(`${this.fromDate}T00:00:00`))
-      .filter(a => !this.toDate || new Date(a.ts) <= new Date(`${this.toDate}T23:59:59`))
-      .sort((a, b) => new Date(b.ts).getTime() - new Date(a.ts).getTime());
+  readonly alerts = signal<Alert[]>([]);
+  /** `null` hasta que llega la primera respuesta. */
+  readonly total = signal<number | null>(null);
+  readonly page = signal(1);
+  readonly pages = computed(() => Math.max(1, Math.ceil((this.total() ?? 0) / ALERTS_PER_PAGE)));
+  readonly loadFailed = signal(false);
+  readonly summary = signal<Record<AlertStatus, number> | null>(null);
+  readonly summaryTotal = computed(() => {
+    const summary = this.summary();
+    return summary && summary.nueva + summary.revisada + summary.falsa_alarma;
+  });
+
+  readonly statusFilter = signal<AlertStatus | 'todas'>('todas');
+  readonly labelFilter = signal<AlertLabel | 'todas'>('todas');
+  readonly ipFilter = signal('');
+  readonly fromDate = signal('');
+  readonly toDate = signal('');
+  readonly ipIncomplete = computed(() => !!this.ipFilter().trim() && !isIp(this.ipFilter().trim()));
+  readonly datesReversed = computed(
+    () => !!this.fromDate() && !!this.toDate() && this.fromDate() > this.toDate(),
+  );
+
+  readonly selected = signal<Alert | null>(null);
+  readonly activeTab = signal<'overview' | 'flows' | 'history'>('overview');
+  readonly flows = signal<Flow[]>([]);
+  readonly flowsTotal = signal<number | null>(null);
+  readonly events = signal<AlertEvent[]>([]);
+  readonly detailFailed = signal(false);
+  readonly note = signal('');
+  readonly saving = signal(false);
+  readonly saveFailed = signal(false);
+  readonly exportMessage = signal('');
+
+  constructor() {
+    this.listRequests
+      .pipe(
+        switchMap(() =>
+          this.api.list(this.filter(), this.page()).pipe(
+            catchError(() => {
+              this.loadFailed.set(true);
+              return EMPTY;
+            }),
+          ),
+        ),
+        takeUntilDestroyed(),
+      )
+      .subscribe(({ items, total }) => {
+        this.loadFailed.set(false);
+        this.total.set(total);
+        this.alerts.set(items);
+        // Al cambiar de estado las alertas filtradas, la última página puede desaparecer.
+        if (this.page() > this.pages()) this.goTo(this.pages());
+      });
+
+    this.summaryRequests
+      .pipe(
+        switchMap(() =>
+          forkJoin({
+            nueva: this.api.count({ status: 'nueva' }),
+            revisada: this.api.count({ status: 'revisada' }),
+            falsa_alarma: this.api.count({ status: 'falsa_alarma' }),
+          }).pipe(catchError(() => EMPTY)),
+        ),
+        takeUntilDestroyed(),
+      )
+      .subscribe((summary) => this.summary.set(summary));
+
+    this.detailRequests
+      .pipe(
+        switchMap((id) =>
+          forkJoin({ flows: this.api.flows(id, 1), events: this.api.events(id) }).pipe(
+            catchError(() => {
+              this.detailFailed.set(true);
+              return EMPTY;
+            }),
+          ),
+        ),
+        takeUntilDestroyed(),
+      )
+      .subscribe(({ flows, events }) => {
+        this.detailFailed.set(false);
+        this.flows.set(flows.items);
+        this.flowsTotal.set(flows.total);
+        this.events.set(events.items);
+      });
+
+    const changes = inject(LiveAlerts).changes;
+    changes.pipe(takeUntilDestroyed()).subscribe((change) => {
+      const selected = this.selected();
+      if (!selected || (change && change.alert_id !== selected.alert_id)) return;
+      if (change) this.selected.set(change);
+      this.detailRequests.next(selected.alert_id);
+    });
+    // Un ataque puede traer muchos avisos seguidos.
+    changes.pipe(auditTime(300), takeUntilDestroyed()).subscribe(() => this.reload());
+
+    this.reload();
   }
 
-  get newCount(): number { return Object.values(this.statusById).filter(s => s === 'nueva').length; }
-  get reviewedCount(): number { return Object.values(this.statusById).filter(s => s === 'revisada').length; }
-  get falseCount(): number { return Object.values(this.statusById).filter(s => s === 'falsa_alarma').length; }
-
-  openAlert(alert: DemoAlert): void { this.selected = alert; this.note = ''; this.activeTab = 'overview'; }
-  closeAlert(): void { this.selected = null; }
-  statusOf(alert: DemoAlert): AlertStatus { return this.statusById[alert.alert_id]; }
-  actor(alert: DemoAlert): string { return alert.role === 'destino' ? 'Varios orígenes' : alert.ip; }
-  target(alert: DemoAlert): string {
-    if (alert.role === 'destino') return alert.ip;
-    if (alert.target) return alert.target;
-    const dstIps = new Set(alert.sample_flows.map(flow => flow.dst_ip));
-    if (alert.peers <= 1 && dstIps.size === 1) return [...dstIps][0];
-    return alert.peers === 1 ? '1 destino' : `${alert.peers} destinos`;
-  }
-  ports(alert: DemoAlert): string { return alert.dst_ports.join(', '); }
-  confidenceClass(value: number): string { return value >= 0.9 ? 'high' : value >= 0.75 ? 'medium' : 'low'; }
-
-  updateStatus(status: AlertStatus): void {
-    if (!this.selected) return;
-    const id = this.selected.alert_id;
-    this.statusById[id] = status;
-    this.eventsById[id].push({ action: status === 'revisada' ? 'Alerta marcada como revisada' : 'Alerta marcada como falsa alarma', at: new Date().toISOString(), note: this.note.trim() || undefined });
-    this.note = '';
+  reload(): void {
+    this.listRequests.next();
+    this.summaryRequests.next();
   }
 
-  addNote(): void {
-    if (!this.selected || !this.note.trim()) return;
-    this.eventsById[this.selected.alert_id].push({ action: 'Nota añadida', note: this.note.trim(), at: new Date().toISOString() });
-    this.note = '';
-    this.activeTab = 'history';
+  applyFilters(): void {
+    if (this.datesReversed()) return;
+    this.goTo(1);
   }
 
-  exportJsonl(): void {
-    const eligible = this.filteredAlerts.filter(a => ['revisada', 'falsa_alarma'].includes(this.statusById[a.alert_id]));
-    if (!eligible.length) { this.showExportInfo = true; return; }
-    const lines = eligible.map(a => { const { sample_flows, ...alertData } = a; return JSON.stringify({ ...alertData, status: this.statusById[a.alert_id], related_flows: sample_flows, events: this.eventsById[a.alert_id] }); });
-    const blob = new Blob([lines.join('\n') + '\n'], { type: 'application/x-ndjson;charset=utf-8' });
-    const url = URL.createObjectURL(blob);
-    const anchor = document.createElement('a'); anchor.href = url; anchor.download = 'nids-alertas-revisadas-demo.jsonl'; anchor.click(); URL.revokeObjectURL(url);
-    this.showExportInfo = false;
+  goTo(page: number): void {
+    this.page.set(page);
+    this.listRequests.next();
   }
 
-  clearFilters(): void { this.statusFilter = 'todas'; this.labelFilter = 'todas'; this.ipFilter = ''; this.fromDate = ''; this.toDate = ''; }
-  trackAlert(_: number, alert: DemoAlert): string { return alert.alert_id; }
+  clearFilters(): void {
+    this.statusFilter.set('todas');
+    this.labelFilter.set('todas');
+    this.ipFilter.set('');
+    this.fromDate.set('');
+    this.toDate.set('');
+    this.applyFilters();
+  }
+
+  openAlert(alert: Alert): void {
+    this.selected.set(alert);
+    this.activeTab.set('overview');
+    this.flows.set([]);
+    this.flowsTotal.set(null);
+    this.events.set([]);
+    this.note.set('');
+    this.detailFailed.set(false);
+    this.saveFailed.set(false);
+    this.detailRequests.next(alert.alert_id);
+  }
+
+  closeAlert(): void {
+    this.selected.set(null);
+  }
+
+  async moreFlows(alert: Alert): Promise<void> {
+    const page = Math.floor(this.flows().length / FLOWS_PER_PAGE) + 1;
+    try {
+      const more = await firstValueFrom(this.api.flows(alert.alert_id, page));
+      if (this.selected()?.alert_id !== alert.alert_id) return;
+      this.flowsTotal.set(more.total);
+      this.flows.update((flows) => {
+        const known = new Set(flows.map((flow) => flow.flow_id));
+        return [...flows, ...more.items.filter((flow) => !known.has(flow.flow_id))];
+      });
+    } catch {
+      this.detailFailed.set(true);
+    }
+  }
+
+  updateStatus(status: AlertStatus): Promise<void> {
+    return this.save((id, note) => this.api.changeStatus(id, status, note));
+  }
+
+  async addNote(): Promise<void> {
+    if (!this.note().trim()) return;
+    await this.save((id, note) => this.api.addNote(id, note).pipe(map(() => null)));
+  }
+
+  async exportJsonl(): Promise<void> {
+    this.exportMessage.set('');
+    if (this.datesReversed()) return;
+    const range = this.dateRange();
+    try {
+      // Antes de descargar, para no bajar un fichero vacío ni un error.
+      const counts = await firstValueFrom(
+        forkJoin([
+          this.api.count({ ...range, status: 'revisada' }),
+          this.api.count({ ...range, status: 'falsa_alarma' }),
+        ]),
+      );
+      if (counts[0] + counts[1] === 0) {
+        this.exportMessage.set('No hay alertas revisadas ni falsas alarmas en esas fechas.');
+        return;
+      }
+    } catch {
+      this.exportMessage.set('No se ha podido exportar. Comprueba que el backend está arrancado.');
+      return;
+    }
+    const link = document.createElement('a');
+    link.href = this.api.exportUrl(range);
+    link.download = '';
+    link.click();
+  }
+
+  ports(alert: Alert): string {
+    return alert.dst_ports.join(', ') + (alert.dst_ports.length < MAX_PORTS ? '' : '…');
+  }
+
+  portCount(alert: Alert): string {
+    const count = alert.dst_ports.length;
+    return count < MAX_PORTS ? `${count}` : `${MAX_PORTS} o más`;
+  }
+
+  statusLabel(status: AlertStatus): string {
+    return STATUS_LABELS[status];
+  }
+
+  eventLabel(event: AlertEvent): string {
+    if (event.kind === 'nota' || !event.to_status) return 'Nota añadida';
+    return `Estado: ${STATUS_LABELS[event.to_status].toLowerCase()}`;
+  }
+
+  protocol(flow: Flow): string {
+    return { 1: 'ICMP', 6: 'TCP', 17: 'UDP' }[flow.protocol] ?? `${flow.protocol}`;
+  }
+
+  confidenceClass(value: number): string {
+    return value >= 0.9 ? 'high' : value >= 0.75 ? 'medium' : 'low';
+  }
+
+  trackAlert(_: number, alert: Alert): string {
+    return alert.alert_id;
+  }
+
+  /** Guarda un cambio de la alerta abierta; `send` devuelve cómo queda, si cambia. */
+  private async save(send: (id: string, note: string) => Observable<Alert | null>): Promise<void> {
+    const id = this.selected()?.alert_id;
+    if (!id || this.saving()) return;
+    this.saving.set(true);
+    this.saveFailed.set(false);
+    try {
+      const updated = await firstValueFrom(send(id, this.note().trim()));
+      if (this.selected()?.alert_id === id) {
+        if (updated) this.selected.set(updated);
+        this.note.set('');
+        this.detailRequests.next(id);
+      }
+      this.reload();
+    } catch {
+      this.saveFailed.set(true);
+    } finally {
+      this.saving.set(false);
+    }
+  }
+
+  private filter(): AlertFilter {
+    const [status, label] = [this.statusFilter(), this.labelFilter()];
+    const ip = this.ipFilter().trim();
+    return {
+      status: status === 'todas' ? undefined : status,
+      label: label === 'todas' ? undefined : label,
+      ip: isIp(ip) ? ip : undefined,
+      ...this.dateRange(),
+    };
+  }
+
+  /** Los días elegidos, enteros y en hora local. */
+  private dateRange(): DateRange {
+    return { from: midnight(this.fromDate(), 0), to: midnight(this.toDate(), 1) };
+  }
+}
+
+function midnight(date: string, daysLater: number): string | undefined {
+  if (!date) return undefined;
+  const time = new Date(`${date}T00:00:00`);
+  time.setDate(time.getDate() + daysLater);
+  return time.toISOString();
+}
+
+function isIp(text: string): boolean {
+  if (text.includes(':')) return /^[\da-f:.]+$/i.test(text) && URL.canParse(`http://[${text}]`);
+  const parts = text.split('.');
+  return (
+    parts.length === 4 && parts.every((part) => /^(0|[1-9]\d{0,2})$/.test(part) && +part <= 255)
+  );
 }

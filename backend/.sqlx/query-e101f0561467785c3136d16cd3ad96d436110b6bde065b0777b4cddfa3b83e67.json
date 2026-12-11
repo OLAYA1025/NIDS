@@ -1,0 +1,81 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT src_ip AS \"src_ip: IpAddr\", dst_ip AS \"dst_ip: IpAddr\",\n                  sum(src2dst_bytes)::bigint AS \"src2dst_bytes!\",\n                  sum(dst2src_bytes)::bigint AS \"dst2src_bytes!\",\n                  sum(src2dst_bytes + dst2src_bytes)::bigint AS \"total_bytes!\",\n                  sum(flows)::bigint AS \"flows!\", sum(duration_ms)::bigint AS \"duration_ms!\"\n           FROM traffic_summary\n           WHERE step = $1 AND ts >= $2 AND ts < $3\n             AND ($5::text IS NULL\n                  OR (src_ip <<= $4 AND src_mac = $5::text::macaddr)\n                  OR (dst_ip <<= $4 AND dst_mac = $5::text::macaddr))\n           GROUP BY src_ip, dst_ip\n           ORDER BY sum(src2dst_bytes + dst2src_bytes) DESC, src_ip, dst_ip\n           LIMIT $6 OFFSET $7",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "src_ip: IpAddr",
+        "type_info": "Inet",
+        "origin": {
+          "Table": {
+            "table": "traffic_summary",
+            "name": "src_ip"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "dst_ip: IpAddr",
+        "type_info": "Inet",
+        "origin": {
+          "Table": {
+            "table": "traffic_summary",
+            "name": "dst_ip"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "src2dst_bytes!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 3,
+        "name": "dst2src_bytes!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 4,
+        "name": "total_bytes!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 5,
+        "name": "flows!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 6,
+        "name": "duration_ms!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Text",
+        "Timestamptz",
+        "Timestamptz",
+        "Inet",
+        "Text",
+        "Int8",
+        "Int8"
+      ]
+    },
+    "nullable": [
+      false,
+      false,
+      null,
+      null,
+      null,
+      null,
+      null
+    ]
+  },
+  "hash": "e101f0561467785c3136d16cd3ad96d436110b6bde065b0777b4cddfa3b83e67"
+}

@@ -1,0 +1,117 @@
+<section class="heading">
+  <div>
+    <div class="eyebrow">INVENTARIO DE RED</div>
+    <h1>Dispositivos</h1>
+    <p>Consulta los equipos observados y revisa su actividad dentro de la red.</p>
+  </div>
+</section>
+<app-load-state [source]="source" />
+@if (source.data(); as data) {
+  <div [class.stale]="source.stale()">
+    <div class="stats">
+      <article>
+        <small>Dispositivos identificados</small><strong>{{ data.total | number }}</strong
+        ><span>Desde el principio</span>
+      </article>
+      <article>
+        <small>Vistos en el periodo</small><strong>{{ summary().active | number }}</strong
+        ><span>Con actividad reciente</span>
+      </article>
+      <article>
+        <small>Sin nombre</small><strong>{{ summary().unnamed | number }}</strong
+        ><span>No anuncian ninguno</span>
+      </article>
+      <article>
+        <small>Con alertas asociadas</small
+        ><strong>{{ (summary().withAlerts | number) ?? '…' }}</strong
+        ><span>En el periodo</span>
+      </article>
+    </div>
+    <section class="panel inventory">
+      <div class="panel-head">
+        <div>
+          <h2>Inventario de dispositivos</h2>
+          <p>Equipos detectados en la red local</p>
+        </div>
+        <input
+          [ngModel]="query()"
+          (ngModelChange)="query.set($event)"
+          placeholder="Buscar IP, MAC, nombre…"
+          aria-label="Buscar dispositivo"
+        />
+        <select
+          [ngModel]="activity()"
+          (ngModelChange)="activity.set($event)"
+          aria-label="Filtrar por actividad"
+        >
+          <option value="todos">Todos</option>
+          <option value="vistos">Vistos en el periodo</option>
+          <option value="no-vistos">No vistos en el periodo</option>
+        </select>
+      </div>
+      <div class="table-wrap">
+        <table>
+          <thead>
+            <tr>
+              <th>Dispositivo</th>
+              <th>Dirección IP</th>
+              <th>Dirección MAC</th>
+              <th>Fabricante</th>
+              <th>Última actividad</th>
+              <th>Volumen total</th>
+              <th>Alertas</th>
+            </tr>
+          </thead>
+          <tbody>
+            @for (device of rows(); track device.mac) {
+              <tr>
+                <td>
+                  <div class="device-name">
+                    <span class="device-icon">▣</span
+                    ><a [routerLink]="['/devices', device.mac]">{{
+                      device.hostname ?? 'Sin nombre'
+                    }}</a>
+                  </div>
+                </td>
+                <td>{{ device.ip }}</td>
+                <td class="mac">{{ device.mac }}</td>
+                <td>{{ vendor(device) }}</td>
+                <td>{{ device.last_seen | date: 'd MMM, HH:mm' }}</td>
+                <td>{{ device.total_bytes | bytes }}</td>
+                <td>
+                  <b [class.alert-count]="device.alerts">{{ (device.alerts | number) ?? '…' }}</b>
+                </td>
+              </tr>
+            } @empty {
+              <tr>
+                <td colspan="7" class="empty">No se encontraron dispositivos.</td>
+              </tr>
+            }
+          </tbody>
+        </table>
+      </div>
+      <div class="table-foot">
+        Mostrando {{ rows().length }} de {{ data.total | number }} dispositivos. Las alertas son las
+        del periodo; el volumen, todo desde que se vio por primera vez.
+      </div>
+    </section>
+    <section class="panel info-panel">
+      <div class="panel-head">
+        <div>
+          <h2>Sobre el inventario</h2>
+          <p>Cómo interpretar esta sección</p>
+        </div>
+      </div>
+      <p>
+        El nombre lo elige cada dispositivo, así que puede ser falso. El fabricante se deduce de la
+        MAC con una lista (<code>NIDS_OUI_FILE</code>); si el backend no la tiene, sale
+        «Desconocido». Los móviles suelen inventarse la MAC por privacidad: entonces no hay
+        fabricante y un mismo equipo puede salir dos veces.
+      </p>
+      <p>
+        Una IP puede cambiar con el tiempo y una MAC puede no ser visible en segmentos enrutados. La
+        asociación entre eventos y equipos debe considerar la marca de tiempo.
+      </p>
+    </section>
+  </div>
+}
