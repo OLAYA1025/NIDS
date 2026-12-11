@@ -10,6 +10,7 @@ from sklearn.ensemble import RandomForestClassifier
 from nids.config import CLASSES, feature_columns
 from nids.models import (
     CNN1D,
+    FTTransformer,
     ResidualMLP,
     load_artifact,
     preprocess,
@@ -637,3 +638,82 @@ def test_class_weighted_false_uses_unweighted_cross_entropy(monkeypatch):
             np.testing.assert_allclose(vals[False], F.cross_entropy(logits, torch.from_numpy(y)).item(), rtol=1e-5)
     assert seen[0] is not None and seen[1] is None
     assert vals[True] != pytest.approx(vals[False])
+
+
+# --- FT-Transformer -------------------------------------------------------------
+
+
+def _small_ft(n_features: int = 8, **kw):
+    kw = {"d_token": 16, "n_blocks": 2, "n_heads": 2, **kw}
+    return FTTransformer(n_features, N_CLASSES, **kw)
+
+
+def test_ft_transformer_output_shape_and_param_count():
+    m = _small_ft(10)
+    m.eval()
+    with torch.no_grad():
+        assert m(torch.randn(7, 10)).shape == (7, N_CLASSES)
+    assert m.n_classes == N_CLASSES
+    assert m.init_kwargs["d_token"] == 16 and m.init_kwargs["n_blocks"] == 2
+    # Tamaño por defecto con las 59 features reales: ~63.000 parámetros (R3).
+    full = FTTransformer(len(feature_columns()), N_CLASSES)
+    n = sum(p.numel() for p in full.parameters())
+    assert 0.85 * 63_000 <= n <= 1.15 * 63_000, n
+
+
+def test_ft_transformer_attention_maps():
+    m = _small_ft(8)
+    maps = m.attention_maps(torch.randn(20, 8))
+    assert maps.shape == (2, 8)
+    assert (maps >= 0).all() and (maps <= 1).all()
+    assert (maps.sum(dim=1) <= 1 + 1e-5).all()
+    assert maps.requires_grad is False
+
+
+def test_ft_transformer_artifact_roundtrip(tmp_path):
+    cols = feature_columns()
+    X, y = _toy(n_features=len(cols))
+    torch.manual_seed(0)
+    model = FTTransformer(len(cols), N_CLASSES, d_token=16, n_blocks=1, n_heads=2)
+    out = train_model(model, X, y, X, y, epochs=1, batch_size=64, seed=0, lr=1e-4)
+    path = tmp_path / "ft.pt"
+    save_artifact(str(path), model, out["scaler_mean"], out["scaler_std"], CLASSES, cols, "ft_transformer")
+    art = load_artifact(str(path))
+    assert art.arch == "ft_transformer"
+    p = art.predict_proba(X)
+    assert p.shape == (len(X), N_CLASSES)
+    np.testing.assert_allclose(p.sum(axis=1), 1.0, rtol=1e-5)
+    mean, std = out["scaler_mean"], out["scaler_std"]
+    with torch.no_grad():
+        direct = torch.softmax(model.eval()(torch.from_numpy(preprocess(X, mean, std))), dim=1).numpy()
+    np.testing.assert_allclose(p, direct, rtol=1e-5, atol=1e-6)
+
+
+def test_ft_transformer_learns_separable_toy_data():
+    X_tr, y_tr = _toy(seed=0)
+    X_va, y_va = _toy(seed=0, n_per_class=20)
+    torch.manual_seed(0)
+    model = _small_ft(X_tr.shape[1])
+    out = train_model(model, X_tr, y_tr, X_va, y_va, epochs=3, batch_size=32, seed=0, lr=1e-3)
+    assert out["best_macro_f1"] > 0.9
+
+
+def test_cli_ft_transformer_only_when_requested(tmp_path):
+    from nids.train import ARCH_DEFAULTS, DEFAULT_MODELS, main
+
+    assert DEFAULT_MODELS == ["rf", "residual_mlp", "cnn1d"]
+    assert ARCH_DEFAULTS["ft_transformer"] == {"lr": 1e-4, "weight_decay": 1e-5}
+    processed = tmp_path / "processed"
+    processed.mkdir()
+    for i, day in enumerate(["monday", "tuesday"]):
+        _synthetic_day(i).to_parquet(processed / f"{day}.parquet", index=False)
+    common = [
+        "--processed", str(processed), "--days", "monday", "tuesday",
+        "--epochs", "1", "--max-rows-per-class", "40", "--seed", "0", "--device", "cpu",
+    ]
+    out1 = tmp_path / "a1"
+    assert main([*common, "--out", str(out1)]) == 0
+    assert not (out1 / "report_ft_transformer.json").exists()
+    out2 = tmp_path / "a2"
+    assert main([*common, "--out", str(out2), "--models", "ft_transformer"]) == 0
+    assert (out2 / "report_ft_transformer.json").exists()

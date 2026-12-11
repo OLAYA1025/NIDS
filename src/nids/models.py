@@ -267,7 +267,139 @@ class CNN1D(nn.Module):
         return self.head(z.squeeze(-1))
 
 
-ARCHS: dict[str, type[nn.Module]] = {"residual_mlp": ResidualMLP, "cnn1d": CNN1D}
+class _FTBlock(nn.Module):
+    """Bloque pre-norm del FT-Transformer: atención y FFN, cada una con atajo."""
+
+    def __init__(self, d_token: int, n_heads: int, attn_dropout: float, ffn_dropout: float,
+                 ffn_factor: float, first: bool):
+        super().__init__()
+        # En el primer bloque no hay LayerNorm antes de la atención (como en el artículo).
+        self.norm_attn = None if first else nn.LayerNorm(d_token)
+        self.attn = nn.MultiheadAttention(d_token, n_heads, dropout=attn_dropout, batch_first=True)
+        self.norm_ffn = nn.LayerNorm(d_token)
+        hidden = int(d_token * ffn_factor)
+        self.ffn_in = nn.Linear(d_token, 2 * hidden)
+        self.ffn_drop = nn.Dropout(ffn_dropout)
+        self.ffn_out = nn.Linear(hidden, d_token)
+
+    def forward(self, x: torch.Tensor, return_weights: bool = False):
+        h = x if self.norm_attn is None else self.norm_attn(x)
+        # Con need_weights=True y average_attn_weights=True se devuelve la
+        # atención promediada sobre las cabezas: (batch, secuencia, secuencia).
+        a, w = self.attn(h, h, h, need_weights=return_weights, average_attn_weights=True)
+        x = x + a
+        # ReGLU: se parte la salida en dos mitades (a, b) y se calcula a * relu(b).
+        a_, b_ = self.ffn_in(self.norm_ffn(x)).chunk(2, dim=-1)
+        x = x + self.ffn_out(self.ffn_drop(a_ * torch.relu(b_)))
+        return (x, w) if return_weights else x
+
+
+class FTTransformer(nn.Module):
+    """FT-Transformer (Gorishniy y otros, 2021): un Transformer para datos tabulares.
+
+    Entrada (batch, n_features) -> logits (batch, n_classes).
+
+    Conceptos:
+    - *Token*: un vector de `d_token` números que representa una pieza de la
+      entrada. En un texto, un token es una palabra; aquí cada feature numérica
+      es un token. El tokenizador convierte la feature `x_j` en el vector
+      `x_j * W_j + b_j`, con `W_j` y `b_j` propios de esa feature.
+    - *Atención*: cada token mira a todos los demás y se reescribe como una
+      mezcla ponderada de ellos. Los pesos (qué tanto mira a cada uno) se
+      calculan a partir de los propios tokens y suman 1; así la red aprende qué
+      features conviene combinar. Con varias *cabezas* (`n_heads`) hace esto en
+      paralelo con distintos criterios.
+    - *CLS*: un token extra, aprendido, que se añade al final de la secuencia.
+      No corresponde a ninguna feature: al atender a todas, su salida resume el
+      flujo entero, y es la única que se clasifica.
+    - *Pre-norm*: la LayerNorm (normalizar cada token) va ANTES de la atención y
+      de la FFN, dentro de la rama residual (`x = x + f(LN(x))`). Así el atajo
+      deja pasar la señal y el gradiente sin tocarlos, y entrenar es más
+      estable que con la LayerNorm después. En el primer bloque se omite la de
+      la atención, porque los tokens recién creados ya vienen a escala útil.
+    - La FFN (red densa por token) usa ReGLU: `a * relu(b)` sobre dos mitades.
+
+    Con `d_token=48` y 4 cabezas (el artículo usa 192 y 8) tiene ~63.000
+    parámetros con 59 features: el mismo tamaño que `ResidualMLP`, para que la
+    comparación sea de arquitectura y no de tamaño.
+    """
+
+    def __init__(
+        self,
+        n_features: int,
+        n_classes: int,
+        d_token: int = 48,
+        n_blocks: int = 3,
+        n_heads: int = 4,
+        attn_dropout: float = 0.2,
+        ffn_dropout: float = 0.1,
+        ffn_factor: float = 4 / 3,
+    ):
+        super().__init__()
+        self.init_kwargs = {
+            "n_features": n_features,
+            "n_classes": n_classes,
+            "d_token": d_token,
+            "n_blocks": n_blocks,
+            "n_heads": n_heads,
+            "attn_dropout": attn_dropout,
+            "ffn_dropout": ffn_dropout,
+            "ffn_factor": ffn_factor,
+        }
+        self.n_classes = n_classes
+        self.n_features = n_features
+        bound = 1.0 / d_token**0.5
+        self.weight = nn.Parameter(torch.empty(n_features, d_token).uniform_(-bound, bound))
+        self.bias = nn.Parameter(torch.empty(n_features, d_token).uniform_(-bound, bound))
+        self.cls = nn.Parameter(torch.empty(d_token).uniform_(-bound, bound))
+        self.blocks = nn.ModuleList(
+            [_FTBlock(d_token, n_heads, attn_dropout, ffn_dropout, ffn_factor, first=(i == 0))
+             for i in range(n_blocks)]
+        )
+        self.head_norm = nn.LayerNorm(d_token)
+        self.head = nn.Linear(d_token, n_classes)
+
+    def _tokens(self, x: torch.Tensor) -> torch.Tensor:
+        t = x.unsqueeze(-1) * self.weight + self.bias  # (batch, n_features, d_token)
+        cls = self.cls.expand(len(x), 1, -1)  # el CLS va al final
+        return torch.cat([t, cls], dim=1)
+
+    def forward(self, x: torch.Tensor) -> torch.Tensor:
+        z = self._tokens(x)
+        for block in self.blocks:
+            z = block(z)
+        return self.head(torch.relu(self.head_norm(z[:, -1])))
+
+    def attention_maps(self, Z) -> torch.Tensor:
+        """Atención del token CLS hacia cada feature, por bloque.
+
+        `Z` son features ya preprocesadas (batch, n_features). Devuelve un
+        tensor (n_blocks, n_features): la atención media sobre cabezas y
+        ejemplos de la fila del CLS, sin su atención a sí mismo (por eso cada
+        fila suma como mucho 1). Se calcula en modo `eval` y sin gradientes.
+        OJO: la atención no es una explicación causal. Dice dónde mira el CLS,
+        no cuánto influye cada feature en la decisión.
+        """
+        was_training = self.training
+        self.eval()
+        try:
+            with torch.no_grad():
+                Z = torch.as_tensor(Z, dtype=self.weight.dtype, device=self.weight.device)
+                z = self._tokens(Z)
+                maps = []
+                for block in self.blocks:
+                    z, w = block(z, return_weights=True)
+                    maps.append(w[:, -1, : self.n_features].mean(dim=0))
+                return torch.stack(maps)
+        finally:
+            self.train(was_training)
+
+
+ARCHS: dict[str, type[nn.Module]] = {
+    "residual_mlp": ResidualMLP,
+    "cnn1d": CNN1D,
+    "ft_transformer": FTTransformer,
+}
 
 
 # --- Entrenamiento ------------------------------------------------------------

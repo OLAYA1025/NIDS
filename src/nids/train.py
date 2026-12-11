@@ -47,11 +47,14 @@ TRAIN_FRAC = 0.7  # parte de cada día (y herramienta) que va a train+val; el re
 VAL_FRAC_OF_TRAIN = 0.85
 GAP_S = 120
 ALL_MODELS = ["rf", *ARCHS]
+# Los que se entrenan si no se pasa --models (ft_transformer solo si se pide).
+DEFAULT_MODELS = ["rf", "residual_mlp", "cnn1d"]
 # Tasa de aprendizaje y decaimiento de pesos por arquitectura, cuando no se
 # pasan --lr / --weight-decay.
 ARCH_DEFAULTS: dict[str, dict[str, float]] = {
     "residual_mlp": {"lr": 1e-3, "weight_decay": 1e-4},
     "cnn1d": {"lr": 1e-3, "weight_decay": 1e-4},
+    "ft_transformer": {"lr": 1e-4, "weight_decay": 1e-5},
 }
 # Ablación = quitar una pieza cada vez y medir cuánto empeora el modelo.
 ABLATIONS = ["ninguna", "sin_residual", "sin_batchnorm", "sin_dropout", "sin_pesos"]
@@ -182,7 +185,7 @@ def _parser() -> argparse.ArgumentParser:
     p.add_argument("--days", nargs="+", default=["monday", "tuesday", "wednesday", "friday"])
     p.add_argument("--out", default="artifacts", help="carpeta de salida")
     p.add_argument("--use-dst-port", action="store_true", help="experimento: añadir dst_port como feature")
-    p.add_argument("--models", nargs="+", choices=ALL_MODELS, default=ALL_MODELS)
+    p.add_argument("--models", nargs="+", choices=ALL_MODELS, default=DEFAULT_MODELS)
     p.add_argument("--epochs", type=int, default=30)
     p.add_argument("--max-rows-per-class", type=int, default=None, help="submuestreo del train (no del test)")
     p.add_argument(
