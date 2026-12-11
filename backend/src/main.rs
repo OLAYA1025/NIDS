@@ -1,14 +1,36 @@
 use std::error::Error;
 use std::process::ExitCode;
 
+use clap::{Parser, Subcommand};
 use nids_backend::config::Config;
-use nids_backend::{api, db, ingest};
+use nids_backend::{api, auth, db, ingest};
+use sqlx::PgPool;
 use tokio::net::TcpListener;
+
+/// Backend del panel NIDS. Sin subcomando, arranca la ingesta y la API.
+#[derive(Parser)]
+struct Cli {
+    #[command(subcommand)]
+    command: Option<Command>,
+}
+
+#[derive(Subcommand)]
+enum Command {
+    /// Crea la cuenta del panel. La contraseña se pide por teclado.
+    CreateUser {
+        #[arg(long)]
+        username: String,
+        /// Cambia la contraseña de la cuenta que ya existe y cierra sus sesiones.
+        #[arg(long)]
+        reset: bool,
+    },
+}
 
 #[tokio::main]
 async fn main() -> ExitCode {
+    let cli = Cli::parse();
     tracing_subscriber::fmt::init();
-    match run().await {
+    match run(cli).await {
         Ok(()) => ExitCode::SUCCESS,
         Err(error) => {
             tracing::error!("{error}");
@@ -17,11 +39,34 @@ async fn main() -> ExitCode {
     }
 }
 
-async fn run() -> Result<(), Box<dyn Error>> {
+async fn run(cli: Cli) -> Result<(), Box<dyn Error>> {
     // Sin `.env` se usan las variables del entorno.
     dotenvy::dotenv().ok();
     let config = Config::from_env()?;
+    let pool = db::connect(&config.database_url).await.map_err(|error| {
+        format!(
+            "no se pudo preparar PostgreSQL (¿está en marcha? ¿es correcta DATABASE_URL?): {error}"
+        )
+    })?;
+    match cli.command {
+        None => serve(config, pool).await,
+        Some(Command::CreateUser { username, reset }) => create_user(&pool, &username, reset).await,
+    }
+}
 
+async fn create_user(pool: &PgPool, username: &str, reset: bool) -> Result<(), Box<dyn Error>> {
+    let minimum = auth::MIN_PASSWORD_CHARS;
+    let password =
+        rpassword::prompt_password(format!("Contraseña (mínimo {minimum} caracteres): "))?;
+    if password != rpassword::prompt_password("Repítela: ")? {
+        return Err("las contraseñas no coinciden".into());
+    }
+    auth::create_user(pool, username, &password, reset).await?;
+    println!("Cuenta \"{}\" lista.", username.trim());
+    Ok(())
+}
+
+async fn serve(config: Config, pool: PgPool) -> Result<(), Box<dyn Error>> {
     if !config.data_dir.is_dir() {
         // Si la ruta está mal, el panel quedaría vacío sin ningún error.
         tracing::warn!(dir = %config.data_dir.display(), "NIDS_DATA_DIR no existe todavía");
@@ -30,11 +75,6 @@ async fn run() -> Result<(), Box<dyn Error>> {
         tracing::warn!(bind = %config.bind, "la API queda accesible desde fuera de este equipo");
     }
 
-    let pool = db::connect(&config.database_url).await.map_err(|error| {
-        format!(
-            "no se pudo preparar PostgreSQL (¿está en marcha? ¿es correcta DATABASE_URL?): {error}"
-        )
-    })?;
     let listener = TcpListener::bind(config.bind)
         .await
         .map_err(|error| format!("no se pudo escuchar en {}: {error}", config.bind))?;

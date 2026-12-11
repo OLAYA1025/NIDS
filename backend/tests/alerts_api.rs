@@ -278,7 +278,8 @@ async fn a_database_failure_does_not_leak_details(pool: PgPool) {
 
 #[sqlx::test]
 async fn the_openapi_document_describes_every_endpoint(pool: PgPool) {
-    let api = get_ok(&pool, "/api/docs/openapi.json").await;
+    // Sin sesión: el frontend genera sus tipos desde aquí.
+    let (_, api) = common::get_anonymous(&pool, "/api/docs/openapi.json").await;
 
     let paths: Vec<_> = api["paths"].as_object().unwrap().keys().collect();
     assert_eq!(
@@ -287,6 +288,9 @@ async fn the_openapi_document_describes_every_endpoint(pool: PgPool) {
             "/api/v1/alerts",
             "/api/v1/alerts/{id}",
             "/api/v1/alerts/{id}/flows",
+            "/api/v1/auth/login",
+            "/api/v1/auth/logout",
+            "/api/v1/auth/me",
             "/api/v1/health"
         ]
     );
@@ -295,6 +299,10 @@ async fn the_openapi_document_describes_every_endpoint(pool: PgPool) {
         api["paths"]["/api/v1/alerts"]["get"]["operationId"],
         "list_alerts"
     );
-    let (status, _) = common::get(&pool, "/api/docs/").await;
+    // Las rutas protegidas lo dicen, y las abiertas no.
+    assert!(api["paths"]["/api/v1/alerts"]["get"]["responses"]["401"].is_object());
+    assert!(api["paths"]["/api/v1/alerts"]["get"]["security"].is_array());
+    assert!(api["paths"]["/api/v1/health"]["get"]["security"].is_null());
+    let (status, _) = common::get_anonymous(&pool, "/api/docs/").await;
     assert_eq!(status, StatusCode::OK);
 }

@@ -8,7 +8,7 @@ use sqlx::PgPool;
 use sqlx::postgres::PgPoolOptions;
 
 async fn get_health(pool: PgPool) -> (StatusCode, Value) {
-    common::get(&pool, "/api/v1/health").await
+    common::get_anonymous(&pool, "/api/v1/health").await
 }
 
 #[sqlx::test]
