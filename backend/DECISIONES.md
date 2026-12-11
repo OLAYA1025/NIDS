@@ -17,10 +17,20 @@ en el mismo Pull Request que cambia el código.
 | Crates añadidos después | `serde_json` y `tower`, solo para los tests. Además, `sqlx-cli` como herramienta de desarrollo. | Permiso general para instalar lo necesario. |
 | Respuesta de `GET /health` | **Propuesta, pendiente de confirmar con frontend.** Siempre 200; el estado va en el cuerpo: `status` y `database` (`ok` o `error`) e `ingest`, con `file`, `last_data_ts` y `last_read_at` por fichero. | La documentación no fija la forma. Así el panel lee el motivo aunque falle la base. |
 
+## Tarea 2: ingesta de alertas (2026-12-10)
+
+| Tema | Decisión | Motivo |
+|---|---|---|
+| Ficheros sustituidos | Además del tamaño y el inodo, se guardan los primeros 256 bytes leídos y se comparan en cada lectura. | `nids.fakedata` reescribe el mismo fichero: el inodo no cambia y, si el nuevo es más largo, el tamaño tampoco lo delata. |
+| Validación de líneas | Con los esquemas de `contract/v1/`, incrustados al compilar. | Las mismas reglas que Python. Si cambia un esquema, hay que recompilar. |
+| Líneas inválidas en el log | Se apuntan el fichero, la posición y la regla incumplida, nunca el contenido. | Las líneas reales pueden llevar datos de navegación. |
+| Líneas vacías | Se saltan sin avisar. | Es lo que hace `nids.contract check`. |
+| `last_data_ts` en `/health` | La hora más reciente del fichero actual; si se sustituye, empieza de nuevo. | Es el último dato leído, no el de una sesión anterior. |
+| Crate añadido | `tempfile`, solo para los tests. | Permiso general para instalar lo necesario. |
+
 ## Pendiente de decidir
 
 Se pregunta al empezar cada tarea:
 
-- **Tarea 2:** detección de ficheros sustituidos, duplicados en DNS y concesiones, validación de líneas.
 - **Tareas 3 a 5:** forma de las respuestas y de los errores, rango por defecto, atacantes y objetivos, filtro por IP, sesión, `create-user`, acceso a `/api/docs`, avisos SSE de datos antiguos.
-- **Tareas 6 y 7:** datos más viejos que la retención, totales por dispositivo, tráfico interno, IPv6, picos, dominios, router, historial de IPs, exportación, bases GeoIP y de fabricantes.
+- **Tareas 6 y 7:** duplicados en DNS y concesiones, datos más viejos que la retención, totales por dispositivo, tráfico interno, IPv6, picos, dominios, router, historial de IPs, exportación, bases GeoIP y de fabricantes.
