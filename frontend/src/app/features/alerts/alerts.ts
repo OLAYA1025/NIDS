@@ -1,4 +1,4 @@
-import { CommonModule, DatePipe, DecimalPipe, PercentPipe } from '@angular/common';
+import { CommonModule, DatePipe, PercentPipe } from '@angular/common';
 import { Component } from '@angular/core';
 import { FormsModule } from '@angular/forms';
 import { ALERTS_DEMO } from './data/alerts-demo';
@@ -38,7 +38,7 @@ interface AlertEvent { action: string; note?: string; at: string; }
 @Component({
   selector: 'app-alerts',
   standalone: true,
-  imports: [CommonModule, FormsModule, DatePipe, DecimalPipe, PercentPipe],
+  imports: [CommonModule, FormsModule, DatePipe, PercentPipe],
   templateUrl: './alerts.html',
   styleUrl: './alerts.scss',
 })
