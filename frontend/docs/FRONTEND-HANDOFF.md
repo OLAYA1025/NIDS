@@ -2,7 +2,7 @@
 
 ## Estado de esta versión
 
-V3 es una entrega de interfaz frontend. El inicio de sesión (`src/app/core/auth.ts`) y la página de Alertas, con sus avisos en directo, ya están conectados al backend a través del proxy de `proxy.conf.mjs`. Las demás páginas no: los indicadores, gráficos, dominios, dispositivos y conversaciones que muestran son datos de demostración y no representan actividad real.
+V3 es una entrega de interfaz frontend. Todas las páginas están conectadas al backend a través del proxy de `proxy.conf.mjs`. Ya no quedan datos de demostración en el código.
 
 ## Stack y ejecución
 
@@ -18,27 +18,34 @@ V3 es una entrega de interfaz frontend. El inicio de sesión (`src/app/core/auth
 |---|---|---|
 | `/overview` | `features/overview/overview.ts` | KPIs, actividad, distribución y alertas recientes |
 | `/alerts` | `features/alerts/alerts.ts` | Listado, filtros, detalle, estado, notas, historial y exportación JSONL |
-| `/traffic` | `features/traffic/traffic.ts` | Volumen, paquetes, flujos y conversaciones principales |
+| `/traffic` | `features/traffic/traffic.ts` | Volumen, paquetes, velocidad y conversaciones principales |
 | `/destinations` | `features/destinations/destinations.ts` | Países, ASN, dominios y búsqueda local |
-| `/devices` | `features/devices/devices.ts` | Inventario, estado y búsqueda/filtro local |
+| `/devices` | `features/devices/devices.ts` | Inventario, alertas de cada equipo y búsqueda/filtro local |
 
-## Datos de demostración
+## De dónde sale cada dato
 
-- Resumen, tráfico, destinos y dispositivos: datos declarados en sus respectivos componentes.
-- No usar estos valores como evidencia, métricas operativas o prueba del detector.
+- `src/app/core/alerts-api.ts`: alertas. `src/app/core/live-alerts.ts`: avisos en directo (SSE).
+- `src/app/core/network-api.ts`: resumen, tráfico, destinos y dispositivos.
+- `src/app/core/time-range.ts`: el rango de la barra de arriba. `src/app/core/range-data.ts` pide los datos de ese rango, los repite cada minuto y sabe si han fallado.
+- `src/app/shared/traffic-chart/`: el gráfico de Resumen y Tráfico. Junta los intervalos del backend para dibujarlos; los picos los marca el backend.
 
-## Puntos de integración previstos
+## Qué se quitó al conectar
 
-Cuando el backend esté disponible, sustituir las fuentes locales por servicios Angular bajo `src/app/core/` (por ejemplo `alerts-api.service.ts`, `traffic-api.service.ts`, `devices-api.service.ts`) y definir modelos compartidos en `src/app/core/models/`. Mantener los componentes como capa de presentación y evitar llamadas HTTP directamente desde las plantillas.
+La maqueta mostraba datos que la API no da:
 
-Antes de conectar, el equipo debe confirmar y compartir:
+- Resumen: la comparación con el periodo anterior y la gravedad (alta o media) de las alertas.
+- Tráfico: los puertos, el protocolo, los paquetes y el estado de cada conversación, y el número total de flujos. En su lugar están los flujos y los bytes de cada conversación y el número de conversaciones.
+- Destinos externos: la categoría y la clasificación de los dominios.
+- Dispositivos: el tipo y el estado de cada equipo. En su lugar se filtra por si se ha visto en el periodo.
 
-1. OpenAPI/Swagger definitivo y versión de `/api/v1`.
-2. Esquemas exactos de respuestas, paginación, filtros y errores.
-3. Convención de fechas (se recomienda ISO 8601 UTC) y unidades de tráfico.
-4. Autenticación, expiración de sesión y permisos por rol.
-5. Contrato de SSE: URL, eventos, payload, reconexión y heartbeat.
-6. Semántica de `role=origen` / `role=destino`, estados mutables y campos de notas.
+## Pendiente
+
+El diseño de la Fase 2 lo pide y la API ya lo da:
+
+- Equipos que más datos mueven, en Resumen y Tráfico (`/traffic/top-hosts`).
+- Alertas como puntos en el gráfico del Resumen.
+- Detalle de un dispositivo: tráfico, conversaciones, dominios y alertas (`/devices/{mac}/*`).
+- Aviso de que no llegan datos (`/health`).
 
 ## Contrato funcional que debe respetarse
 
