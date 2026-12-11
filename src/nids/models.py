@@ -585,12 +585,10 @@ class Artifact:
     arch: str
     cap_ps: bool = False
 
-    def predict_proba(self, X: np.ndarray) -> np.ndarray:
-        """Probabilidad de cada clase (orden de `classes`) para cada fila de X.
-
-        `X` es la salida cruda de `to_feature_matrix(df, self.use_dst_port)`.
-        Si `cap_ps`, se aplica `cap_packet_sizes` antes de `preprocess`.
-        """
+    def model_inputs(self, X: np.ndarray) -> np.ndarray:
+        """Entrada exacta de la red para `X` crudo: tope de paquetes (si `cap_ps`)
+        y después `preprocess`. Es el único camino de `X` a la red: lo usan
+        `predict_proba` y `nids.explain`."""
         X = np.asarray(X)
         if X.ndim != 2 or X.shape[1] != len(self.feature_columns):
             raise ValueError(
@@ -598,7 +596,15 @@ class Artifact:
             )
         if self.cap_ps:
             X = cap_packet_sizes(X, self.feature_columns)
-        Z = preprocess(X, self.scaler_mean, self.scaler_std)
+        return preprocess(X, self.scaler_mean, self.scaler_std)
+
+    def predict_proba(self, X: np.ndarray) -> np.ndarray:
+        """Probabilidad de cada clase (orden de `classes`) para cada fila de X.
+
+        `X` es la salida cruda de `to_feature_matrix(df, self.use_dst_port)`.
+        Si `cap_ps`, se aplica `cap_packet_sizes` antes de `preprocess`.
+        """
+        Z = self.model_inputs(X)
         logits = _predict_logits(self.model, Z)
         return torch.softmax(logits, dim=1).numpy().astype(np.float32)
 
