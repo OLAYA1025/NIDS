@@ -429,7 +429,7 @@ def test_deploy_models_excludes_ft_but_architecture_block_has_it(tmp_path: Path)
     assert "**residual_mlp (variante cap_lat)**" in deploy and "ft_transformer" not in deploy.split("Elegido")[1]
     arch = md.split("### Comparación de arquitecturas (cap_lat)")[1].split("##")[0]
     assert "**ft_transformer (variante cap_lat)**" in arch
-    assert "no es desplegable" in arch and "0,34 ms" in arch and "93" in arch and "T3-revision.md" in arch
+    assert "no es desplegable" in arch and "0,34 ms" in arch and "93" in arch and "T3-revision" not in arch
     assert "Comparación provisional, no se puede decidir" in arch
     # Opción CLI: con ft en deploy-models sí compite.
     out2 = runs / "out2"

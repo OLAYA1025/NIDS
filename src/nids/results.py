@@ -49,7 +49,7 @@ DEPLOY_VARIANTS = ["cap_lat"]
 DEPLOY_MODELS = ["residual_mlp", "cnn1d"]
 COST_TEXT = (
     "El FT-Transformer no es desplegable: en CPU tarda 0,34 ms por flujo frente a 0,004 ms de residual_mlp "
-    "(unas 93 veces más lento, medido en CPU, ver `T3-revision.md`), y el detector en vivo, que va en CPU y con cola "
+    "(unas 93 veces más lento, medido en CPU con lotes de flujos), y el detector en vivo, que va en CPU y con cola "
     "acotada, descartaría flujos durante un escaneo. Por eso solo se compara como arquitectura."
 )
 # Modelos que el detector en vivo puede cargar (son redes .pt).
@@ -520,7 +520,7 @@ def _dotplot(summary: pd.DataFrame, xcol: str, seriescol: str, path: str | Path,
                     ax.errorbar([pos], [mean], yerr=[r[f"{col}_std"]], fmt=marker, color=color, capsize=3, lw=1.6)
                 else:
                     ax.plot([pos], [mean], marker, color=color, mfc="white", mew=1.6)
-                ax.annotate(f"n={n}", (pos, mean), textcoords="offset points", xytext=(0, 9), ha="center",
+                ax.annotate(f"n={n}", (pos, mean), textcoords="offset points", xytext=(7, 0), ha="left", va="center",
                             fontsize=7, color=TEXT_MUTED)
         ax.set_xticks(range(len(xs)))
         ax.set_xticklabels(xs, rotation=20, ha="right")
