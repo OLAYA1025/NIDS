@@ -18,7 +18,7 @@ const MISSING: &str = "00000000-0000-4000-8000-000000000000";
 
 async fn app(pool: &PgPool) -> (Router, AlertEvents) {
     let examples = Path::new(env!("CARGO_MANIFEST_DIR")).join("../contract/v1/examples");
-    let alerts = Ingestor::<Alerts>::new(pool.clone(), &examples);
+    let alerts = Ingestor::<Alerts>::new(pool.clone(), &examples, common::lan());
     alerts.ingest_new().await.unwrap();
     common::sign_in(pool).await;
     let events = AlertEvents::default();

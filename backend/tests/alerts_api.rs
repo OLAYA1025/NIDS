@@ -15,13 +15,13 @@ const PORT_SCAN: &str = "d8ae93fb-d978-473a-9563-d56dc887417c";
 
 async fn load_alerts(pool: &PgPool) {
     let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../contract/v1/examples");
-    let ingestor = Ingestor::<Alerts>::new(pool.clone(), &dir);
+    let ingestor = Ingestor::<Alerts>::new(pool.clone(), &dir, common::lan());
     assert_eq!(ingestor.ingest_new().await.unwrap().lines, 4);
 }
 
 async fn load_flows(pool: &PgPool) {
     let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../contract/v1/examples");
-    let ingestor = Ingestor::<FlowAlerts>::new(pool.clone(), &dir);
+    let ingestor = Ingestor::<FlowAlerts>::new(pool.clone(), &dir, common::lan());
     assert_eq!(ingestor.ingest_new().await.unwrap().lines, 84);
 }
 
@@ -293,6 +293,12 @@ async fn the_openapi_document_describes_every_endpoint(pool: PgPool) {
             "/api/v1/auth/login",
             "/api/v1/auth/logout",
             "/api/v1/auth/me",
+            "/api/v1/devices",
+            "/api/v1/devices/{mac}",
+            "/api/v1/devices/{mac}/alerts",
+            "/api/v1/devices/{mac}/conversations",
+            "/api/v1/devices/{mac}/domains",
+            "/api/v1/devices/{mac}/traffic",
             "/api/v1/health",
             "/api/v1/overview",
             "/api/v1/stream",

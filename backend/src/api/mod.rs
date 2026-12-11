@@ -2,6 +2,7 @@
 
 mod alerts;
 mod auth;
+mod devices;
 mod error;
 mod health;
 mod params;
@@ -69,6 +70,12 @@ pub fn router(pool: PgPool, events: AlertEvents, lan: IpNet) -> Router {
         .routes(routes!(traffic::series))
         .routes(routes!(traffic::top_hosts))
         .routes(routes!(traffic::top_conversations))
+        .routes(routes!(devices::list))
+        .routes(routes!(devices::detail))
+        .routes(routes!(devices::device_traffic))
+        .routes(routes!(devices::conversations))
+        .routes(routes!(devices::domains))
+        .routes(routes!(devices::device_alerts))
         .route_layer(middleware::from_fn_with_state(
             state.clone(),
             auth::require_session,

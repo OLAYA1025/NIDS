@@ -1,3 +1,5 @@
+mod common;
+
 use std::fs::{self, OpenOptions};
 use std::io::Write;
 use std::path::{Path, PathBuf};
@@ -47,8 +49,8 @@ async fn position(pool: &PgPool, file: &str) -> Option<i64> {
 
 #[sqlx::test]
 async fn ingests_the_contract_examples(pool: PgPool) {
-    let alerts = Ingestor::<Alerts>::new(pool.clone(), &examples());
-    let flows = Ingestor::<FlowAlerts>::new(pool.clone(), &examples());
+    let alerts = Ingestor::<Alerts>::new(pool.clone(), &examples(), common::lan());
+    let flows = Ingestor::<FlowAlerts>::new(pool.clone(), &examples(), common::lan());
 
     assert_eq!(alerts.ingest_new().await.unwrap().lines, 4);
     assert_eq!(flows.ingest_new().await.unwrap().lines, 84);
@@ -61,7 +63,7 @@ async fn ingests_the_contract_examples(pool: PgPool) {
 
 #[sqlx::test]
 async fn stores_every_field_of_an_alert(pool: PgPool) {
-    let alerts = Ingestor::<Alerts>::new(pool.clone(), &examples());
+    let alerts = Ingestor::<Alerts>::new(pool.clone(), &examples(), common::lan());
     alerts.ingest_new().await.unwrap();
 
     // PostgreSQL compara la fila con la línea original del fichero.
@@ -90,7 +92,7 @@ async fn stores_every_field_of_an_alert(pool: PgPool) {
 
 #[sqlx::test]
 async fn stores_every_field_of_a_flow(pool: PgPool) {
-    let flows = Ingestor::<FlowAlerts>::new(pool.clone(), &examples());
+    let flows = Ingestor::<FlowAlerts>::new(pool.clone(), &examples(), common::lan());
     flows.ingest_new().await.unwrap();
 
     let wrong: i64 = sqlx::query_scalar(
@@ -114,8 +116,8 @@ async fn stores_every_field_of_a_flow(pool: PgPool) {
 
 #[sqlx::test]
 async fn rereading_from_the_start_duplicates_nothing(pool: PgPool) {
-    let alerts = Ingestor::<Alerts>::new(pool.clone(), &examples());
-    let flows = Ingestor::<FlowAlerts>::new(pool.clone(), &examples());
+    let alerts = Ingestor::<Alerts>::new(pool.clone(), &examples(), common::lan());
+    let flows = Ingestor::<FlowAlerts>::new(pool.clone(), &examples(), common::lan());
     alerts.ingest_new().await.unwrap();
     flows.ingest_new().await.unwrap();
     sqlx::query("UPDATE alert SET status = 'revisada'")
@@ -140,7 +142,7 @@ async fn rereading_from_the_start_duplicates_nothing(pool: PgPool) {
 async fn reads_only_what_is_new(pool: PgPool) {
     let dir = TempDir::new().unwrap();
     let lines = example_lines(ALERTS);
-    let alerts = Ingestor::<Alerts>::new(pool.clone(), dir.path());
+    let alerts = Ingestor::<Alerts>::new(pool.clone(), dir.path(), common::lan());
 
     write(&dir, ALERTS, &lines[0]);
     assert_eq!(alerts.ingest_new().await.unwrap().lines, 1);
@@ -155,7 +157,7 @@ async fn an_unfinished_last_line_waits(pool: PgPool) {
     let dir = TempDir::new().unwrap();
     let lines = example_lines(ALERTS);
     let (start, rest) = lines[1].split_at(100);
-    let alerts = Ingestor::<Alerts>::new(pool.clone(), dir.path());
+    let alerts = Ingestor::<Alerts>::new(pool.clone(), dir.path(), common::lan());
 
     write(&dir, ALERTS, &format!("{}{start}", lines[0]));
     assert_eq!(alerts.ingest_new().await.unwrap().lines, 1);
@@ -174,7 +176,7 @@ async fn an_unfinished_last_line_waits(pool: PgPool) {
 async fn a_shorter_file_is_read_from_the_start(pool: PgPool) {
     let dir = TempDir::new().unwrap();
     let lines = example_lines(ALERTS);
-    let alerts = Ingestor::<Alerts>::new(pool.clone(), dir.path());
+    let alerts = Ingestor::<Alerts>::new(pool.clone(), dir.path(), common::lan());
     write(&dir, ALERTS, &lines[..3].concat());
     alerts.ingest_new().await.unwrap();
 
@@ -189,7 +191,7 @@ async fn a_shorter_file_is_read_from_the_start(pool: PgPool) {
 async fn an_emptied_file_starts_over(pool: PgPool) {
     let dir = TempDir::new().unwrap();
     let lines = example_lines(ALERTS);
-    let alerts = Ingestor::<Alerts>::new(pool.clone(), dir.path());
+    let alerts = Ingestor::<Alerts>::new(pool.clone(), dir.path(), common::lan());
     write(&dir, ALERTS, &lines[0]);
     alerts.ingest_new().await.unwrap();
 
@@ -208,7 +210,7 @@ async fn an_emptied_file_starts_over(pool: PgPool) {
 async fn a_longer_rewrite_is_read_from_the_start(pool: PgPool) {
     let dir = TempDir::new().unwrap();
     let lines = example_lines(ALERTS);
-    let alerts = Ingestor::<Alerts>::new(pool.clone(), dir.path());
+    let alerts = Ingestor::<Alerts>::new(pool.clone(), dir.path(), common::lan());
     write(&dir, ALERTS, &lines[0]);
     alerts.ingest_new().await.unwrap();
 
@@ -223,7 +225,7 @@ async fn a_longer_rewrite_is_read_from_the_start(pool: PgPool) {
 async fn a_swapped_file_is_read_from_the_start(pool: PgPool) {
     let dir = TempDir::new().unwrap();
     let lines = example_lines(ALERTS);
-    let alerts = Ingestor::<Alerts>::new(pool.clone(), dir.path());
+    let alerts = Ingestor::<Alerts>::new(pool.clone(), dir.path(), common::lan());
     write(&dir, ALERTS, &lines[..2].concat());
     alerts.ingest_new().await.unwrap();
 
@@ -259,7 +261,7 @@ async fn invalid_lines_are_skipped(pool: PgPool) {
     ]
     .concat();
     write(&dir, ALERTS, &content);
-    let alerts = Ingestor::<Alerts>::new(pool.clone(), dir.path());
+    let alerts = Ingestor::<Alerts>::new(pool.clone(), dir.path(), common::lan());
 
     assert_eq!(alerts.ingest_new().await.unwrap().lines, 2);
 
@@ -274,7 +276,7 @@ async fn bytes_that_are_not_utf8_are_skipped(pool: PgPool) {
     content.extend(example_lines(ALERTS)[0].bytes());
     fs::write(dir.path().join(ALERTS), content).unwrap();
 
-    let alerts = Ingestor::<Alerts>::new(pool.clone(), dir.path());
+    let alerts = Ingestor::<Alerts>::new(pool.clone(), dir.path(), common::lan());
     assert_eq!(alerts.ingest_new().await.unwrap().lines, 1);
 }
 
@@ -286,7 +288,7 @@ async fn unknown_fields_and_windows_line_endings_are_fine(pool: PgPool) {
         .replace('\n', "\r\n");
     write(&dir, ALERTS, &line);
 
-    let alerts = Ingestor::<Alerts>::new(pool.clone(), dir.path());
+    let alerts = Ingestor::<Alerts>::new(pool.clone(), dir.path(), common::lan());
     assert_eq!(alerts.ingest_new().await.unwrap().lines, 1);
     assert_eq!(position(&pool, ALERTS).await, Some(line.len() as i64));
 }
@@ -294,7 +296,7 @@ async fn unknown_fields_and_windows_line_endings_are_fine(pool: PgPool) {
 #[sqlx::test]
 async fn a_missing_file_is_waited_for(pool: PgPool) {
     let dir = TempDir::new().unwrap();
-    let alerts = Ingestor::<Alerts>::new(pool.clone(), dir.path());
+    let alerts = Ingestor::<Alerts>::new(pool.clone(), dir.path(), common::lan());
 
     assert_eq!(alerts.ingest_new().await.unwrap().lines, 0);
     assert_eq!(position(&pool, ALERTS).await, None);
@@ -306,7 +308,7 @@ async fn a_missing_file_is_waited_for(pool: PgPool) {
 /// Si fallan las filas, la posición no avanza: no se pierde ninguna línea.
 #[sqlx::test]
 async fn the_position_moves_only_with_the_rows(pool: PgPool) {
-    let alerts = Ingestor::<Alerts>::new(pool.clone(), &examples());
+    let alerts = Ingestor::<Alerts>::new(pool.clone(), &examples(), common::lan());
     sqlx::raw_sql("ALTER TABLE alert RENAME TO escondida")
         .execute(&pool)
         .await
@@ -333,14 +335,14 @@ async fn large_files_are_read_in_batches(pool: PgPool) {
         .collect();
     write(&dir, FLOWS, &content);
 
-    let flows = Ingestor::<FlowAlerts>::new(pool.clone(), dir.path());
+    let flows = Ingestor::<FlowAlerts>::new(pool.clone(), dir.path(), common::lan());
     assert_eq!(flows.ingest_new().await.unwrap().lines, 10_000);
     assert_eq!(count(&pool, "flow_alert").await, 10_000);
 }
 
 #[sqlx::test]
 async fn health_gets_the_newest_data_time(pool: PgPool) {
-    let alerts = Ingestor::<Alerts>::new(pool.clone(), &examples());
+    let alerts = Ingestor::<Alerts>::new(pool.clone(), &examples(), common::lan());
     alerts.ingest_new().await.unwrap();
 
     let newest: bool = sqlx::query_scalar(

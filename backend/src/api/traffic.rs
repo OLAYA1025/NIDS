@@ -14,8 +14,11 @@ use sqlx::PgPool;
 use sqlx::types::ipnet::IpNet;
 use utoipa::{IntoParams, ToSchema};
 
+use super::devices::Mac;
 use super::error::{ApiError, ErrorBody};
 use super::params::{Page, PageRequest, Query, RangeFilter, check_range};
+use crate::config::router_ip;
+use crate::retention;
 
 /// Rango por defecto, el mismo que el del panel.
 const DEFAULT_RANGE: TimeDelta = TimeDelta::hours(24);
@@ -23,9 +26,6 @@ const DEFAULT_RANGE: TimeDelta = TimeDelta::hours(24);
 /// Hasta aquí se usan los resúmenes por minuto; más allá, los de hora. Deja un
 /// margen sobre los 7 días del panel, que se calculan un poco antes de pedirlos.
 const MAX_MINUTE_RANGE: TimeDelta = TimeDelta::days(8);
-
-/// Lo que se conservan los resúmenes por minuto.
-const MINUTE_RETENTION: TimeDelta = TimeDelta::days(30);
 
 /// Intervalos como mucho en una respuesta: 13 días por minutos, 2 años por horas.
 const MAX_INTERVALS: i64 = 20_000;
@@ -47,15 +47,15 @@ impl Step {
     }
 }
 
-struct Range {
-    from: DateTime<Utc>,
-    to: DateTime<Utc>,
+pub struct Range {
+    pub from: DateTime<Utc>,
+    pub to: DateTime<Utc>,
     step: Step,
 }
 
 impl Range {
     /// Sin horas, las últimas 24. Sin `step`, el que convenga al rango.
-    fn new(
+    pub fn new(
         from: Option<DateTime<Utc>>,
         to: Option<DateTime<Utc>>,
         step: Option<Step>,
@@ -70,7 +70,7 @@ impl Range {
         };
         check_range(Some(from), Some(to))?;
         let step = step.unwrap_or({
-            if to - from > MAX_MINUTE_RANGE || now - from > MINUTE_RETENTION {
+            if to - from > MAX_MINUTE_RANGE || now - from > retention::MINUTE_SUMMARIES {
                 Step::Hour
             } else {
                 Step::Minute
@@ -136,6 +136,16 @@ pub async fn series(
     State(lan): State<IpNet>,
     Query(filter): Query<SeriesFilter>,
 ) -> Result<Json<Series>, ApiError> {
+    series_of(&pool, lan, &filter, None).await.map(Json)
+}
+
+/// La serie de toda la red o, con `mac`, la de un dispositivo.
+pub async fn series_of(
+    pool: &PgPool,
+    lan: IpNet,
+    filter: &SeriesFilter,
+    mac: Option<&Mac>,
+) -> Result<Series, ApiError> {
     let range = Range::new(filter.from, filter.to, filter.step)?;
     let start = range.start()?;
     let step = range.step.duration();
@@ -154,15 +164,22 @@ pub async fn series(
                   sum(CASE WHEN inbound THEN src2dst_bytes ELSE dst2src_bytes END)::bigint AS "down_bytes!",
                   sum(CASE WHEN inbound THEN dst2src_packets ELSE src2dst_packets END)::bigint AS "up_packets!",
                   sum(CASE WHEN inbound THEN src2dst_packets ELSE dst2src_packets END)::bigint AS "down_packets!"
-           FROM (SELECT *, dst_ip <<= $4 AND NOT src_ip <<= $4 AS inbound
-                 FROM traffic_summary WHERE step = $1 AND ts >= $2 AND ts < $3) s
+           FROM (SELECT *, CASE WHEN $5::text IS NULL THEN dst_ip <<= $4 AND NOT src_ip <<= $4
+                                ELSE NOT (src_ip <<= $4 AND src_mac = $5::text::macaddr)
+                           END AS inbound
+                 FROM traffic_summary
+                 WHERE step = $1 AND ts >= $2 AND ts < $3
+                   AND ($5::text IS NULL
+                        OR (src_ip <<= $4 AND src_mac = $5::text::macaddr)
+                        OR (dst_ip <<= $4 AND dst_mac = $5::text::macaddr))) s
            GROUP BY ts"#,
         range.step as _,
         start,
         range.to,
-        lan as _
+        lan as _,
+        mac.map(Mac::as_str)
     )
-    .fetch_all(&pool)
+    .fetch_all(pool)
     .await?;
     let mut rows: HashMap<_, _> = rows.into_iter().map(|row| (row.ts, row)).collect();
 
@@ -186,10 +203,10 @@ pub async fn series(
     for (item, total) in items.iter_mut().zip(totals) {
         item.peak = total as f64 > threshold;
     }
-    Ok(Json(Series {
+    Ok(Series {
         step: range.step,
         items,
-    }))
+    })
 }
 
 /// La media más dos desviaciones típicas.
@@ -304,19 +321,35 @@ pub struct Conversation {
 )]
 pub async fn top_conversations(
     State(pool): State<PgPool>,
+    State(lan): State<IpNet>,
     Query(filter): Query<RangeFilter>,
 ) -> Result<Json<Page<Conversation>>, ApiError> {
+    conversations_of(&pool, lan, &filter, None).await.map(Json)
+}
+
+/// Las de toda la red o, con `mac`, las de un dispositivo.
+pub async fn conversations_of(
+    pool: &PgPool,
+    lan: IpNet,
+    filter: &RangeFilter,
+    mac: Option<&Mac>,
+) -> Result<Page<Conversation>, ApiError> {
     let page = PageRequest::new(filter.page, filter.page_size)?;
     let range = Range::new(filter.from, filter.to, None)?;
     let start = range.start()?;
     let total = sqlx::query_scalar!(
         r#"SELECT count(DISTINCT (src_ip, dst_ip)) AS "total!" FROM traffic_summary
-           WHERE step = $1 AND ts >= $2 AND ts < $3"#,
+           WHERE step = $1 AND ts >= $2 AND ts < $3
+             AND ($5::text IS NULL
+                  OR (src_ip <<= $4 AND src_mac = $5::text::macaddr)
+                  OR (dst_ip <<= $4 AND dst_mac = $5::text::macaddr))"#,
         range.step as _,
         start,
-        range.to
+        range.to,
+        lan as _,
+        mac.map(Mac::as_str)
     )
-    .fetch_one(&pool)
+    .fetch_one(pool)
     .await?;
     let items = sqlx::query_as!(
         Conversation,
@@ -327,18 +360,23 @@ pub async fn top_conversations(
                   sum(flows)::bigint AS "flows!", sum(duration_ms)::bigint AS "duration_ms!"
            FROM traffic_summary
            WHERE step = $1 AND ts >= $2 AND ts < $3
+             AND ($5::text IS NULL
+                  OR (src_ip <<= $4 AND src_mac = $5::text::macaddr)
+                  OR (dst_ip <<= $4 AND dst_mac = $5::text::macaddr))
            GROUP BY src_ip, dst_ip
            ORDER BY sum(src2dst_bytes + dst2src_bytes) DESC, src_ip, dst_ip
-           LIMIT $4 OFFSET $5"#,
+           LIMIT $6 OFFSET $7"#,
         range.step as _,
         start,
         range.to,
+        lan as _,
+        mac.map(Mac::as_str),
         page.limit(),
         page.offset()
     )
-    .fetch_all(&pool)
+    .fetch_all(pool)
     .await?;
-    Ok(Json(page.of(items, total)))
+    Ok(page.of(items, total))
 }
 
 #[derive(Deserialize, IntoParams)]
@@ -396,9 +434,7 @@ pub async fn overview(
     )
     .fetch_one(&pool)
     .await?;
-    // El router es la primera IP de la subred. Una IP que solo recibe puede no
-    // existir: es lo que deja un escaneo de puertos.
-    let router = lan.hosts().next().unwrap_or_else(|| lan.addr());
+    // Una IP que solo recibe puede no existir: es lo que deja un escaneo de puertos.
     let traffic = sqlx::query!(
         r#"WITH s AS (
                SELECT *, dst_ip <<= $4 AND NOT src_ip <<= $4 AS inbound
@@ -415,7 +451,7 @@ pub async fn overview(
         range.start()?,
         range.to,
         lan as _,
-        router as _
+        router_ip(lan) as _
     )
     .fetch_one(&pool)
     .await?;

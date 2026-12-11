@@ -9,13 +9,13 @@ use std::net::IpAddr;
 use chrono::{DateTime, DurationRound, TimeDelta, Utc};
 use serde::Deserialize;
 use sqlx::PgConnection;
+use sqlx::types::ipnet::IpNet;
 use uuid::Uuid;
 
+use super::devices::{self, Sighting};
 use super::{ContractFile, column};
-
-/// Lo que se conservan los flujos. Un fichero releído no debe traer flujos ya
-/// borrados: volverían a sumarse a los resúmenes.
-pub const FLOW_RETENTION: TimeDelta = TimeDelta::days(7);
+use crate::config::is_device;
+use crate::retention;
 
 /// nfstream corta los flujos a los 120 s. Uno que dice durar más que esto tiene
 /// mal las horas, y no se reparte entre miles de minutos.
@@ -47,7 +47,7 @@ pub struct TrafficLine {
 impl ContractFile for Traffic {
     const NAME: &'static str = "traffic.flows.jsonl";
     const SCHEMA: &'static str = include_str!("../../../contract/v1/traffic_flow.schema.json");
-    const MAX_AGE: Option<TimeDelta> = Some(FLOW_RETENTION);
+    const MAX_AGE: Option<TimeDelta> = Some(retention::RAW);
     type Line = TrafficLine;
 
     fn ts(line: &TrafficLine) -> DateTime<Utc> {
@@ -56,6 +56,7 @@ impl ContractFile for Traffic {
 
     async fn insert(
         connection: &mut PgConnection,
+        lan: IpNet,
         lines: &[TrafficLine],
     ) -> sqlx::Result<Vec<Uuid>> {
         let new = sqlx::query_scalar!(
@@ -93,20 +94,26 @@ impl ContractFile for Traffic {
 
         let mut new: HashSet<Uuid> = new.into_iter().collect();
         // `remove`: si un flujo viene dos veces en el lote, cuenta una.
-        let counted = lines
+        let new: Vec<_> = lines
             .iter()
-            .filter(|line| new.remove(&line.flow_id) && line.in_scope);
-        add_to_summaries(connection, &summarize(counted)).await?;
+            .filter(|line| new.remove(&line.flow_id))
+            .collect();
+        let counted: Vec<_> = new.iter().copied().filter(|line| line.in_scope).collect();
+        add_to_summaries(connection, &summarize(&counted)).await?;
+        devices::record(connection, &sightings(lan, &new)).await?;
+        add_to_devices(connection, lan, &counted).await?;
         Ok(Vec::new())
     }
 }
 
 #[derive(PartialEq, Eq, Hash)]
-struct Key {
+struct Key<'a> {
     step: &'static str,
     ts: DateTime<Utc>,
     src_ip: IpAddr,
     dst_ip: IpAddr,
+    src_mac: &'a str,
+    dst_mac: &'a str,
 }
 
 #[derive(Default)]
@@ -119,8 +126,8 @@ struct Sums {
     duration_ms: i64,
 }
 
-fn summarize<'a>(lines: impl Iterator<Item = &'a TrafficLine>) -> Vec<(Key, Sums)> {
-    let mut summaries: HashMap<Key, Sums> = HashMap::new();
+fn summarize<'a>(lines: &[&'a TrafficLine]) -> Vec<(Key<'a>, Sums)> {
+    let mut summaries: HashMap<Key<'a>, Sums> = HashMap::new();
     for line in lines {
         for (index, slice) in split(line.first_ts, line.last_ts).iter().enumerate() {
             let hour = slice.minute.duration_trunc(TimeDelta::hours(1));
@@ -131,6 +138,8 @@ fn summarize<'a>(lines: impl Iterator<Item = &'a TrafficLine>) -> Vec<(Key, Sums
                     ts,
                     src_ip: line.src_ip,
                     dst_ip: line.dst_ip,
+                    src_mac: &line.src_mac,
+                    dst_mac: &line.dst_mac,
                 };
                 let sums = summaries.entry(key).or_default();
                 sums.src2dst_bytes += slice.share(line.src2dst_bytes);
@@ -145,16 +154,75 @@ fn summarize<'a>(lines: impl Iterator<Item = &'a TrafficLine>) -> Vec<(Key, Sums
     summaries.into_iter().collect()
 }
 
+/// Los dispositivos que delata cada flujo. Quien no contesta puede no existir: es
+/// lo que dejan un escaneo o un broadcast.
+fn sightings<'a>(lan: IpNet, lines: &[&'a TrafficLine]) -> Vec<Sighting<'a>> {
+    let mut sightings = Vec::new();
+    for line in lines {
+        for (mac, ip, sent) in [
+            (&line.src_mac, line.src_ip, line.src2dst_packets),
+            (&line.dst_mac, line.dst_ip, line.dst2src_packets),
+        ] {
+            if sent > 0 && is_device(lan, ip) {
+                sightings.push(Sighting {
+                    mac,
+                    ip,
+                    from: line.first_ts.min(line.last_ts),
+                    until: line.last_ts,
+                    hostname: None,
+                });
+            }
+        }
+    }
+    sightings
+}
+
+/// Suma los bytes a los dispositivos que ya están en el inventario.
+async fn add_to_devices(
+    connection: &mut PgConnection,
+    lan: IpNet,
+    lines: &[&TrafficLine],
+) -> sqlx::Result<()> {
+    let mut totals: HashMap<&str, (i64, i64)> = HashMap::new();
+    for line in lines {
+        let (sent, received) = (line.src2dst_bytes, line.dst2src_bytes);
+        for (mac, ip, up, down) in [
+            (&line.src_mac, line.src_ip, sent, received),
+            (&line.dst_mac, line.dst_ip, received, sent),
+        ] {
+            if is_device(lan, ip) {
+                let total = totals.entry(mac).or_default();
+                total.0 += up;
+                total.1 += down;
+            }
+        }
+    }
+    let totals: Vec<_> = totals.into_iter().collect();
+    sqlx::query!(
+        "UPDATE device d SET up_bytes = d.up_bytes + t.up, down_bytes = d.down_bytes + t.down
+         FROM unnest($1::text[]::macaddr[], $2::bigint[], $3::bigint[]) AS t(mac, up, down)
+         WHERE d.mac = t.mac",
+        &column(&totals, |(mac, _)| mac.to_string()),
+        &column(&totals, |(_, (up, _))| *up),
+        &column(&totals, |(_, (_, down))| *down),
+    )
+    .execute(connection)
+    .await?;
+    Ok(())
+}
+
 async fn add_to_summaries(
     connection: &mut PgConnection,
-    summaries: &[(Key, Sums)],
+    summaries: &[(Key<'_>, Sums)],
 ) -> sqlx::Result<()> {
     sqlx::query!(
         "INSERT INTO traffic_summary AS s (step, ts, src_ip, dst_ip, src2dst_bytes, dst2src_bytes,
-                                           src2dst_packets, dst2src_packets, flows, duration_ms)
+                                           src2dst_packets, dst2src_packets, flows, duration_ms,
+                                           src_mac, dst_mac)
          SELECT * FROM unnest($1::text[], $2::timestamptz[], $3::inet[], $4::inet[], $5::bigint[],
-                              $6::bigint[], $7::bigint[], $8::bigint[], $9::bigint[], $10::bigint[])
-         ON CONFLICT (step, ts, src_ip, dst_ip) DO UPDATE SET
+                              $6::bigint[], $7::bigint[], $8::bigint[], $9::bigint[], $10::bigint[],
+                              $11::text[]::macaddr[], $12::text[]::macaddr[])
+         ON CONFLICT (step, ts, src_ip, dst_ip, src_mac, dst_mac) DO UPDATE SET
             src2dst_bytes = s.src2dst_bytes + excluded.src2dst_bytes,
             dst2src_bytes = s.dst2src_bytes + excluded.dst2src_bytes,
             src2dst_packets = s.src2dst_packets + excluded.src2dst_packets,
@@ -171,6 +239,8 @@ async fn add_to_summaries(
         &column(summaries, |(_, sums)| sums.dst2src_packets),
         &column(summaries, |(_, sums)| sums.flows),
         &column(summaries, |(_, sums)| sums.duration_ms),
+        &column(summaries, |(key, _)| key.src_mac.to_owned()),
+        &column(summaries, |(key, _)| key.dst_mac.to_owned()),
     )
     .execute(connection)
     .await?;

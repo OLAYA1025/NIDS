@@ -1,0 +1,15 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "DELETE FROM traffic_summary\n         WHERE (step = 'minute' AND ts < $1) OR (step = 'hour' AND ts < $2)",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Timestamptz",
+        "Timestamptz"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "63f3699d255dc212fe17e480d5f799073ca9247a4ef507fa55e831d792b91aea"
+}

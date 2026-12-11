@@ -1,7 +1,7 @@
 //! Configuración leída de variables de entorno (ver `.env.example`).
 
 use std::fmt;
-use std::net::SocketAddr;
+use std::net::{IpAddr, SocketAddr};
 use std::path::PathBuf;
 
 use sqlx::types::ipnet::IpNet;
@@ -16,6 +16,16 @@ pub struct Config {
     pub bind: SocketAddr,
     /// Las IPs de aquí son equipos de la red; las demás, de fuera.
     pub lan: IpNet,
+}
+
+/// El router, que es la primera IP de la subred.
+pub fn router_ip(lan: IpNet) -> IpAddr {
+    lan.hosts().next().unwrap_or_else(|| lan.addr())
+}
+
+/// Si la IP es de un equipo de la red. El router no cuenta.
+pub fn is_device(lan: IpNet, ip: IpAddr) -> bool {
+    lan.contains(&ip) && ip != router_ip(lan)
 }
 
 #[derive(Debug, PartialEq)]

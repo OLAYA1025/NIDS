@@ -6,3 +6,4 @@ pub mod config;
 pub mod db;
 pub mod events;
 pub mod ingest;
+pub mod retention;

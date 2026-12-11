@@ -5,6 +5,7 @@ use std::net::IpAddr;
 use chrono::{DateTime, Utc};
 use serde::Deserialize;
 use sqlx::PgConnection;
+use sqlx::types::ipnet::IpNet;
 use uuid::Uuid;
 
 use super::{ContractFile, column};
@@ -37,7 +38,11 @@ impl ContractFile for Alerts {
         line.ts
     }
 
-    async fn insert(connection: &mut PgConnection, lines: &[AlertLine]) -> sqlx::Result<Vec<Uuid>> {
+    async fn insert(
+        connection: &mut PgConnection,
+        _: IpNet,
+        lines: &[AlertLine],
+    ) -> sqlx::Result<Vec<Uuid>> {
         let mut new = Vec::new();
         // Una a una: son pocas, y `unnest` no admite una lista dentro de cada fila.
         for line in lines {
@@ -96,6 +101,7 @@ impl ContractFile for FlowAlerts {
 
     async fn insert(
         connection: &mut PgConnection,
+        _: IpNet,
         lines: &[FlowAlertLine],
     ) -> sqlx::Result<Vec<Uuid>> {
         // Un ataque trae miles de flujos: van todos en una sola consulta.

@@ -10,6 +10,7 @@ use sqlx::PgPool;
 use utoipa::{IntoParams, ToSchema};
 use uuid::Uuid;
 
+use super::devices::Mac;
 use super::error::{ApiError, ErrorBody};
 use super::params::{Page, PageRequest, Path, Query, RangeFilter, check_range};
 
@@ -153,12 +154,21 @@ pub async fn list(
     State(pool): State<PgPool>,
     Query(filter): Query<AlertFilter>,
 ) -> Result<Json<Page<Alert>>, ApiError> {
+    page_of(&pool, &filter, None).await.map(Json)
+}
+
+/// Las alertas que cumplen el filtro; con `mac`, solo en las que aparece.
+pub async fn page_of(
+    pool: &PgPool,
+    filter: &AlertFilter,
+    mac: Option<&Mac>,
+) -> Result<Page<Alert>, ApiError> {
     let page = PageRequest::new(filter.page, filter.page_size)?;
     check_range(filter.from, filter.to)?;
-    let total = count(&pool, &filter).await?;
-    let found = fetch(&pool, None, &filter, page.limit(), page.offset()).await?;
+    let total = count(pool, filter, mac).await?;
+    let found = fetch(pool, None, filter, mac, page.limit(), page.offset()).await?;
     let items = found.into_iter().map(|detail| detail.alert).collect();
-    Ok(Json(page.of(items, total)))
+    Ok(page.of(items, total))
 }
 
 /// Una alerta
@@ -244,7 +254,7 @@ pub async fn flows(
 }
 
 pub async fn find(pool: &PgPool, id: Uuid) -> sqlx::Result<Option<AlertDetail>> {
-    let found = fetch(pool, Some(id), &AlertFilter::default(), 1, 0).await?;
+    let found = fetch(pool, Some(id), &AlertFilter::default(), None, 1, 0).await?;
     Ok(found.into_iter().next())
 }
 
@@ -258,7 +268,7 @@ pub async fn exists(pool: &PgPool, id: Uuid) -> sqlx::Result<bool> {
 }
 
 /// Cuántas alertas cumplen el filtro. Las condiciones son las mismas que en `fetch`.
-async fn count(pool: &PgPool, filter: &AlertFilter) -> sqlx::Result<i64> {
+async fn count(pool: &PgPool, filter: &AlertFilter, mac: Option<&Mac>) -> sqlx::Result<i64> {
     sqlx::query_scalar!(
         r#"SELECT count(*) AS "total!" FROM alert a
            WHERE ($1::text IS NULL OR a.status = $1)
@@ -267,12 +277,21 @@ async fn count(pool: &PgPool, filter: &AlertFilter) -> sqlx::Result<i64> {
                     SELECT 1 FROM alert_flow JOIN flow_alert f USING (flow_id)
                     WHERE alert_flow.alert_id = a.alert_id AND $3 IN (f.src_ip, f.dst_ip)))
              AND ($4::timestamptz IS NULL OR a.ts >= $4)
-             AND ($5::timestamptz IS NULL OR a.ts < $5)"#,
+             AND ($5::timestamptz IS NULL OR a.ts < $5)
+             AND ($6::text IS NULL OR EXISTS (
+                    SELECT 1 FROM device_address d
+                    WHERE d.mac = $6::text::macaddr
+                      AND a.ts >= d.since AND (d.until IS NULL OR a.ts < d.until)
+                      AND (a.ip = d.ip OR a.target = d.ip OR EXISTS (
+                            SELECT 1 FROM alert_flow JOIN flow_alert f USING (flow_id)
+                            WHERE alert_flow.alert_id = a.alert_id
+                              AND d.ip IN (f.src_ip, f.dst_ip)))))"#,
         filter.status as _,
         filter.label as _,
         filter.ip as _,
         filter.from,
-        filter.to
+        filter.to,
+        mac.map(Mac::as_str)
     )
     .fetch_one(pool)
     .await
@@ -283,6 +302,7 @@ async fn fetch(
     pool: &PgPool,
     id: Option<Uuid>,
     filter: &AlertFilter,
+    mac: Option<&Mac>,
     limit: i64,
     offset: i64,
 ) -> sqlx::Result<Vec<AlertDetail>> {
@@ -297,6 +317,14 @@ async fn fetch(
                  AND ($4::timestamptz IS NULL OR a.ts >= $4)
                  AND ($5::timestamptz IS NULL OR a.ts < $5)
                  AND ($6::uuid IS NULL OR a.alert_id = $6)
+                 AND ($9::text IS NULL OR EXISTS (
+                        SELECT 1 FROM device_address d
+                        WHERE d.mac = $9::text::macaddr
+                          AND a.ts >= d.since AND (d.until IS NULL OR a.ts < d.until)
+                          AND (a.ip = d.ip OR a.target = d.ip OR EXISTS (
+                                SELECT 1 FROM alert_flow JOIN flow_alert f USING (flow_id)
+                                WHERE alert_flow.alert_id = a.alert_id
+                                  AND d.ip IN (f.src_ip, f.dst_ip)))))
                ORDER BY a.ts DESC, a.alert_id
                LIMIT $7 OFFSET $8
            )
@@ -329,7 +357,8 @@ async fn fetch(
         filter.to,
         id,
         limit,
-        offset
+        offset,
+        mac.map(Mac::as_str)
     )
     .fetch_all(pool)
     .await?;

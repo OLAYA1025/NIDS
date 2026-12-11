@@ -83,7 +83,7 @@ async fn only_alerts_after_the_backlog_are_announced(pool: PgPool) {
     let app = api::router(pool.clone(), events.clone(), common::lan());
     let mut stream = open_stream(&app).await;
 
-    ingest::spawn_all(&pool, dir.path(), &events);
+    ingest::spawn_all(&pool, dir.path(), common::lan(), &events);
     wait_for_alerts(&pool, 1).await;
     // Que termine la vuelta en la que ha leído lo atrasado.
     tokio::time::sleep(Duration::from_millis(300)).await;
@@ -110,7 +110,7 @@ async fn only_alerts_after_the_backlog_are_announced(pool: PgPool) {
 async fn changes_reach_every_open_panel(pool: PgPool) {
     common::sign_in(&pool).await;
     let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../contract/v1/examples");
-    let alerts = ingest::Ingestor::<ingest::Alerts>::new(pool.clone(), &dir);
+    let alerts = ingest::Ingestor::<ingest::Alerts>::new(pool.clone(), &dir, common::lan());
     alerts.ingest_new().await.unwrap();
     let app = api::router(pool.clone(), AlertEvents::default(), common::lan());
     let (mut first, mut second) = (open_stream(&app).await, open_stream(&app).await);

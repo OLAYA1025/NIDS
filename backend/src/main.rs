@@ -4,7 +4,7 @@ use std::process::ExitCode;
 use clap::{Parser, Subcommand};
 use nids_backend::config::Config;
 use nids_backend::events::AlertEvents;
-use nids_backend::{api, auth, db, ingest};
+use nids_backend::{api, auth, db, ingest, retention};
 use sqlx::PgPool;
 use tokio::net::TcpListener;
 
@@ -81,7 +81,8 @@ async fn serve(config: Config, pool: PgPool) -> Result<(), Box<dyn Error>> {
         .map_err(|error| format!("no se pudo escuchar en {}: {error}", config.bind))?;
     tracing::info!("API en http://{}/api/v1", listener.local_addr()?);
     let events = AlertEvents::default();
-    ingest::spawn_all(&pool, &config.data_dir, &events);
+    ingest::spawn_all(&pool, &config.data_dir, config.lan, &events);
+    retention::spawn(pool.clone());
     // Al parar no se espera a que acaben las conexiones: los canales de avisos no
     // terminan nunca. Cortar es seguro, porque todo se guarda en transacciones.
     tokio::select! {

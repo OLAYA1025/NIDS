@@ -4,61 +4,20 @@ mod common;
 
 use std::fs;
 use std::path::Path;
-use std::sync::LazyLock;
 
 use axum::http::StatusCode;
-use chrono::{DateTime, DurationRound, SecondsFormat, TimeDelta, Utc};
+use chrono::{DateTime, TimeDelta, Utc};
+use common::{LAPTOP, PHONE, ROUTER, WEB, base, flow, iso};
 use nids_backend::ingest::{Alerts, Ingested, Ingestor, Traffic};
 use serde_json::{Value, json};
 use sqlx::PgPool;
 use tempfile::TempDir;
 
-const ROUTER: &str = "192.168.50.1";
-const PHONE: &str = "192.168.50.20";
-const LAPTOP: &str = "192.168.50.30";
-const WEB: &str = "203.0.113.10";
-
-fn iso(ts: DateTime<Utc>) -> String {
-    ts.to_rfc3339_opts(SecondsFormat::Millis, true)
-}
-
-/// Una hora en punto reciente: los datos viejos no se cargan.
-fn base() -> DateTime<Utc> {
-    // Una sola vez, por si el test cruza una hora en punto.
-    static BASE: LazyLock<DateTime<Utc>> = LazyLock::new(|| {
-        let this_hour = Utc::now().duration_trunc(TimeDelta::hours(1)).unwrap();
-        this_hour - TimeDelta::hours(3)
-    });
-    *BASE
-}
-
-/// Un flujo de `src` a `dst`, con los segundos contados desde `base`.
-fn flow(src: &str, dst: &str, seconds: (i64, i64), bytes: (i64, i64)) -> Value {
-    let at = |seconds| iso(base() + TimeDelta::seconds(seconds));
-    json!({
-        "flow_id": uuid::Uuid::from_u128(rand_id()),
-        "first_ts": at(seconds.0), "last_ts": at(seconds.1),
-        "src_ip": src, "src_port": 40000, "src_mac": "02:00:00:00:00:20",
-        "dst_ip": dst, "dst_port": 443, "dst_mac": "02:00:00:00:00:01",
-        "protocol": 6, "ip_version": if src.contains(':') { 6 } else { 4 },
-        "src2dst_bytes": bytes.0, "dst2src_bytes": bytes.1,
-        "src2dst_packets": 3, "dst2src_packets": 6,
-        "in_scope": true, "expiration": "inactividad"
-    })
-}
-
-/// Un id distinto en cada llamada, con forma de UUID v4.
-fn rand_id() -> u128 {
-    use std::sync::atomic::{AtomicU64, Ordering};
-    static NEXT: AtomicU64 = AtomicU64::new(1);
-    0x4000_8000_0000_0000_0000 | u128::from(NEXT.fetch_add(1, Ordering::Relaxed))
-}
-
 async fn ingest(pool: &PgPool, flows: &[Value]) -> Ingested {
     let dir = TempDir::new().unwrap();
     let text: String = flows.iter().map(|flow| format!("{flow}\n")).collect();
     fs::write(dir.path().join("traffic.flows.jsonl"), text).unwrap();
-    let traffic = Ingestor::<Traffic>::new(pool.clone(), dir.path());
+    let traffic = Ingestor::<Traffic>::new(pool.clone(), dir.path(), common::lan());
     traffic.ingest_new().await.unwrap()
 }
 
@@ -255,7 +214,7 @@ async fn the_overview_sums_up_the_range(pool: PgPool) {
     )
     .await;
     let examples = Path::new(env!("CARGO_MANIFEST_DIR")).join("../contract/v1/examples");
-    let alerts = Ingestor::<Alerts>::new(pool.clone(), &examples);
+    let alerts = Ingestor::<Alerts>::new(pool.clone(), &examples, common::lan());
     alerts.ingest_new().await.unwrap();
     // Tres dentro del rango, una de ellas falsa alarma, y una fuera.
     sqlx::raw_sql(

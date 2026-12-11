@@ -5,6 +5,8 @@
 //! fichero no duplica nada porque cada línea tiene su identificador.
 
 mod alerts;
+mod devices;
+mod dns;
 mod reader;
 mod traffic;
 
@@ -16,14 +18,18 @@ use std::time::Duration;
 
 use chrono::{DateTime, TimeDelta, Utc};
 use jsonschema::Validator;
-use serde::de::DeserializeOwned;
+use serde::de::{DeserializeOwned, Error as _};
+use serde::{Deserialize, Deserializer};
 use serde_json::Value;
+use sqlx::types::ipnet::IpNet;
 use sqlx::{PgConnection, PgPool};
 use tokio::time::MissedTickBehavior;
 use uuid::Uuid;
 
 use crate::events::{AlertChange, AlertEvents};
 pub use alerts::{Alerts, FlowAlerts};
+pub use devices::Leases;
+pub use dns::DnsQueries;
 use reader::{Batch, Cursor};
 pub use traffic::Traffic;
 
@@ -45,15 +51,21 @@ pub trait ContractFile: Send + Sync + 'static {
     /// que no estaban, para anunciarlas; los demás ficheros no traen ninguna.
     fn insert(
         connection: &mut PgConnection,
+        lan: IpNet,
         lines: &[Self::Line],
     ) -> impl Future<Output = sqlx::Result<Vec<Uuid>>> + Send;
 }
 
 /// Arranca una tarea por fichero. Duran lo que dure el programa.
-pub fn spawn_all(pool: &PgPool, data_dir: &Path, events: &AlertEvents) {
-    tokio::spawn(Ingestor::<Alerts>::new(pool.clone(), data_dir).run(events.clone()));
-    tokio::spawn(Ingestor::<Traffic>::new(pool.clone(), data_dir).run(events.clone()));
-    tokio::spawn(Ingestor::<FlowAlerts>::new(pool.clone(), data_dir).run(events.clone()));
+pub fn spawn_all(pool: &PgPool, data_dir: &Path, lan: IpNet, events: &AlertEvents) {
+    fn spawn<F: ContractFile>(pool: &PgPool, data_dir: &Path, lan: IpNet, events: &AlertEvents) {
+        tokio::spawn(Ingestor::<F>::new(pool.clone(), data_dir, lan).run(events.clone()));
+    }
+    spawn::<Alerts>(pool, data_dir, lan, events);
+    spawn::<FlowAlerts>(pool, data_dir, lan, events);
+    spawn::<Traffic>(pool, data_dir, lan, events);
+    spawn::<DnsQueries>(pool, data_dir, lan, events);
+    spawn::<Leases>(pool, data_dir, lan, events);
 }
 
 #[derive(Default)]
@@ -67,13 +79,14 @@ pub struct Ingested {
 
 pub struct Ingestor<F> {
     pool: PgPool,
+    lan: IpNet,
     path: PathBuf,
     validator: Arc<Validator>,
     file: PhantomData<F>,
 }
 
 impl<F: ContractFile> Ingestor<F> {
-    pub fn new(pool: PgPool, data_dir: &Path) -> Self {
+    pub fn new(pool: PgPool, data_dir: &Path, lan: IpNet) -> Self {
         let schema = serde_json::from_str(F::SCHEMA).expect("el esquema incrustado es JSON");
         let validator = jsonschema::draft202012::options()
             // Sin esto, `format` (uuid, ipv4, ipv6) no se comprobaría.
@@ -82,6 +95,7 @@ impl<F: ContractFile> Ingestor<F> {
             .expect("el esquema incrustado es válido");
         Self {
             pool,
+            lan,
             path: data_dir.join(F::NAME),
             validator: Arc::new(validator),
             file: PhantomData,
@@ -176,7 +190,7 @@ impl<F: ContractFile> Ingestor<F> {
         let new_alerts = if lines.is_empty() {
             Vec::new()
         } else {
-            F::insert(&mut transaction, &lines).await?
+            F::insert(&mut transaction, self.lan, &lines).await?
         };
         save_cursor(&mut transaction, F::NAME, &batch, newest).await?;
         transaction.commit().await?;
@@ -231,6 +245,24 @@ async fn announce(pool: PgPool, events: AlertEvents, alerts: Vec<Uuid>) {
 /// Una columna para `unnest`, que inserta muchas filas en una sola consulta.
 fn column<L, T>(lines: &[L], get: impl Fn(&L) -> T) -> Vec<T> {
     lines.iter().map(get).collect()
+}
+
+/// Un nombre que elige quien se conecta a la red. Uno con caracteres nulos o
+/// larguísimo no cabe en PostgreSQL: se salta la línea en vez de atascar la ingesta.
+fn short_text<'de, D: Deserializer<'de>>(deserializer: D) -> Result<String, D::Error> {
+    let text = String::deserialize(deserializer)?;
+    if text.len() > 255 || text.contains('\0') {
+        return Err(D::Error::custom("texto no admitido"));
+    }
+    Ok(text)
+}
+
+fn optional_short_text<'de, D: Deserializer<'de>>(
+    deserializer: D,
+) -> Result<Option<String>, D::Error> {
+    #[derive(Deserialize)]
+    struct ShortText(#[serde(deserialize_with = "short_text")] String);
+    Ok(Option::<ShortText>::deserialize(deserializer)?.map(|text| text.0))
 }
 
 async fn save_cursor(

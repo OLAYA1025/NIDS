@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT src_ip AS \"src_ip: IpAddr\", dst_ip AS \"dst_ip: IpAddr\",\n                  sum(src2dst_bytes)::bigint AS \"src2dst_bytes!\",\n                  sum(dst2src_bytes)::bigint AS \"dst2src_bytes!\",\n                  sum(src2dst_bytes + dst2src_bytes)::bigint AS \"total_bytes!\",\n                  sum(flows)::bigint AS \"flows!\", sum(duration_ms)::bigint AS \"duration_ms!\"\n           FROM traffic_summary\n           WHERE step = $1 AND ts >= $2 AND ts < $3\n           GROUP BY src_ip, dst_ip\n           ORDER BY sum(src2dst_bytes + dst2src_bytes) DESC, src_ip, dst_ip\n           LIMIT $4 OFFSET $5",
+  "query": "SELECT src_ip AS \"src_ip: IpAddr\", dst_ip AS \"dst_ip: IpAddr\",\n                  sum(src2dst_bytes)::bigint AS \"src2dst_bytes!\",\n                  sum(dst2src_bytes)::bigint AS \"dst2src_bytes!\",\n                  sum(src2dst_bytes + dst2src_bytes)::bigint AS \"total_bytes!\",\n                  sum(flows)::bigint AS \"flows!\", sum(duration_ms)::bigint AS \"duration_ms!\"\n           FROM traffic_summary\n           WHERE step = $1 AND ts >= $2 AND ts < $3\n             AND ($5::text IS NULL\n                  OR (src_ip <<= $4 AND src_mac = $5::text::macaddr)\n                  OR (dst_ip <<= $4 AND dst_mac = $5::text::macaddr))\n           GROUP BY src_ip, dst_ip\n           ORDER BY sum(src2dst_bytes + dst2src_bytes) DESC, src_ip, dst_ip\n           LIMIT $6 OFFSET $7",
   "describe": {
     "columns": [
       {
@@ -61,6 +61,8 @@
         "Text",
         "Timestamptz",
         "Timestamptz",
+        "Inet",
+        "Text",
         "Int8",
         "Int8"
       ]
@@ -75,5 +77,5 @@
       null
     ]
   },
-  "hash": "71607e61d2b9753e30c4ea1ebbed7c5dd339bf29b5f1a2ddd51e532a628d6dea"
+  "hash": "e101f0561467785c3136d16cd3ad96d436110b6bde065b0777b4cddfa3b83e67"
 }

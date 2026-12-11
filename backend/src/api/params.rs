@@ -62,7 +62,7 @@ impl PageRequest {
     }
 }
 
-#[derive(Deserialize, IntoParams)]
+#[derive(Default, Deserialize, IntoParams)]
 #[into_params(parameter_in = Query)]
 pub struct RangeFilter {
     /// Desde esta hora, incluida (ISO 8601).
