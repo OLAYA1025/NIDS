@@ -146,7 +146,7 @@ Estas opciones son nuevas. Sin ellas, `nids.train` hace lo mismo que antes y esc
 - `--device {auto,cpu,cuda}`: dónde se entrenan las redes. `auto` usa la GPU (`cuda`) si hay una y, si no, la CPU. Solo cambia el entrenamiento: el detector en vivo sigue en CPU. Si pides `cuda` y no hay GPU, da un error claro.
 - `--lr` y `--weight-decay`: la *tasa de aprendizaje* (cuánto se mueven los pesos de la red en cada paso) y el *decaimiento de pesos* (una penalización que evita pesos demasiado grandes). Sin ellas se usan los valores de cada red (`ARCH_DEFAULTS` en `train.py`).
 - `--ablation {ninguna,sin_residual,sin_batchnorm,sin_dropout,sin_pesos}`: una *ablación* es quitar una pieza del modelo para ver cuánto aportaba. `sin_residual` quita los atajos de la red residual, `sin_batchnorm` quita la normalización por lotes, `sin_dropout` apaga el dropout (que apaga neuronas al azar al entrenar) y `sin_pesos` entrena sin dar más peso a las clases poco frecuentes. Las tres primeras solo afectan a `residual_mlp`; `sin_pesos` afecta a todas las redes; el Random Forest no cambia. Los archivos de una ablación llevan el sufijo `_abl-<valor>`, así no pisan a los normales.
-- `--models ft_transformer`: añade el *FT-Transformer*, una red que convierte cada medida del flujo en un *token* (un vector corto, como si fuera una palabra) y deja que *la atención* (un mecanismo que calcula cuánto debe mirar cada token a los demás) los combine. Tiene un tamaño parecido a la red residual (unos 63 000 parámetros frente a 58 629), así la comparación es de arquitectura. No se entrena por defecto: hay que pedirlo. Es unas 90 veces más lento que `residual_mlp` en CPU, así que se usa como comparación y no en vivo. Para entrenarlo conviene la GPU.
+- `--models ft_transformer`: añade el *FT-Transformer*, una red que convierte cada medida del flujo en un *token* (un vector corto, como si fuera una palabra) y deja que *la atención* (un mecanismo que calcula cuánto debe mirar cada token a los demás) los combine. Tiene un tamaño parecido a la red residual (62 933 parámetros frente a 58 629), así la comparación es de arquitectura. No se entrena por defecto: hay que pedirlo. Es unas 93 veces más lento que `residual_mlp` en CPU, así que se usa como comparación y no en vivo. Para entrenarlo conviene la GPU.
 
 **Varias semillas.** La *semilla* es el número que fija todo lo que depende del azar (pesos iniciales, orden de los datos, aumento de latencia, submuestreo). Una sola corrida puede salir mejor o peor por suerte. Por eso se repite con semillas distintas y se informa la media con su desviación (media ± desviación). Cada semilla va a su propia carpeta:
 
@@ -163,7 +163,16 @@ Haz lo mismo para las otras variantes (`artifacts/runs/base/s$N`, `artifacts/run
 uv run python -m nids.results --runs artifacts/runs --out resultados
 ```
 
-`nids.results` busca los `report_*.json` dentro de `--runs` (en todas las subcarpetas) y escribe en `--out`: `resultados.md` (tablas y explicaciones), `resumen.csv` y las figuras (`curvas_aprendizaje.png`, `comparacion_modelos.png` y, si hay ablaciones, `ablacion.png`). Sus opciones `--deploy-variants` (por defecto `cap_lat`) y `--deploy-models` (por defecto `residual_mlp,cnn1d`) fijan los requisitos de despliegue de la regla de elección (ver abajo). Resultados: ver `resultados.md` generado por `nids.results`. <!-- cifras: coordinador -->
+`nids.results` busca los `report_*.json` dentro de `--runs` (en todas las subcarpetas) y escribe en `--out`: `resultados.md` (tablas y explicaciones), `resumen.csv` y las figuras (`curvas_aprendizaje.png`, `comparacion_modelos.png` y, si hay ablaciones, `ablacion.png`). Sus opciones `--deploy-variants` (por defecto `cap_lat`) y `--deploy-models` (por defecto `residual_mlp,cnn1d`) fijan los requisitos de despliegue de la regla de elección (ver abajo). Resultados: ver `resultados.md` generado por `nids.results`.
+
+Resultados de la fase de rigor (3 semillas por modelo, CIC-IDS2017; media ± desviación; "ssp" = sin superpaquetes):
+- Mejor en general por validación: Random Forest (variante `cap`), val ssp 0,872 ± 0,000, en empate con `base`; test ssp 0,866.
+- Red desplegable elegida (requisitos R7 y R8, después validación): `residual_mlp` `cap_lat`, val ssp 0,861 ± 0,004; test macro-F1 0,988 ± 0,002, test ssp 0,862 ± 0,004.
+- FT-Transformer `cap_lat`: val ssp 0,870 ± 0,012, en empate con `residual_mlp` dentro del ruido; test ssp 0,860 ± 0,004.
+- Retraso fijo de la víctima (prueba E1b): con 100-240 ms, la red `cap_lat` detecta el 99 % del PortScan y el RF `cap_lat` el 42 % (igual con 5 y 10 copias aumentadas); sin aumento, las dos caen al 1 % o menos.
+- Ablaciones (validación ssp, diferencia media por semilla): sin pesos de clase −0,083 (DDoS ssp recall 0 en las 3 semillas); sin residual −0,032; sin dropout −0,012 y sin batchnorm −0,001, las dos sin diferencia clara.
+- Tablas y figuras completas: `python -m nids.results` (salida `resultados.md`).
+
 
 Para ver qué medidas usa cada modelo para decidir, está `nids.explain`, que calcula *gradientes integrados* (para cada flujo, cuánto empuja cada medida la salida del modelo hacia una clase, comparando el flujo con un flujo "neutro"). Por ejemplo, para comparar el modelo sin y con retraso simulado:
 

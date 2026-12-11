@@ -196,8 +196,17 @@ Objetivo: que las cifras del modelo sean creíbles para la exposición. No cambi
    - Entre los modelos que los cumplen, se elige por la macro-F1 de "validación sin super-paquetes", media de las semillas. Si la diferencia es menor que la desviación entre semillas, es un empate dentro del ruido.
    - El test se mira una sola vez, al final. `nids.results` implementa la regla (`--deploy-variants`, `--deploy-models`).
 3. **Ablaciones de la red residual.** Se entrena `residual_mlp` sin una pieza cada vez (`--ablation sin_residual`, `sin_batchnorm`, `sin_dropout`, `sin_pesos`) para medir cuánto aporta cada una.
-4. **FT-Transformer de tamaño parecido como comparación.** 48 dimensiones por token, 4 cabezas de atención y 3 bloques (unos 63 000 parámetros frente a 58 629 de la red residual), con la tasa de aprendizaje y el decaimiento de pesos del artículo original. Es una comparación de arquitectura. No se despliega: en CPU es unas 90 veces más lento que la red residual.
+4. **FT-Transformer de tamaño parecido como comparación.** 48 dimensiones por token, 4 cabezas de atención y 3 bloques (62 933 parámetros frente a 58 629 de la red residual), con la tasa de aprendizaje y el decaimiento de pesos del artículo original. Es una comparación de arquitectura. No se despliega: en CPU es unas 93 veces más lento que la red residual.
 5. **Gradientes integrados para interpretar** (`nids.explain`). Se comparan `best_cap` y `best_cap_lat` clase a clase. La atribución dice en qué medidas se apoya el modelo, no prueba causa.
 6. **Entrenamiento opcional en GPU (WSL)** con `--device`. El detector en vivo y los tests siguen en CPU, igual que antes. Un entrenamiento sin opciones nuevas sigue dando los mismos archivos.
 
-Resultados: ver `resultados.md` generado por `nids.results`. <!-- cifras: coordinador -->
+Resultados: ver `resultados.md` generado por `nids.results`.
+
+Resultados de la fase de rigor (3 semillas por modelo, CIC-IDS2017; media ± desviación; "ssp" = sin superpaquetes):
+- Mejor en general por validación: Random Forest (variante `cap`), val ssp 0,872 ± 0,000, en empate con `base`; test ssp 0,866.
+- Red desplegable elegida (requisitos R7 y R8, después validación): `residual_mlp` `cap_lat`, val ssp 0,861 ± 0,004; test macro-F1 0,988 ± 0,002, test ssp 0,862 ± 0,004.
+- FT-Transformer `cap_lat`: val ssp 0,870 ± 0,012, en empate con `residual_mlp` dentro del ruido; test ssp 0,860 ± 0,004.
+- Retraso fijo de la víctima (prueba E1b): con 100-240 ms, la red `cap_lat` detecta el 99 % del PortScan y el RF `cap_lat` el 42 % (igual con 5 y 10 copias aumentadas); sin aumento, las dos caen al 1 % o menos.
+- Ablaciones (validación ssp, diferencia media por semilla): sin pesos de clase −0,083 (DDoS ssp recall 0 en las 3 semillas); sin residual −0,032; sin dropout −0,012 y sin batchnorm −0,001, las dos sin diferencia clara.
+- Tablas y figuras completas: `python -m nids.results` (salida `resultados.md`).
+

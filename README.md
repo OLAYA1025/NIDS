@@ -48,6 +48,13 @@ La *macro-F1* es la media del F1 de las cinco clases, de modo que todas pesan ig
 
 Detalles y cifras por clase en el apartado "Resultados de calibración" de [docs/runbook-live-validation.md](docs/runbook-live-validation.md).
 
+### Fase de rigor
+
+Resultados de la fase de rigor (3 semillas por modelo, CIC-IDS2017; media ± desviación; "ssp" = sin superpaquetes):
+- Mejor en general por validación: Random Forest (variante `cap`), val ssp 0,872 ± 0,000, en empate con `base`; test ssp 0,866.
+- Red desplegable elegida (requisitos R7 y R8, después validación): `residual_mlp` `cap_lat`, val ssp 0,861 ± 0,004; test macro-F1 0,988 ± 0,002, test ssp 0,862 ± 0,004.
+- Retraso fijo de la víctima (prueba E1b): con 100-240 ms, la red `cap_lat` detecta el 99 % del PortScan y el RF `cap_lat` el 42 % (igual con 5 y 10 copias aumentadas); sin aumento, las dos caen al 1 % o menos.
+
 ### Limitaciones conocidas
 
 - **Denegación lenta confundida con fuerza bruta.** `slowhttptest` se detecta como ataque, con el atacante y el objetivo correctos, pero la clase cambia de una sesión a otra entre `FuerzaBruta` y `DoS`. Vistos flujo a flujo, los dos ataques se parecen (muchas conexiones cortas de un equipo contra un servicio), y el modelo solo conoce el DoS lento tal como aparece en CIC-IDS2017. Arreglo previsto para una fase posterior: *ajuste fino* (*fine-tuning*, seguir entrenando el modelo ya entrenado con pocos datos nuevos) con sesiones etiquetadas de nuestro laboratorio, separando sesiones de entrenamiento y de evaluación.
