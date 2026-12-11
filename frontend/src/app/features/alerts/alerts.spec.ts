@@ -63,4 +63,12 @@ describe('Alerts.target (role origen)', () => {
     });
     expect(component.target(a)).toBe('3 destinos');
   });
+
+  it('devuelve "N destinos" con peers > 1 aunque los flujos de muestra compartan un dst_ip', () => {
+    const a = alert({
+      peers: 3,
+      sample_flows: [flow('f1', '192.168.50.10'), flow('f2', '192.168.50.10'), flow('f3', '192.168.50.10')],
+    });
+    expect(component.target(a)).toBe('3 destinos');
+  });
 });

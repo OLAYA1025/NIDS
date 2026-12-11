@@ -86,7 +86,7 @@ export class Alerts {
     if (alert.role === 'destino') return alert.ip;
     if (alert.target) return alert.target;
     const dstIps = new Set(alert.sample_flows.map(flow => flow.dst_ip));
-    if (dstIps.size === 1) return [...dstIps][0];
+    if (alert.peers <= 1 && dstIps.size === 1) return [...dstIps][0];
     return alert.peers === 1 ? '1 destino' : `${alert.peers} destinos`;
   }
   ports(alert: DemoAlert): string { return alert.dst_ports.join(', '); }
