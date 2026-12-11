@@ -30,7 +30,7 @@
       <tbody><tr *ngFor="let alert of filteredAlerts; trackBy: trackAlert" (click)="openAlert(alert)" tabindex="0" (keydown.enter)="openAlert(alert)" class="alert-row">
         <td class="date-cell"><strong>{{ alert.ts | date:'dd MMM yyyy' }}</strong><span>{{ alert.ts | date:'HH:mm:ss' }}</span></td>
         <td><span class="attack-tag" [ngClass]="alert.label.toLowerCase()">{{ alert.label }}</span></td>
-        <td class="route-cell"><strong>{{ actor(alert) }}</strong><span class="route-arrow">→</span><strong>{{ target(alert) }}</strong><small *ngIf="alert.role === 'destino'">{{ alert.peers }} orígenes distintos</small><small *ngIf="alert.role === 'origen'">{{ alert.peers }} destino(s) relacionado(s)</small></td>
+        <td class="route-cell"><strong>{{ actor(alert) }}</strong><span class="route-arrow">→</span><strong>{{ target(alert) }}</strong><small *ngIf="alert.role === 'destino'">{{ alert.peers }} orígenes distintos</small><small *ngIf="alert.role === 'origen'">{{ alert.peers }} {{ alert.peers === 1 ? 'destino relacionado' : 'destinos relacionados' }}</small></td>
         <td class="ports-cell">{{ ports(alert) }}</td><td class="number-cell">{{ alert.flows }}</td>
         <td><div class="confidence-cell"><div class="confidence-track"><span [ngClass]="confidenceClass(alert.confidence)" [style.width.%]="alert.confidence * 100"></span></div><strong>{{ alert.confidence | percent:'1.1-1' }}</strong></div></td>
         <td><span class="status-pill" [ngClass]="statusOf(alert)"><i></i>{{ statusOf(alert) === 'nueva' ? 'Nueva' : statusOf(alert) === 'revisada' ? 'Revisada' : 'Falsa alarma' }}</span></td>

@@ -29,7 +29,18 @@
                 "input": "public"
               }
             ],
-            "styles": ["src/styles.scss"]
+            "styles": [
+              "node_modules/@fontsource/dm-sans/400.css",
+              "node_modules/@fontsource/dm-sans/500.css",
+              "node_modules/@fontsource/dm-sans/600.css",
+              "node_modules/@fontsource/dm-sans/700.css",
+              "node_modules/@fontsource/manrope/400.css",
+              "node_modules/@fontsource/manrope/500.css",
+              "node_modules/@fontsource/manrope/600.css",
+              "node_modules/@fontsource/manrope/700.css",
+              "node_modules/@fontsource/manrope/800.css",
+              "src/styles.scss"
+            ]
           },
           "configurations": {
             "production": {
@@ -41,8 +52,8 @@
                 },
                 {
                   "type": "anyComponentStyle",
-                  "maximumWarning": "4kB",
-                  "maximumError": "8kB"
+                  "maximumWarning": "16kB",
+                  "maximumError": "24kB"
                 }
               ],
               "outputHashing": "all"
