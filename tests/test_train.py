@@ -256,3 +256,54 @@ def test_comparison_has_val_parity_table(tmp_path):
     section = text.split("## Validación sin super-paquetes")[1]
     assert "Flujos de validación con `bidirectional_max_ps <= 1514`" in section
     assert "rf" in section and "residual_mlp" in section and "recall DoS" in section
+
+
+def test_ablation_sin_residual_writes_abl_names(tmp_path):
+    import json
+
+    from nids.models import load_artifact
+
+    out = _run_cli(tmp_path, "--cap-packet-size", "--ablation", "sin_residual")
+    names = {p.name for p in out.iterdir()}
+    assert {"best_cap_abl-sin_residual.pt", "report_rf_cap_abl-sin_residual.json",
+            "report_residual_mlp_cap_abl-sin_residual.json",
+            "report_comparison_cap_abl-sin_residual.md"} <= names
+    rep = json.loads((out / "report_residual_mlp_cap_abl-sin_residual.json").read_text())
+    assert rep["ablation"] == "sin_residual"
+    assert load_artifact(str(out / "best_cap_abl-sin_residual.pt")).model.init_kwargs["residual"] is False
+
+
+def test_ablation_sin_dropout_and_sin_batchnorm_build_the_net(tmp_path):
+    import json
+
+    from nids.models import load_artifact
+
+    out = _run_cli(tmp_path, "--ablation", "sin_dropout")
+    assert load_artifact(str(out / "best_abl-sin_dropout.pt")).model.init_kwargs["dropout"] == 0.0
+    (tmp_path / "bn").mkdir()
+    out = _run_cli(tmp_path / "bn", "--ablation", "sin_batchnorm")
+    assert load_artifact(str(out / "best_abl-sin_batchnorm.pt")).model.init_kwargs["batchnorm"] is False
+    rep = json.loads((out / "report_rf_abl-sin_batchnorm.json").read_text())
+    assert rep["ablation"] == "sin_batchnorm"
+
+
+def test_no_ablation_keeps_names_and_reports_defaults(tmp_path):
+    import json
+
+    out = _run_cli(tmp_path)
+    assert not any("abl" in p.name for p in out.iterdir())
+    rep = json.loads((out / "report_residual_mlp.json").read_text())
+    assert rep["ablation"] == "ninguna"
+    assert rep["lr"] == 1e-3 and rep["weight_decay"] == 1e-4
+    assert rep["device"] in ("cpu", "cuda")
+    rf = json.loads((out / "report_rf.json").read_text())
+    assert rf["lr"] is None and rf["weight_decay"] is None and rf["device"] is None
+
+
+def test_lr_and_weight_decay_options_reach_report(tmp_path):
+    import json
+
+    out = _run_cli(tmp_path, "--lr", "0.01", "--weight-decay", "0.001", "--device", "cpu")
+    rep = json.loads((out / "report_residual_mlp.json").read_text())
+    assert rep["lr"] == 0.01 and rep["weight_decay"] == 0.001 and rep["device"] == "cpu"
+    assert (out / "report_residual_mlp.json").exists() and not any("abl" in p.name for p in out.iterdir())

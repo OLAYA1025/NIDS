@@ -47,6 +47,14 @@ TRAIN_FRAC = 0.7  # parte de cada día (y herramienta) que va a train+val; el re
 VAL_FRAC_OF_TRAIN = 0.85
 GAP_S = 120
 ALL_MODELS = ["rf", *ARCHS]
+# Tasa de aprendizaje y decaimiento de pesos por arquitectura, cuando no se
+# pasan --lr / --weight-decay.
+ARCH_DEFAULTS: dict[str, dict[str, float]] = {
+    "residual_mlp": {"lr": 1e-3, "weight_decay": 1e-4},
+    "cnn1d": {"lr": 1e-3, "weight_decay": 1e-4},
+}
+# Ablación = quitar una pieza cada vez y medir cuánto empeora el modelo.
+ABLATIONS = ["ninguna", "sin_residual", "sin_batchnorm", "sin_dropout", "sin_pesos"]
 
 
 def subsample_per_class(df: pd.DataFrame, max_rows: int | None, seed: int = 0) -> pd.DataFrame:
@@ -177,7 +185,27 @@ def _parser() -> argparse.ArgumentParser:
     p.add_argument("--models", nargs="+", choices=ALL_MODELS, default=ALL_MODELS)
     p.add_argument("--epochs", type=int, default=30)
     p.add_argument("--max-rows-per-class", type=int, default=None, help="submuestreo del train (no del test)")
-    p.add_argument("--seed", type=int, default=0)
+    p.add_argument(
+        "--seed",
+        type=int,
+        default=0,
+        help="semilla: fija la inicialización de la red, el barajado, el aumento de latencia y el "
+        "submuestreo. Para varias semillas, lanza varias ejecuciones con --seed y --out distintos",
+    )
+    p.add_argument("--device", choices=["auto", "cpu", "cuda"], default="auto",
+                   help="dispositivo de las redes; auto = cuda si hay GPU, si no cpu")
+    p.add_argument("--lr", type=float, default=None,
+                   help="tasa de aprendizaje de las redes (por defecto, la de ARCH_DEFAULTS)")
+    p.add_argument("--weight-decay", type=float, default=None,
+                   help="decaimiento de pesos de AdamW (por defecto, el de ARCH_DEFAULTS)")
+    p.add_argument(
+        "--ablation",
+        choices=ABLATIONS,
+        default="ninguna",
+        help="quitar una pieza: sin_residual, sin_batchnorm y sin_dropout (dropout 0) solo afectan a "
+        "residual_mlp; sin_pesos (pérdida sin pesos por clase) afecta a todas las redes. "
+        "El Random Forest no cambia",
+    )
     p.add_argument(
         "--schedule",
         default="data/attack_schedule.yaml",
@@ -221,7 +249,12 @@ def main(argv: Sequence[str] | None = None) -> int:
         ("_dstport" if args.use_dst_port else "")
         + ("_cap" if args.cap_packet_size else "")
         + ("_lat" if args.augment_latency else "")
+        + ("" if args.ablation == "ninguna" else f"_abl-{args.ablation}")
     )
+    device = ("cuda" if torch.cuda.is_available() else "cpu") if args.device == "auto" else args.device
+    if device == "cuda" and not torch.cuda.is_available():
+        print("--device cuda pedido, pero no hay GPU disponible", file=sys.stderr)
+        return 1
     out = Path(args.out)
     out.mkdir(parents=True, exist_ok=True)
 
@@ -259,6 +292,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     for name in args.models:
         print(f"entrenando {name}...")
         extra: dict = {}
+        run_cfg: dict = {"device": None, "lr": None, "weight_decay": None}
         t_fit = time.perf_counter()
         if name == "rf":
             # Una sola copia aumentada (sustituye al train: mismo tamaño).
@@ -272,8 +306,20 @@ def main(argv: Sequence[str] | None = None) -> int:
             train_seconds = time.perf_counter() - t_fit
         else:
             torch.manual_seed(args.seed)
-            model = ARCHS[name](X_tr.shape[1], len(CLASSES))
-            fit = train_model(model, X_tr, y_tr, X_va, y_va, epochs=args.epochs, seed=args.seed, augment=augment)
+            arch_kwargs = {"dropout": 0.0} if name == "residual_mlp" and args.ablation == "sin_dropout" else {}
+            if name == "residual_mlp" and args.ablation == "sin_residual":
+                arch_kwargs["residual"] = False
+            if name == "residual_mlp" and args.ablation == "sin_batchnorm":
+                arch_kwargs["batchnorm"] = False
+            model = ARCHS[name](X_tr.shape[1], len(CLASSES), **arch_kwargs)
+            lr = args.lr if args.lr is not None else ARCH_DEFAULTS[name]["lr"]
+            wd = args.weight_decay if args.weight_decay is not None else ARCH_DEFAULTS[name]["weight_decay"]
+            run_cfg = {"device": device, "lr": lr, "weight_decay": wd}
+            fit = train_model(
+                model, X_tr, y_tr, X_va, y_va, epochs=args.epochs, lr=lr, seed=args.seed,
+                augment=augment, device=device, weight_decay=wd,
+                class_weighted=args.ablation != "sin_pesos",
+            )
             val_f1[name] = fit["best_macro_f1"]
             extra = {"best_epoch": fit["best_epoch"], "history": fit["history"]}
             # X_* ya están topados si hace falta: cap_ps=False evita topar dos veces.
@@ -301,6 +347,8 @@ def main(argv: Sequence[str] | None = None) -> int:
             "augment_latency": args.augment_latency,
             "val_macro_f1": val_f1[name],
             "seed": args.seed,
+            "ablation": args.ablation,
+            **run_cfg,
             "epochs": args.epochs,
             "max_rows_per_class": args.max_rows_per_class,
             "days": list(args.days),
