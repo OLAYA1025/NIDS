@@ -10,7 +10,7 @@ Guía para empezar: [docs/fase2/guia-backend.md](../docs/fase2/guia-backend.md).
 |---|---|
 | 1. Esqueleto, PostgreSQL, primera migración y `GET /health` | Hecha |
 | 2. Ingesta de `alerts.jsonl` y `alerts.flows.jsonl` | Hecha |
-| 3. `GET /alerts*` y OpenAPI en `/api/docs` | Pendiente |
+| 3. `GET /alerts*` y OpenAPI en `/api/docs` | Hecha |
 | 4 a 7. Autenticación, SSE, tráfico y el resto | Pendiente |
 
 ## Arquitectura hexagonal

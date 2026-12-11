@@ -8,22 +8,11 @@
 //!
 //!     cargo run --manifest-path backend/Cargo.toml -p nids-backend
 
-mod config;
-mod workers;
-
-use std::sync::Arc;
-
 use anyhow::Context;
-use nids_adapter_files::JsonlDirectory;
-use nids_adapter_http::{AppState, router};
-use nids_adapter_postgres::{MIGRATOR, PgStore, connect};
-use nids_application::health::CheckHealth;
-use nids_application::ingest::IngestFile;
-use nids_application::ports::SystemClock;
-use nids_domain::ingest::ContractFile;
+use nids_adapter_postgres::{MIGRATOR, connect};
+use nids_backend::config::Config;
+use nids_backend::{Components, data_source, workers};
 use tracing_subscriber::EnvFilter;
-
-use crate::config::Config;
 
 // `#[tokio::main]` arranca el motor asíncrono de Tokio y ejecuta `main` dentro.
 // `anyhow::Result` acepta cualquier error y lo muestra con su contexto.
@@ -55,34 +44,24 @@ async fn main() -> anyhow::Result<()> {
         .context("no se pudieron aplicar las migraciones")?;
     tracing::info!("base de datos lista y migraciones aplicadas");
 
-    // Adaptadores concretos -> casos de uso. `PgStore` implementa varios
-    // puertos, así que el mismo valor (dentro de un `Arc`) se pasa a todos.
-    let store = Arc::new(PgStore::new(pool));
-    let clock = Arc::new(SystemClock);
+    let components = Components::new(pool);
 
     // Ingesta: una tarea por fichero del contrato.
     report_data_dir(&config.data_dir);
-    let source = Arc::new(
-        JsonlDirectory::new(&config.data_dir).context("no se pudieron cargar los esquemas")?,
-    );
-    for file in ContractFile::ALL {
-        workers::spawn_ingest(IngestFile::new(
-            *file,
-            source.clone(),
-            store.clone(),
-            clock.clone(),
-        ));
+    let source = data_source(&config.data_dir).context("no se pudieron cargar los esquemas")?;
+    for ingest in components.ingesters(source) {
+        workers::spawn_ingest(ingest);
     }
 
-    let health = CheckHealth::new(store.clone(), store, clock);
-    let app = router(AppState {
-        health: Arc::new(health),
-    });
+    let app = components.router();
 
     let listener = tokio::net::TcpListener::bind(config.bind)
         .await
         .with_context(|| format!("no se pudo escuchar en {}", config.bind))?;
-    tracing::info!("API en http://{}/api/v1/health", config.bind);
+    tracing::info!(
+        "API en http://{}/api/v1 (documentación en /api/docs)",
+        config.bind
+    );
 
     axum::serve(listener, app)
         .with_graceful_shutdown(shutdown_signal())
