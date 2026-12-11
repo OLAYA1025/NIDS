@@ -624,6 +624,13 @@ def save_artifact(
     """Guarda el modelo como un dict de tipos simples y tensores (cargable con
     `torch.load(weights_only=True)`, que no ejecuta código arbitrario)."""
     kwargs = dict(model_kwargs if model_kwargs is not None else model.init_kwargs)
+    # Compatibilidad con `main`: sus modelos no conocen `residual` ni `batchnorm`.
+    # Con el valor por defecto (True) no se guardan, así el artefacto normal
+    # conserva el formato de siempre; solo las ablaciones los llevan.
+    if arch == "residual_mlp":
+        for key in ("residual", "batchnorm"):
+            if kwargs.get(key) is True:
+                del kwargs[key]
     payload = {
         "format_version": FORMAT_VERSION,
         "arch": str(arch),

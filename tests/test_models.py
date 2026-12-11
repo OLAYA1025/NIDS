@@ -609,6 +609,65 @@ def test_old_payload_without_ablation_keys_loads(tmp_path):
     assert art.predict_proba(X).shape == (len(X), N_CLASSES)
 
 
+def test_default_residual_mlp_artifact_omits_ablation_keys(tmp_path):
+    # Compatible con main: un modelo normal se guarda con el formato de siempre.
+    cols = feature_columns()
+    model, out, X = _trained_small_mlp(len(cols))
+    path = tmp_path / "default.pt"
+    save_artifact(str(path), model, out["scaler_mean"], out["scaler_std"], CLASSES, cols, "residual_mlp")
+    kwargs = torch.load(str(path), weights_only=True)["model_kwargs"]
+    assert "residual" not in kwargs and "batchnorm" not in kwargs
+    art = load_artifact(str(path))
+    assert art.model.init_kwargs["residual"] is True and art.model.init_kwargs["batchnorm"] is True
+    np.testing.assert_allclose(art.predict_proba(X), _proba(model, out, X), rtol=1e-4, atol=1e-5)
+
+
+def test_ablation_artifact_keeps_only_non_default_keys(tmp_path):
+    cols = feature_columns()
+    X, y = _toy(n_features=len(cols))
+    torch.manual_seed(0)
+    model = ResidualMLP(len(cols), N_CLASSES, width=16, n_blocks=1, residual=False)
+    out = train_model(model, X, y, X, y, epochs=2, batch_size=64, seed=0)
+    path = tmp_path / "abl_res.pt"
+    save_artifact(str(path), model, out["scaler_mean"], out["scaler_std"], CLASSES, cols, "residual_mlp")
+    kwargs = torch.load(str(path), weights_only=True)["model_kwargs"]
+    assert kwargs["residual"] is False
+    assert "batchnorm" not in kwargs
+    art = load_artifact(str(path))
+    assert art.model.init_kwargs["residual"] is False and art.model.init_kwargs["batchnorm"] is True
+    np.testing.assert_allclose(art.predict_proba(X), _proba(model, out, X), rtol=1e-4, atol=1e-5)
+
+
+def test_artifact_with_explicit_true_ablation_keys_loads(tmp_path):
+    # Formato de la noche del 2026-12-10: las claves están, con True.
+    cols = feature_columns()
+    model, out, X = _trained_small_mlp(len(cols))
+    assert model.init_kwargs["residual"] is True
+    payload = {
+        "format_version": 2,
+        "arch": "residual_mlp",
+        "model_kwargs": dict(model.init_kwargs),
+        "state_dict": {k: v.detach().cpu() for k, v in model.state_dict().items()},
+        "scaler_mean": torch.as_tensor(out["scaler_mean"]),
+        "scaler_std": torch.as_tensor(out["scaler_std"]),
+        "classes": list(CLASSES),
+        "feature_columns": list(cols),
+        "use_dst_port": False,
+        "cap_ps": False,
+    }
+    path = tmp_path / "explicit.pt"
+    torch.save(payload, str(path))
+    art = load_artifact(str(path))
+    np.testing.assert_allclose(art.predict_proba(X), _proba(model, out, X), rtol=1e-4, atol=1e-5)
+
+
+def _proba(model, out, X):
+    with torch.no_grad():
+        model.eval()
+        Z = torch.from_numpy(preprocess(X, out["scaler_mean"], out["scaler_std"]))
+        return torch.softmax(model(Z), 1).numpy()
+
+
 def test_class_weighted_false_uses_unweighted_cross_entropy(monkeypatch):
     import torch.nn.functional as F
 
