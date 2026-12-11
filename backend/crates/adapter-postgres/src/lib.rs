@@ -5,6 +5,7 @@
 //! de datos o un caché `.sqlx/` durante `cargo build`. Se puede cambiar más
 //! adelante con `cargo sqlx prepare`.
 
+mod alert_events;
 mod alerts;
 mod auth;
 mod ingest;

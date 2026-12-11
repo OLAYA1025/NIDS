@@ -218,3 +218,48 @@ impl From<FlowAlert> for FlowAlertDto {
         }
     }
 }
+
+/// Tipo de entrada del historial.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, ToSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum EventKindDto {
+    Estado,
+    Nota,
+}
+
+impl From<nids_domain::alert::EventKind> for EventKindDto {
+    fn from(k: nids_domain::alert::EventKind) -> Self {
+        use nids_domain::alert::EventKind;
+        match k {
+            EventKind::Estado => Self::Estado,
+            EventKind::Nota => Self::Nota,
+        }
+    }
+}
+
+/// Entrada del historial de una alerta.
+#[derive(Debug, Serialize, ToSchema)]
+pub struct AlertEventDto {
+    pub id: i64,
+    pub kind: EventKindDto,
+    /// Estado nuevo (solo en `estado`).
+    pub status: Option<StatusDto>,
+    pub note: Option<String>,
+    #[schema(example = "admin")]
+    pub username: String,
+    #[schema(example = "2026-12-03T14:05:00.000Z")]
+    pub at: String,
+}
+
+impl From<nids_domain::alert::AlertEvent> for AlertEventDto {
+    fn from(e: nids_domain::alert::AlertEvent) -> Self {
+        Self {
+            id: e.id,
+            kind: e.kind.into(),
+            status: e.status.map(Into::into),
+            note: e.note,
+            username: e.username,
+            at: iso_ms(e.at),
+        }
+    }
+}

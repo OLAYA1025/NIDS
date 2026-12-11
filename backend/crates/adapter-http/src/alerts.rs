@@ -1,18 +1,23 @@
-//! Rutas de alertas: `GET /alerts`, `GET /alerts/{id}`, `GET /alerts/{id}/flows`.
+//! Rutas de alertas: lista, detalle, flujos, cambio de estado, notas e
+//! historial.
 
 use std::net::IpAddr;
 
-use axum::Json;
-use axum::extract::rejection::{PathRejection, QueryRejection};
+use axum::extract::rejection::{JsonRejection, PathRejection, QueryRejection};
 use axum::extract::{Path, Query, State};
+use axum::http::StatusCode;
+use axum::{Extension, Json};
 use chrono::{DateTime, Utc};
 use nids_application::alerts::ListAlerts;
 use serde::Deserialize;
-use utoipa::IntoParams;
+use utoipa::{IntoParams, ToSchema};
 use uuid::Uuid;
 
 use crate::AppState;
-use crate::dto::{AlertDetailDto, AlertDto, FlowAlertDto, LabelDto, PageDto, StatusDto};
+use crate::auth::CurrentUser;
+use crate::dto::{
+    AlertDetailDto, AlertDto, AlertEventDto, FlowAlertDto, LabelDto, PageDto, StatusDto,
+};
 use crate::error::{ApiError, ErrorDto};
 
 /// Parámetros de `GET /alerts`. Todos opcionales.
@@ -122,4 +127,101 @@ pub async fn flows(
     let Query(p) = params?;
     let page = state.alerts.flows(id, p.page, p.page_size).await?;
     Ok(Json(PageDto::from_page(page, FlowAlertDto::from)))
+}
+
+/// Cuerpo de `PATCH /alerts/{id}`.
+#[derive(Debug, Deserialize, ToSchema)]
+#[serde(deny_unknown_fields)]
+pub struct StatusChangeDto {
+    pub status: StatusDto,
+    /// Nota opcional que acompaña al cambio.
+    #[schema(example = "Era el escaneo programado del NAS")]
+    pub note: Option<String>,
+}
+
+/// Cuerpo de `POST /alerts/{id}/notes`.
+#[derive(Debug, Deserialize, ToSchema)]
+#[serde(deny_unknown_fields)]
+pub struct NoteDto {
+    #[schema(example = "Pregunto al dueño del equipo")]
+    pub note: String,
+}
+
+/// Cambia el estado de una alerta (con nota opcional) y lo deja en el
+/// historial. Avisa por `/stream` con `alert.updated`.
+#[utoipa::path(
+    patch,
+    path = "/api/v1/alerts/{id}",
+    tag = "alertas",
+    params(("id" = Uuid, Path, description = "alert_id")),
+    request_body = StatusChangeDto,
+    responses(
+        (status = 200, body = AlertDetailDto, description = "La alerta ya cambiada"),
+        (status = 400, body = ErrorDto, description = "Estado o nota no válidos"),
+        (status = 404, body = ErrorDto, description = "No existe la alerta"),
+        (status = 401, body = ErrorDto, description = "Sin sesión"),
+    )
+)]
+pub async fn change_status(
+    State(state): State<AppState>,
+    Extension(CurrentUser(user)): Extension<CurrentUser>,
+    id: Result<Path<Uuid>, PathRejection>,
+    body: Result<Json<StatusChangeDto>, JsonRejection>,
+) -> Result<Json<AlertDetailDto>, ApiError> {
+    let Path(id) = id?;
+    let Json(body) = body?;
+    let record = state
+        .alerts
+        .change_status(id, body.status.into(), body.note.as_deref(), &user)
+        .await?;
+    Ok(Json(record.into()))
+}
+
+/// Añade una nota sin cambiar el estado. Avisa por `/stream` con
+/// `alert.updated`.
+#[utoipa::path(
+    post,
+    path = "/api/v1/alerts/{id}/notes",
+    tag = "alertas",
+    params(("id" = Uuid, Path, description = "alert_id")),
+    request_body = NoteDto,
+    responses(
+        (status = 201, body = AlertEventDto, description = "La entrada creada en el historial"),
+        (status = 400, body = ErrorDto, description = "Nota vacía o demasiado larga"),
+        (status = 404, body = ErrorDto, description = "No existe la alerta"),
+        (status = 401, body = ErrorDto, description = "Sin sesión"),
+    )
+)]
+pub async fn add_note(
+    State(state): State<AppState>,
+    Extension(CurrentUser(user)): Extension<CurrentUser>,
+    id: Result<Path<Uuid>, PathRejection>,
+    body: Result<Json<NoteDto>, JsonRejection>,
+) -> Result<(StatusCode, Json<AlertEventDto>), ApiError> {
+    let Path(id) = id?;
+    let Json(body) = body?;
+    let event = state.alerts.add_note(id, &body.note, &user).await?;
+    Ok((StatusCode::CREATED, Json(event.into())))
+}
+
+/// Historial de una alerta (cambios de estado y notas), del más antiguo al
+/// más reciente.
+#[utoipa::path(
+    get,
+    path = "/api/v1/alerts/{id}/events",
+    tag = "alertas",
+    params(("id" = Uuid, Path, description = "alert_id")),
+    responses(
+        (status = 200, body = Vec<AlertEventDto>),
+        (status = 404, body = ErrorDto, description = "No existe la alerta"),
+        (status = 401, body = ErrorDto, description = "Sin sesión"),
+    )
+)]
+pub async fn events(
+    State(state): State<AppState>,
+    id: Result<Path<Uuid>, PathRejection>,
+) -> Result<Json<Vec<AlertEventDto>>, ApiError> {
+    let Path(id) = id?;
+    let events = state.alerts.events(id).await?;
+    Ok(Json(events.into_iter().map(Into::into).collect()))
 }

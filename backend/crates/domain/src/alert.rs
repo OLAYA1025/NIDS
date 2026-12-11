@@ -2,6 +2,9 @@
 
 use std::net::IpAddr;
 
+use chrono::{DateTime, Utc};
+use uuid::Uuid;
+
 use crate::contract::{Alert, AttackLabel};
 use crate::query::TimeRange;
 
@@ -31,9 +34,55 @@ pub struct AlertFilter {
     pub ip: Option<IpAddr>,
 }
 
+text_enum! {
+    /// Tipo de entrada del historial de una alerta.
+    EventKind {
+        Estado => "estado",
+        Nota => "nota",
+    }
+}
+
+/// Una entrada del historial: un cambio de estado (con nota opcional) o una
+/// nota suelta. Nunca se edita ni se borra.
+#[derive(Debug, Clone, PartialEq)]
+pub struct AlertEvent {
+    pub id: i64,
+    pub alert_id: Uuid,
+    pub kind: EventKind,
+    /// Estado nuevo (solo en `Estado`).
+    pub status: Option<AlertStatus>,
+    pub note: Option<String>,
+    pub username: String,
+    pub at: DateTime<Utc>,
+}
+
+/// Longitud máxima de una nota.
+pub const MAX_NOTE_CHARS: usize = 2000;
+
+/// Limpia una nota: quita espacios sobrantes y rechaza las vacías o enormes.
+pub fn clean_note(note: &str) -> Result<String, String> {
+    let note = note.trim();
+    if note.is_empty() {
+        return Err("la nota está vacía".into());
+    }
+    if note.chars().count() > MAX_NOTE_CHARS {
+        return Err(format!(
+            "la nota no puede pasar de {MAX_NOTE_CHARS} caracteres"
+        ));
+    }
+    Ok(note.to_owned())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn notes_are_trimmed_and_bounded() {
+        assert_eq!(clean_note("  hola  "), Ok("hola".into()));
+        assert!(clean_note("   ").is_err());
+        assert!(clean_note(&"x".repeat(MAX_NOTE_CHARS + 1)).is_err());
+    }
 
     #[test]
     fn statuses_use_contract_text() {

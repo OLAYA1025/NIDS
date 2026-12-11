@@ -12,10 +12,13 @@ workspace = true
 async-trait = "0.1.92"
 axum = "0.8.9"
 chrono = { version = "0.4.46", features = ["serde"] }
+futures-util = { version = "0.3.34", default-features = false }
 nids-application = { version = "0.1.0", path = "../application" }
 nids-domain = { version = "0.1.0", path = "../domain" }
 serde = { version = "1.0.230", features = ["derive"] }
 serde_json = "1.0.157"
+tokio = { version = "1.54.1", features = ["sync"] }
+tokio-stream = { version = "0.1.19", features = ["sync"] }
 tracing = "0.1.44"
 utoipa = { version = "6.0.0", features = ["axum_extras", "chrono", "uuid"] }
 utoipa-scalar = { version = "0.4.0", features = ["axum"] }

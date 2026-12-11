@@ -12,7 +12,8 @@ Guía para empezar: [docs/fase2/guia-backend.md](../docs/fase2/guia-backend.md).
 | 2. Ingesta de `alerts.jsonl` y `alerts.flows.jsonl` | Hecha |
 | 3. `GET /alerts*` y OpenAPI en `/api/docs` | Hecha |
 | 4. Autenticación (`create-user`, login, cookie, 401) | Hecha |
-| 5 a 7. SSE, tráfico y el resto | Pendiente |
+| 5. Tiempo real (`/stream`), cambio de estado, notas e historial | Hecha |
+| 6 y 7. Tráfico y el resto | Pendiente |
 
 ## Arquitectura hexagonal
 

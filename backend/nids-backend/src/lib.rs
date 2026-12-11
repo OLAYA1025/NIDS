@@ -12,6 +12,7 @@ use std::sync::Arc;
 
 use axum::Router;
 use nids_adapter_files::{JsonlDirectory, SchemaError};
+use nids_adapter_http::stream::AlertBroadcast;
 use nids_adapter_http::{AppState, router};
 use nids_adapter_postgres::PgStore;
 use nids_adapter_security::{Argon2Hasher, RandomTokens};
@@ -28,6 +29,9 @@ use sqlx::PgPool;
 pub struct Components {
     pub store: Arc<PgStore>,
     pub clock: Arc<dyn Clock>,
+    /// Canal en tiempo real: la ingesta y el servicio de alertas publican en
+    /// él y `/stream` lo reparte a los navegadores.
+    pub stream: Arc<AlertBroadcast>,
 }
 
 impl std::fmt::Debug for Components {
@@ -41,6 +45,7 @@ impl Components {
         Self {
             store: Arc::new(PgStore::new(pool)),
             clock: Arc::new(SystemClock),
+            stream: Arc::default(),
         }
     }
 
@@ -56,8 +61,14 @@ impl Components {
                 store.clone(),
                 self.clock.clone(),
             )),
-            alerts: Arc::new(AlertService::new(store, self.clock.clone())),
+            alerts: Arc::new(AlertService::new(
+                store.clone(),
+                store,
+                self.stream.clone(),
+                self.clock.clone(),
+            )),
             auth: Arc::new(self.auth()),
+            stream: self.stream.clone(),
         })
     }
 
@@ -80,6 +91,7 @@ impl Components {
                     *file,
                     source.clone(),
                     self.store.clone(),
+                    self.stream.clone(),
                     self.clock.clone(),
                 )
             })

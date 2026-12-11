@@ -24,7 +24,13 @@ async fn ingest_all(pool: &PgPool, dir: &Path, file: ContractFile) -> u64 {
         Err(e) => panic!("{e}"),
     };
     let store = Arc::new(PgStore::new(pool.clone()));
-    let use_case = IngestFile::new(file, source, store, Arc::new(SystemClock));
+    let use_case = IngestFile::new(
+        file,
+        source,
+        store,
+        Arc::new(nids_application::alerts::NoNotifier),
+        Arc::new(SystemClock),
+    );
     let mut inserted = 0;
     for _ in 0..1000 {
         match use_case.step().await {

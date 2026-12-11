@@ -5,7 +5,8 @@ use std::sync::Arc;
 
 use async_trait::async_trait;
 use chrono::{DateTime, Utc};
-use nids_domain::alert::{AlertFilter, AlertRecord, AlertStatus};
+use nids_domain::alert::{AlertEvent, AlertFilter, AlertRecord, AlertStatus, clean_note};
+use nids_domain::auth::User;
 use nids_domain::contract::{AttackLabel, FlowAlert};
 use nids_domain::query::{Page, PageRequest, TimeRange};
 use uuid::Uuid;
@@ -30,6 +31,57 @@ pub trait AlertReader: Send + Sync {
     async fn flows(&self, id: Uuid, page: PageRequest) -> Result<Page<FlowAlert>, PortError>;
 }
 
+/// Cambios hechos desde el panel (puerto de salida). Cada método es una
+/// transacción: el estado y su entrada en el historial se guardan juntos.
+#[async_trait]
+pub trait AlertWriter: Send + Sync {
+    /// Cambia el estado y añade la entrada al historial. `None` si la alerta
+    /// no existe.
+    async fn change_status(
+        &self,
+        id: Uuid,
+        status: AlertStatus,
+        note: Option<&str>,
+        username: &str,
+        at: DateTime<Utc>,
+    ) -> Result<Option<(AlertRecord, AlertEvent)>, PortError>;
+
+    /// Añade una nota sin cambiar el estado. `None` si la alerta no existe.
+    async fn add_note(
+        &self,
+        id: Uuid,
+        note: &str,
+        username: &str,
+        at: DateTime<Utc>,
+    ) -> Result<Option<AlertEvent>, PortError>;
+
+    /// Historial de una alerta, del más antiguo al más reciente.
+    async fn events(&self, id: Uuid) -> Result<Vec<AlertEvent>, PortError>;
+}
+
+/// Aviso en tiempo real para el panel (canal SSE).
+#[derive(Debug, Clone, PartialEq)]
+pub enum AlertNotice {
+    /// La ingesta ha guardado una alerta nueva.
+    Created(AlertRecord),
+    /// Alguien ha cambiado el estado o ha añadido una nota.
+    Updated(AlertRecord),
+}
+
+/// Publica avisos (puerto de salida). No falla: si nadie escucha, el aviso
+/// se pierde sin más, y el panel recarga la lista al reconectar.
+pub trait AlertNotifier: Send + Sync {
+    fn publish(&self, notice: AlertNotice);
+}
+
+/// Notificador que no hace nada (para tests y herramientas sin API).
+#[derive(Debug, Clone, Copy, Default)]
+pub struct NoNotifier;
+
+impl AlertNotifier for NoNotifier {
+    fn publish(&self, _: AlertNotice) {}
+}
+
 /// Parámetros de `GET /alerts` tal como llegan, todos opcionales.
 #[derive(Debug, Clone, Default)]
 pub struct ListAlerts {
@@ -45,6 +97,8 @@ pub struct ListAlerts {
 /// Servicio de alertas: lo usa el adaptador HTTP.
 pub struct AlertService {
     reader: Arc<dyn AlertReader>,
+    writer: Arc<dyn AlertWriter>,
+    notifier: Arc<dyn AlertNotifier>,
     clock: Arc<dyn Clock>,
 }
 
@@ -55,8 +109,18 @@ impl std::fmt::Debug for AlertService {
 }
 
 impl AlertService {
-    pub fn new(reader: Arc<dyn AlertReader>, clock: Arc<dyn Clock>) -> Self {
-        Self { reader, clock }
+    pub fn new(
+        reader: Arc<dyn AlertReader>,
+        writer: Arc<dyn AlertWriter>,
+        notifier: Arc<dyn AlertNotifier>,
+        clock: Arc<dyn Clock>,
+    ) -> Self {
+        Self {
+            reader,
+            writer,
+            notifier,
+            clock,
+        }
     }
 
     pub async fn list(&self, q: ListAlerts) -> Result<Page<AlertRecord>, AppError> {
@@ -87,5 +151,59 @@ impl AlertService {
         // 404 si la alerta no existe, en vez de una lista vacía engañosa.
         self.get(id).await?;
         Ok(self.reader.flows(id, page).await?)
+    }
+
+    /// `PATCH /alerts/{id}`: cambia el estado, con nota opcional, y lo deja
+    /// en el historial. Avisa por el canal en tiempo real.
+    pub async fn change_status(
+        &self,
+        id: Uuid,
+        status: AlertStatus,
+        note: Option<&str>,
+        user: &User,
+    ) -> Result<AlertRecord, AppError> {
+        let note = note
+            .filter(|n| !n.trim().is_empty())
+            .map(clean_note)
+            .transpose()
+            .map_err(AppError::Invalid)?;
+        let (record, _event) = self
+            .writer
+            .change_status(
+                id,
+                status,
+                note.as_deref(),
+                &user.username,
+                self.clock.now(),
+            )
+            .await?
+            .ok_or(AppError::NotFound("alerta"))?;
+        self.notifier.publish(AlertNotice::Updated(record.clone()));
+        Ok(record)
+    }
+
+    /// `POST /alerts/{id}/notes`: añade una nota sin cambiar el estado.
+    pub async fn add_note(
+        &self,
+        id: Uuid,
+        note: &str,
+        user: &User,
+    ) -> Result<AlertEvent, AppError> {
+        let note = clean_note(note).map_err(AppError::Invalid)?;
+        let event = self
+            .writer
+            .add_note(id, &note, &user.username, self.clock.now())
+            .await?
+            .ok_or(AppError::NotFound("alerta"))?;
+        if let Some(record) = self.reader.get(id).await? {
+            self.notifier.publish(AlertNotice::Updated(record));
+        }
+        Ok(event)
+    }
+
+    /// `GET /alerts/{id}/events`: el historial completo.
+    pub async fn events(&self, id: Uuid) -> Result<Vec<AlertEvent>, AppError> {
+        self.get(id).await?;
+        Ok(self.writer.events(id).await?)
     }
 }

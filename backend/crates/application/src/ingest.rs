@@ -7,10 +7,12 @@
 
 use std::sync::Arc;
 
+use nids_domain::alert::{AlertRecord, AlertStatus};
 use nids_domain::contract::Alert;
 use nids_domain::ingest::ContractFile;
 
 use crate::PortError;
+use crate::alerts::{AlertNotice, AlertNotifier};
 use crate::ports::{Clock, ContractSource, IngestStore, ReadOutcome};
 
 /// Qué pasó en una vuelta.
@@ -36,6 +38,7 @@ pub struct IngestFile {
     file: ContractFile,
     source: Arc<dyn ContractSource>,
     store: Arc<dyn IngestStore>,
+    notifier: Arc<dyn AlertNotifier>,
     clock: Arc<dyn Clock>,
 }
 
@@ -52,12 +55,14 @@ impl IngestFile {
         file: ContractFile,
         source: Arc<dyn ContractSource>,
         store: Arc<dyn IngestStore>,
+        notifier: Arc<dyn AlertNotifier>,
         clock: Arc<dyn Clock>,
     ) -> Self {
         Self {
             file,
             source,
             store,
+            notifier,
             clock,
         }
     }
@@ -102,6 +107,15 @@ impl IngestFile {
             .store
             .commit(self.file, &chunk.next, chunk.batch, line_seen_at)
             .await?;
+
+        // Cada alerta nueva sale por el canal en tiempo real (`alert.created`).
+        // Las que ya estaban guardadas (relectura) no se vuelven a anunciar.
+        for alert in &outcome.new_alerts {
+            self.notifier.publish(AlertNotice::Created(AlertRecord {
+                alert: alert.clone(),
+                status: AlertStatus::Nueva,
+            }));
+        }
 
         Ok(StepOutcome::Progress {
             lines: chunk.lines,
@@ -197,6 +211,7 @@ mod tests {
             ContractFile::Alerts,
             Arc::new(FakeSource(source)),
             store,
+            Arc::new(crate::alerts::NoNotifier),
             Arc::new(FixedClock),
         )
     }

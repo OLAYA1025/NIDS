@@ -10,13 +10,13 @@ use axum::http::{HeaderMap, Request, StatusCode};
 use chrono::{DateTime, TimeZone, Utc};
 use http_body_util::BodyExt;
 use nids_application::PortError;
-use nids_application::alerts::{AlertReader, AlertService};
+use nids_application::alerts::{AlertNotice, AlertReader, AlertService, AlertWriter};
 use nids_application::auth::{
     AccountStore, AuthService, PasswordHasher, SessionTokens, StoredUser,
 };
 use nids_application::health::HealthQuery;
 use nids_application::ports::Clock;
-use nids_domain::alert::{AlertFilter, AlertRecord, AlertStatus};
+use nids_domain::alert::{AlertEvent, AlertFilter, AlertRecord, AlertStatus, EventKind};
 use nids_domain::auth::User;
 use nids_domain::contract::{Alert, AlertRole, AttackLabel, FlowAlert};
 use nids_domain::health::{FileHealth, HealthReport, ServiceStatus};
@@ -25,6 +25,7 @@ use serde_json::{Value, json};
 use tower::ServiceExt;
 use uuid::Uuid;
 
+use crate::stream::AlertBroadcast;
 use crate::{AppState, router};
 
 fn t0() -> DateTime<Utc> {
@@ -176,6 +177,54 @@ impl AlertReader for OneAlert {
     }
 }
 
+fn event(
+    kind: EventKind,
+    status: Option<AlertStatus>,
+    note: Option<&str>,
+    user: &str,
+) -> AlertEvent {
+    AlertEvent {
+        id: 1,
+        alert_id: Uuid::parse_str(ALERT_ID).unwrap_or_default(),
+        kind,
+        status,
+        note: note.map(str::to_owned),
+        username: user.into(),
+        at: t0(),
+    }
+}
+
+/// Escritor falso: acepta cambios solo para `ALERT_ID`.
+#[async_trait]
+impl AlertWriter for OneAlert {
+    async fn change_status(
+        &self,
+        id: Uuid,
+        status: AlertStatus,
+        note: Option<&str>,
+        user: &str,
+        _: DateTime<Utc>,
+    ) -> Result<Option<(AlertRecord, AlertEvent)>, PortError> {
+        Ok((id.to_string() == ALERT_ID).then(|| {
+            let mut r = sample_alert();
+            r.status = status;
+            (r, event(EventKind::Estado, Some(status), note, user))
+        }))
+    }
+    async fn add_note(
+        &self,
+        id: Uuid,
+        note: &str,
+        user: &str,
+        _: DateTime<Utc>,
+    ) -> Result<Option<AlertEvent>, PortError> {
+        Ok((id.to_string() == ALERT_ID).then(|| event(EventKind::Nota, None, Some(note), user)))
+    }
+    async fn events(&self, _: Uuid) -> Result<Vec<AlertEvent>, PortError> {
+        Ok(vec![event(EventKind::Nota, None, Some("hola"), "admin")])
+    }
+}
+
 fn report(database_ok: bool) -> HealthReport {
     HealthReport {
         status: if database_ok {
@@ -194,9 +243,23 @@ fn report(database_ok: bool) -> HealthReport {
 }
 
 fn app_with(health: HealthReport, reader: Arc<OneAlert>) -> axum::Router {
+    app_with_stream(health, reader, Arc::default())
+}
+
+fn app_with_stream(
+    health: HealthReport,
+    reader: Arc<OneAlert>,
+    stream: Arc<AlertBroadcast>,
+) -> axum::Router {
     router(AppState {
         health: Arc::new(FixedHealth(health)),
-        alerts: Arc::new(AlertService::new(reader, Arc::new(FixedClock))),
+        alerts: Arc::new(AlertService::new(
+            reader.clone(),
+            reader,
+            stream.clone(),
+            Arc::new(FixedClock),
+        )),
+        stream,
         auth: Arc::new(AuthService::new(
             Arc::new(FakeAccounts),
             Arc::new(PlainHasher),
@@ -426,4 +489,141 @@ async fn logout_clears_the_cookie() {
         .and_then(|v| v.to_str().ok())
         .unwrap_or_default();
     assert!(cookie.contains("Max-Age=0"), "{cookie}");
+}
+
+fn json_request(method: &str, uri: &str, body: Value) -> Request<Body> {
+    Request::builder()
+        .method(method)
+        .uri(uri)
+        .header(COOKIE, format!("nids_session={TOKEN}"))
+        .header(CONTENT_TYPE, "application/json")
+        .body(Body::from(body.to_string()))
+        .unwrap_or_default()
+}
+
+#[tokio::test]
+async fn patch_changes_status_and_notifies_the_stream() {
+    let stream = Arc::new(AlertBroadcast::default());
+    let mut receiver = stream.subscribe();
+    let app = app_with_stream(report(true), Arc::default(), stream);
+    let uri = format!("/api/v1/alerts/{ALERT_ID}");
+    let (status, body, _) = send(
+        app,
+        json_request(
+            "PATCH",
+            &uri,
+            json!({"status": "falsa_alarma", "note": "era el NAS"}),
+        ),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(body["status"], "falsa_alarma");
+    match receiver.try_recv() {
+        Ok(AlertNotice::Updated(r)) => assert_eq!(r.status, AlertStatus::FalsaAlarma),
+        other => panic!("se esperaba alert.updated: {other:?}"),
+    }
+}
+
+#[tokio::test]
+async fn patch_rejects_unknown_status_and_unknown_alert() {
+    let uri = format!("/api/v1/alerts/{ALERT_ID}");
+    let (status, body, _) = send(
+        app(),
+        json_request("PATCH", &uri, json!({"status": "borrada"})),
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    assert!(body["error"].is_string());
+    let other = format!("/api/v1/alerts/{}", Uuid::nil());
+    let (status, _, _) = send(
+        app(),
+        json_request("PATCH", &other, json!({"status": "revisada"})),
+    )
+    .await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+}
+
+#[tokio::test]
+async fn notes_are_created_with_the_session_user() {
+    let uri = format!("/api/v1/alerts/{ALERT_ID}/notes");
+    let (status, body, _) = send(
+        app(),
+        json_request("POST", &uri, json!({"note": "  revisar  "})),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED);
+    assert_eq!(body["kind"], "nota");
+    assert_eq!(body["note"], "revisar");
+    assert_eq!(body["username"], "admin");
+    let (status, _, _) = send(app(), json_request("POST", &uri, json!({"note": "   "}))).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+}
+
+#[tokio::test]
+async fn history_is_listed() {
+    let (status, body) = get_json(app(), &format!("/api/v1/alerts/{ALERT_ID}/events")).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(body[0]["kind"], "nota");
+    assert_eq!(body[0]["at"], "2026-12-10T12:00:00.000Z");
+}
+
+#[tokio::test]
+async fn stream_needs_a_session_and_speaks_sse() {
+    let request = Request::get("/api/v1/stream")
+        .body(Body::empty())
+        .unwrap_or_default();
+    assert_eq!(send(app(), request).await.0, StatusCode::UNAUTHORIZED);
+
+    let request = Request::get("/api/v1/stream")
+        .header(COOKIE, format!("nids_session={TOKEN}"))
+        .body(Body::empty())
+        .unwrap_or_default();
+    let response = match app().oneshot(request).await {
+        Ok(r) => r,
+        Err(never) => match never {},
+    };
+    assert_eq!(response.status(), StatusCode::OK);
+    let content_type = response
+        .headers()
+        .get(CONTENT_TYPE)
+        .and_then(|v| v.to_str().ok())
+        .unwrap_or_default();
+    assert!(
+        content_type.starts_with("text/event-stream"),
+        "{content_type}"
+    );
+}
+
+#[tokio::test]
+async fn stream_events_carry_name_and_alert_json() {
+    use axum::response::IntoResponse as _;
+    use axum::response::sse::Sse;
+    let broadcast = AlertBroadcast::default();
+    let body = Sse::new(crate::stream::events(broadcast.subscribe()))
+        .into_response()
+        .into_body();
+    nids_application::alerts::AlertNotifier::publish(
+        &broadcast,
+        AlertNotice::Created(sample_alert()),
+    );
+    // Se lee el primer trozo del cuerpo: el texto exacto que recibe el navegador.
+    let mut body = body;
+    let frame = body.frame().await;
+    let bytes = frame
+        .and_then(|f| f.ok())
+        .and_then(|f| f.into_data().ok())
+        .unwrap_or_default();
+    let text = String::from_utf8_lossy(&bytes);
+    assert!(
+        text.starts_with(
+            "event: alert.created
+"
+        ),
+        "{text}"
+    );
+    assert!(
+        text.contains(&format!("\"alert_id\":\"{ALERT_ID}\"")),
+        "{text}"
+    );
+    assert!(text.contains("\"status\":\"nueva\""), "{text}");
 }

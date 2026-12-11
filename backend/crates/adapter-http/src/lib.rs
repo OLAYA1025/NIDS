@@ -14,6 +14,7 @@ pub mod auth;
 pub mod dto;
 pub mod error;
 mod health;
+pub mod stream;
 
 use std::sync::Arc;
 
@@ -26,6 +27,8 @@ use nids_application::health::HealthQuery;
 use utoipa::OpenApi;
 use utoipa_scalar::{Scalar, Servable};
 
+use crate::stream::AlertBroadcast;
+
 /// Estado compartido por todos los handlers: los casos de uso que necesitan.
 ///
 /// Axum clona el estado en cada petición; por eso guarda `Arc`s (clonar un
@@ -35,6 +38,8 @@ pub struct AppState {
     pub health: Arc<dyn HealthQuery>,
     pub alerts: Arc<AlertService>,
     pub auth: Arc<AuthService>,
+    /// Canal de avisos en tiempo real (`/stream`).
+    pub stream: Arc<AlertBroadcast>,
 }
 
 impl std::fmt::Debug for AppState {
@@ -51,7 +56,10 @@ impl std::fmt::Debug for AppState {
         title = "NIDS — API del panel",
         version = "1",
         description = "API del backend del NIDS. Horas en ISO 8601 (UTC, milisegundos). \
-                       Los listados aceptan `from`, `to`, `page` y `page_size`.                        Todas las rutas salvo `/health` y `/auth/login` exigen la                        cookie de sesión `nids_session` (se obtiene con `/auth/login`);                        sin ella responden 401."
+                       Los listados aceptan `from`, `to`, `page` y `page_size`. \
+                       Todas las rutas salvo `/health` y `/auth/login` exigen la \
+                       cookie de sesión `nids_session` (se obtiene con `/auth/login`); \
+                       sin ella responden 401. Avisos en tiempo real en `/stream` (SSE)."
     ),
     paths(
         health::health,
@@ -61,6 +69,10 @@ impl std::fmt::Debug for AppState {
         alerts::list,
         alerts::detail,
         alerts::flows,
+        alerts::change_status,
+        alerts::add_note,
+        alerts::events,
+        stream::stream,
     ),
     tags(
         (name = "sistema", description = "Estado del backend"),
@@ -85,8 +97,14 @@ pub fn router(state: AppState) -> Router {
     let protected = Router::new()
         .route("/auth/me", get(auth::me))
         .route("/alerts", get(alerts::list))
-        .route("/alerts/{id}", get(alerts::detail))
+        .route(
+            "/alerts/{id}",
+            get(alerts::detail).patch(alerts::change_status),
+        )
         .route("/alerts/{id}/flows", get(alerts::flows))
+        .route("/alerts/{id}/notes", post(alerts::add_note))
+        .route("/alerts/{id}/events", get(alerts::events))
+        .route("/stream", get(stream::stream))
         .route_layer(from_fn_with_state(state.clone(), auth::require_session));
 
     Router::new()
