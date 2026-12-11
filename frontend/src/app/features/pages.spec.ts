@@ -286,10 +286,11 @@ describe('páginas con datos del backend', () => {
   it('enseña los dispositivos sin esperar a contar sus alertas', async () => {
     fixture = TestBed.createComponent(Devices);
     element = fixture.nativeElement;
-    const now = new Date().toISOString();
+    // Hace un minuto: el final del periodo no entra en él.
+    const seen = new Date(Date.now() - 60_000).toISOString();
     const sent = await vi.waitFor(() => http.expectOne((r) => r.url === '/api/v1/devices'));
     sent.flush(
-      page([{ mac: 'aa', hostname: 'movil', first_seen: now, last_seen: now, total_bytes: 1 }]),
+      page([{ mac: 'aa', hostname: 'movil', first_seen: seen, last_seen: seen, total_bytes: 1 }]),
     );
     await fixture.whenStable();
     expect(texts('tbody td:last-child')).toEqual(['…']);
