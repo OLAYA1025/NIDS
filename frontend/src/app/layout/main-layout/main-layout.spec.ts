@@ -2,10 +2,17 @@ import { signal } from '@angular/core';
 import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { Router, provideRouter } from '@angular/router';
 import { Auth } from '../../core/auth';
+import { LiveAlerts } from '../../core/live-alerts';
 import { MainLayout } from './main-layout';
 
 describe('MainLayout', () => {
   const auth = { username: signal<string | null>('ana'), logout: vi.fn() };
+  const live = {
+    newCount: signal<number | null>(null),
+    connected: signal(false),
+    start: vi.fn(),
+    stop: vi.fn(),
+  };
   let fixture: ComponentFixture<MainLayout>;
   let page: HTMLElement;
 
@@ -13,7 +20,11 @@ describe('MainLayout', () => {
     vi.resetAllMocks();
     TestBed.configureTestingModule({
       imports: [MainLayout],
-      providers: [provideRouter([]), { provide: Auth, useValue: auth }],
+      providers: [
+        provideRouter([]),
+        { provide: Auth, useValue: auth },
+        { provide: LiveAlerts, useValue: live },
+      ],
     });
     vi.spyOn(TestBed.inject(Router), 'navigateByUrl').mockResolvedValue(true);
     fixture = TestBed.createComponent(MainLayout);
@@ -30,6 +41,18 @@ describe('MainLayout', () => {
     const avatar = page.querySelector('.user-avatar')!;
     expect(avatar.textContent).toBe('AN');
     expect(avatar.getAttribute('title')).toBe('ana');
+  });
+
+  it('listens for alerts while it is open and shows how many are new', async () => {
+    expect(live.start).toHaveBeenCalled();
+    expect(page.querySelector('.nav-count')).toBeNull();
+    live.newCount.set(70);
+    live.connected.set(true);
+    await fixture.whenStable();
+    expect(page.querySelector('.nav-count')!.textContent).toBe('70');
+    expect(page.querySelector('.connection-card')!.textContent).toContain('Avisos en directo');
+    fixture.destroy();
+    expect(live.stop).toHaveBeenCalled();
   });
 
   it('goes to the login page after logging out', async () => {

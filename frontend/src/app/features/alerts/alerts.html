@@ -1,62 +1,71 @@
 <section class="alerts-page">
   <div class="page-heading">
     <div><div class="eyebrow"><span class="eyebrow-line"></span> CENTRO DE SEGURIDAD</div><h1>Alertas</h1><p class="page-description">Revisa las detecciones del motor, consulta sus flujos y registra el resultado del análisis.</p></div>
-    <button class="export-button" type="button" (click)="exportJsonl()"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v12m-4-4 4 4 4-4M4 17v3h16v-3"/></svg> Exportar JSONL</button>
+    <div class="export"><button class="export-button" type="button" (click)="exportJsonl()"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v12m-4-4 4 4 4-4M4 17v3h16v-3"/></svg> Exportar JSONL</button><small>Revisadas y falsas alarmas. Solo cuentan los filtros de fecha.</small></div>
   </div>
 
-  <div class="demo-banner"><span class="demo-icon">i</span><span><strong>Datos de demostración.</strong> Se muestran 4 alertas de ejemplo del contrato NIDS. Los cambios de estado y las notas solo viven en esta sesión; aún no se guardan en el backend.</span></div>
+  @if (loadFailed()) {
+    <div class="error-banner" role="alert"><span><strong>No se han podido cargar las alertas.</strong> Comprueba que el backend está arrancado. Lo que ves puede no estar al día.</span><button type="button" (click)="reload()">Reintentar</button></div>
+  }
 
   <div class="summary-grid">
-    <article class="summary-card"><span class="summary-icon blue"><svg viewBox="0 0 24 24"><path d="M12 3 21 7v5.5c0 4.7-3.2 7.7-9 9.5-5.8-1.8-9-4.8-9-9.5V7l9-4Z"/><path d="M12 8v5m0 3h.01"/></svg></span><div><span class="summary-label">Total de alertas</span><strong>{{ alerts.length }}</strong></div><small>En los datos de ejemplo</small></article>
-    <article class="summary-card"><span class="summary-icon amber"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg></span><div><span class="summary-label">Nuevas</span><strong>{{ newCount }}</strong></div><small>Pendientes de revisión</small></article>
-    <article class="summary-card"><span class="summary-icon green"><svg viewBox="0 0 24 24"><path d="m5 12 4 4L19 6"/></svg></span><div><span class="summary-label">Revisadas</span><strong>{{ reviewedCount }}</strong></div><small>Confirmadas por el operador</small></article>
-    <article class="summary-card"><span class="summary-icon red"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="m9 9 6 6m0-6-6 6"/></svg></span><div><span class="summary-label">Falsas alarmas</span><strong>{{ falseCount }}</strong></div><small>Marcadas como tráfico normal</small></article>
+    <article class="summary-card"><span class="summary-icon blue"><svg viewBox="0 0 24 24"><path d="M12 3 21 7v5.5c0 4.7-3.2 7.7-9 9.5-5.8-1.8-9-4.8-9-9.5V7l9-4Z"/><path d="M12 8v5m0 3h.01"/></svg></span><div><span class="summary-label">Total de alertas</span><strong>{{ summaryTotal() ?? '—' }}</strong></div><small>Desde el principio</small></article>
+    <article class="summary-card"><span class="summary-icon amber"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg></span><div><span class="summary-label">Nuevas</span><strong>{{ summary()?.nueva ?? '—' }}</strong></div><small>Pendientes de revisión</small></article>
+    <article class="summary-card"><span class="summary-icon green"><svg viewBox="0 0 24 24"><path d="m5 12 4 4L19 6"/></svg></span><div><span class="summary-label">Revisadas</span><strong>{{ summary()?.revisada ?? '—' }}</strong></div><small>Confirmadas por el operador</small></article>
+    <article class="summary-card"><span class="summary-icon red"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="m9 9 6 6m0-6-6 6"/></svg></span><div><span class="summary-label">Falsas alarmas</span><strong>{{ summary()?.falsa_alarma ?? '—' }}</strong></div><small>Marcadas como tráfico normal</small></article>
   </div>
 
   <section class="filter-panel">
     <div class="filter-title"><div><strong>Filtrar alertas</strong><span>Acota los resultados por estado, clase, IP o fecha.</span></div><button class="clear-button" type="button" (click)="clearFilters()">Limpiar filtros</button></div>
     <div class="filters-grid">
-      <label><span>Estado</span><select [(ngModel)]="statusFilter"><option *ngFor="let item of statuses" [ngValue]="item.value">{{ item.label }}</option></select></label>
-      <label><span>Clase de ataque</span><select [(ngModel)]="labelFilter"><option value="todas">Todas las clases</option><option *ngFor="let label of labels" [value]="label">{{ label }}</option></select></label>
-      <label class="ip-filter"><span>Dirección IP</span><div class="input-wrap"><svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="m16 16 4 4"/></svg><input [(ngModel)]="ipFilter" placeholder="Buscar IP de origen o destino" /></div></label>
-      <label><span>Desde</span><input type="date" [(ngModel)]="fromDate" /></label>
-      <label><span>Hasta</span><input type="date" [(ngModel)]="toDate" /></label>
+      <label><span>Estado</span><select [(ngModel)]="statusFilter" (ngModelChange)="applyFilters()"><option *ngFor="let item of statuses" [ngValue]="item.value">{{ item.label }}</option></select></label>
+      <label><span>Clase de ataque</span><select [(ngModel)]="labelFilter" (ngModelChange)="applyFilters()"><option value="todas">Todas las clases</option><option *ngFor="let label of labels" [value]="label">{{ label }}</option></select></label>
+      <label class="ip-filter"><span>Dirección IP</span><div class="input-wrap"><svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="m16 16 4 4"/></svg><input [(ngModel)]="ipFilter" (ngModelChange)="applyFilters()" placeholder="IP completa de origen o destino" /></div>@if (ipIncomplete()) { <small class="filter-hint">Escribe la IP completa para filtrar.</small> }</label>
+      <label><span>Desde</span><input type="date" [(ngModel)]="fromDate" (ngModelChange)="applyFilters()" />@if (datesReversed()) { <small class="filter-hint">Es posterior a «Hasta».</small> }</label>
+      <label><span>Hasta</span><input type="date" [(ngModel)]="toDate" (ngModelChange)="applyFilters()" /></label>
     </div>
   </section>
 
   <section class="table-panel">
-    <div class="table-heading"><div><h2>Detecciones registradas</h2><span>{{ filteredAlerts.length }} resultados</span></div><span class="table-period">Ordenadas por fecha · más recientes primero</span></div>
+    <div class="table-heading"><div><h2>Detecciones registradas</h2><span>{{ total() === null ? 'Cargando…' : total() === 1 ? '1 resultado' : total() + ' resultados' }}</span></div><span class="table-period">Ordenadas por fecha · más recientes primero</span></div>
     <div class="table-scroll"><table><thead><tr><th>Fecha y hora</th><th>Clase</th><th>Atacante → objetivo</th><th>Puertos destino</th><th>Flujos</th><th>Confianza</th><th>Estado</th><th></th></tr></thead>
-      <tbody><tr *ngFor="let alert of filteredAlerts; trackBy: trackAlert" (click)="openAlert(alert)" tabindex="0" (keydown.enter)="openAlert(alert)" class="alert-row">
+      <tbody><tr *ngFor="let alert of alerts(); trackBy: trackAlert" (click)="openAlert(alert)" tabindex="0" (keydown.enter)="openAlert(alert)" class="alert-row">
         <td class="date-cell"><strong>{{ alert.ts | date:'dd MMM yyyy' }}</strong><span>{{ alert.ts | date:'HH:mm:ss' }}</span></td>
         <td><span class="attack-tag" [ngClass]="alert.label.toLowerCase()">{{ alert.label }}</span></td>
-        <td class="route-cell"><strong>{{ actor(alert) }}</strong><span class="route-arrow">→</span><strong>{{ target(alert) }}</strong><small *ngIf="alert.role === 'destino'">{{ alert.peers }} orígenes distintos</small><small *ngIf="alert.role === 'origen'">{{ alert.peers }} {{ alert.peers === 1 ? 'destino relacionado' : 'destinos relacionados' }}</small></td>
+        <td class="route-cell"><strong>{{ actor(alert) }}</strong><span class="route-arrow">→</span><strong>{{ target(alert) }}</strong><small *ngIf="alert.role === 'destino'">{{ alert.attackers.total }} {{ alert.attackers.total === 1 ? 'origen distinto' : 'orígenes distintos' }}</small><small *ngIf="alert.role === 'origen'">{{ alert.targets.total }} {{ alert.targets.total === 1 ? 'destino relacionado' : 'destinos relacionados' }}</small></td>
         <td class="ports-cell">{{ ports(alert) }}</td><td class="number-cell">{{ alert.flows }}</td>
         <td><div class="confidence-cell"><div class="confidence-track"><span [ngClass]="confidenceClass(alert.confidence)" [style.width.%]="alert.confidence * 100"></span></div><strong>{{ alert.confidence | percent:'1.1-1' }}</strong></div></td>
-        <td><span class="status-pill" [ngClass]="statusOf(alert)"><i></i>{{ statusOf(alert) === 'nueva' ? 'Nueva' : statusOf(alert) === 'revisada' ? 'Revisada' : 'Falsa alarma' }}</span></td>
+        <td><span class="status-pill" [ngClass]="alert.status"><i></i>{{ statusLabel(alert.status) }}</span></td>
         <td><button class="row-action" type="button" aria-label="Ver detalle" (click)="$event.stopPropagation(); openAlert(alert)"><svg viewBox="0 0 24 24"><path d="m9 18 6-6-6-6"/></svg></button></td>
-      </tr><tr *ngIf="filteredAlerts.length === 0"><td colspan="8" class="empty-state"><span class="empty-icon">⌕</span><strong>No hay alertas que coincidan</strong><span>Prueba cambiando o limpiando los filtros.</span><button type="button" (click)="clearFilters()">Limpiar filtros</button></td></tr></tbody>
+      </tr><tr *ngIf="total() === 0"><td colspan="8" class="empty-state"><span class="empty-icon">⌕</span><strong>No hay alertas que coincidan</strong><span>Prueba cambiando o limpiando los filtros.</span><button type="button" (click)="clearFilters()">Limpiar filtros</button></td></tr></tbody>
     </table></div>
+    @if (pages() > 1) {
+      <nav class="pagination" aria-label="Páginas de alertas"><button type="button" [disabled]="page() === 1" (click)="goTo(page() - 1)">Anterior</button><span>Página {{ page() }} de {{ pages() }}</span><button type="button" [disabled]="page() === pages()" (click)="goTo(page() + 1)">Siguiente</button></nav>
+    }
     <div class="table-footnote"><span>ⓘ</span> La confianza corresponde a la media de los flujos de cada alerta. Las horas se muestran en tu zona local.</div>
   </section>
 </section>
 
-<div class="drawer-backdrop" *ngIf="selected" (click)="closeAlert()"></div>
-<aside class="detail-drawer" *ngIf="selected" aria-label="Detalle de alerta">
+@if (selected(); as selected) {
+<div class="drawer-backdrop" (click)="closeAlert()"></div>
+<aside class="detail-drawer" aria-label="Detalle de alerta">
   <div class="drawer-header"><div><span class="drawer-eyebrow">DETALLE DE DETECCIÓN</span><h2>{{ selected.label }}</h2></div><button class="close-button" type="button" (click)="closeAlert()" aria-label="Cerrar detalle">×</button></div>
   <div class="drawer-scroll">
-    <div class="drawer-status-line"><span class="status-pill" [ngClass]="statusOf(selected)"><i></i>{{ statusOf(selected) === 'nueva' ? 'Nueva' : statusOf(selected) === 'revisada' ? 'Revisada' : 'Falsa alarma' }}</span><span class="drawer-time">{{ selected.ts | date:'dd/MM/yyyy · HH:mm:ss' }}</span></div>
-    <div class="detail-tabs"><button [class.active]="activeTab === 'overview'" (click)="activeTab = 'overview'">Resumen</button><button [class.active]="activeTab === 'flows'" (click)="activeTab = 'flows'">Flujos <span>{{ selected.sample_flows.length }}</span></button><button [class.active]="activeTab === 'history'" (click)="activeTab = 'history'">Historial</button></div>
-    <ng-container *ngIf="activeTab === 'overview'">
-      <section class="detail-section"><h3>Origen y destino</h3><div class="endpoint-card"><div><span>ATACANTE</span><strong>{{ actor(selected) }}</strong><small *ngIf="selected.role === 'destino'">{{ selected.peers }} orígenes detectados</small></div><div class="endpoint-arrow">→</div><div><span>OBJETIVO</span><strong>{{ target(selected) }}</strong><small *ngIf="selected.target">Servicio objetivo</small></div></div></section>
-      <section class="detail-section"><h3>Indicadores de detección</h3><div class="metric-grid"><div><span>Flujos agrupados</span><strong>{{ selected.flows }}</strong></div><div><span>Confianza media</span><strong>{{ selected.confidence | percent:'1.2-2' }}</strong></div><div><span>Pares relacionados</span><strong>{{ selected.peers }}</strong></div><div><span>Puertos destino</span><strong>{{ selected.dst_ports.length }}</strong></div></div></section>
+    <div class="drawer-status-line"><span class="status-pill" [ngClass]="selected.status"><i></i>{{ statusLabel(selected.status) }}</span><span class="drawer-time">{{ selected.ts | date:'dd/MM/yyyy · HH:mm:ss' }}</span></div>
+    <div class="detail-tabs"><button [class.active]="activeTab() === 'overview'" (click)="activeTab.set('overview')">Resumen</button><button [class.active]="activeTab() === 'flows'" (click)="activeTab.set('flows')">Flujos <span>{{ flowsTotal() ?? '…' }}</span></button><button [class.active]="activeTab() === 'history'" (click)="activeTab.set('history')">Historial</button></div>
+    @if (detailFailed()) { <p class="drawer-error" role="alert">No se han podido cargar los flujos y el historial.</p> }
+    <ng-container *ngIf="activeTab() === 'overview'">
+      <section class="detail-section"><h3>Origen y destino</h3><div class="endpoint-card"><div><span>ATACANTE</span><strong>{{ actor(selected) }}</strong><small *ngIf="selected.role === 'destino'">{{ selected.attackers.total }} {{ selected.attackers.total === 1 ? 'origen detectado' : 'orígenes detectados' }}</small></div><div class="endpoint-arrow">→</div><div><span>OBJETIVO</span><strong>{{ target(selected) }}</strong><small *ngIf="selected.target">Servicio objetivo</small></div></div></section>
+      <section class="detail-section"><h3>Indicadores de detección</h3><div class="metric-grid"><div><span>Flujos agrupados</span><strong>{{ selected.flows }}</strong></div><div><span>Confianza media</span><strong>{{ selected.confidence | percent:'1.2-2' }}</strong></div><div><span>Pares relacionados</span><strong>{{ selected.peers }}</strong></div><div><span>Puertos destino</span><strong>{{ portCount(selected) }}</strong></div></div></section>
       <section class="detail-section"><h3>Puertos de destino</h3><div class="port-list"><span *ngFor="let port of selected.dst_ports">{{ port }}</span></div></section>
       <section class="detail-section"><h3>Ventana de actividad</h3><div class="time-range"><div><span>Primer flujo</span><strong>{{ selected.first_ts | date:'dd MMM, HH:mm:ss' }}</strong></div><div><span>Último flujo</span><strong>{{ selected.last_ts | date:'dd MMM, HH:mm:ss' }}</strong></div></div></section>
       <section class="detail-section"><h3>Identificador</h3><code class="uuid">{{ selected.alert_id }}</code></section>
     </ng-container>
-    <ng-container *ngIf="activeTab === 'flows'"><section class="detail-section"><h3>Flujos relacionados</h3><p class="section-hint">Conversaciones cliente → servidor asociadas a esta alerta según los ejemplos del contrato.</p><div class="flow-list"><div class="flow-row flow-header"><span>ORIGEN</span><span>DESTINO</span><span>PROTOCOLO</span><span>CONFIANZA</span></div><div class="flow-row" *ngFor="let flow of selected.sample_flows"><span>{{ flow.src_ip }}<small>:{{ flow.src_port }}</small></span><span>{{ flow.dst_ip }}<small>:{{ flow.dst_port }}</small></span><span>{{ flow.protocol === 6 ? 'TCP' : flow.protocol === 17 ? 'UDP' : flow.protocol }}</span><strong>{{ flow.confidence | percent:'1.0-1' }}</strong></div></div></section></ng-container>
-    <ng-container *ngIf="activeTab === 'history'"><section class="detail-section"><h3>Actividad de revisión</h3><div class="timeline"><div class="timeline-item" *ngFor="let event of eventsById[selected.alert_id]"><span class="timeline-dot"></span><div><strong>{{ event.action }}</strong><small>{{ event.at | date:'dd/MM/yyyy · HH:mm:ss' }}</small><p *ngIf="event.note">{{ event.note }}</p></div></div></div></section><section class="detail-section"><h3>Añadir nota</h3><textarea [(ngModel)]="note" rows="3" placeholder="Escribe una observación sobre esta alerta..."></textarea><button class="note-button" type="button" [disabled]="!note.trim()" (click)="addNote()">Guardar nota</button></section></ng-container>
+    <ng-container *ngIf="activeTab() === 'flows'"><section class="detail-section"><h3>Flujos relacionados</h3><p class="section-hint">Conversaciones cliente → servidor asociadas a esta alerta.</p><div class="flow-list"><div class="flow-row flow-header"><span>ORIGEN</span><span>DESTINO</span><span>PROTOCOLO</span><span>CONFIANZA</span></div><div class="flow-row" *ngFor="let flow of flows()"><span>{{ flow.src_ip }}<small>:{{ flow.src_port }}</small></span><span>{{ flow.dst_ip }}<small>:{{ flow.dst_port }}</small></span><span>{{ protocol(flow) }}</span><strong>{{ flow.confidence | percent:'1.0-1' }}</strong></div></div>@if (flows().length < (flowsTotal() ?? 0)) { <button class="more-button" type="button" (click)="moreFlows(selected)">Ver más ({{ flows().length }} de {{ flowsTotal() }})</button> }</section></ng-container>
+    <ng-container *ngIf="activeTab() === 'history'"><section class="detail-section"><h3>Actividad de revisión</h3><div class="timeline"><div class="timeline-item"><span class="timeline-dot"></span><div><strong>Alerta emitida por el detector</strong><small>{{ selected.ts | date:'dd/MM/yyyy · HH:mm:ss' }}</small></div></div><div class="timeline-item" *ngFor="let event of events()"><span class="timeline-dot"></span><div><strong>{{ eventLabel(event) }}</strong><small>{{ event.ts | date:'dd/MM/yyyy · HH:mm:ss' }} · {{ event.username }}</small><p *ngIf="event.note">{{ event.note }}</p></div></div></div></section><section class="detail-section"><h3>Añadir nota</h3><textarea [(ngModel)]="note" rows="3" maxlength="2000" placeholder="Escribe una observación sobre esta alerta..."></textarea><button class="note-button" type="button" [disabled]="!note().trim() || saving()" (click)="addNote()">Guardar nota</button></section></ng-container>
   </div>
-  <div class="drawer-actions" *ngIf="activeTab !== 'flows'"><span>Clasificación del operador</span><div><button class="mark-reviewed" type="button" [disabled]="statusOf(selected) === 'revisada'" (click)="updateStatus('revisada')">✓ Marcar revisada</button><button class="mark-false" type="button" [disabled]="statusOf(selected) === 'falsa_alarma'" (click)="updateStatus('falsa_alarma')">Falsa alarma</button></div></div>
+  @if (saveFailed()) { <p class="drawer-error" role="alert">No se ha podido guardar el cambio. Vuelve a probar.</p> }
+  <div class="drawer-actions" *ngIf="activeTab() !== 'flows'"><span>Clasificación del operador</span><div><button class="mark-reviewed" type="button" [disabled]="selected.status === 'revisada' || saving()" (click)="updateStatus('revisada')">✓ Marcar revisada</button><button class="mark-false" type="button" [disabled]="selected.status === 'falsa_alarma' || saving()" (click)="updateStatus('falsa_alarma')">Falsa alarma</button></div></div>
 </aside>
-<div class="toast-info" *ngIf="showExportInfo"><span>No hay alertas revisadas o falsas alarmas entre los resultados filtrados.</span><button (click)="showExportInfo = false" aria-label="Cerrar">×</button></div>
+}
+<div class="toast-info" *ngIf="exportMessage()" role="status"><span>{{ exportMessage() }}</span><button (click)="exportMessage.set('')" aria-label="Cerrar">×</button></div>

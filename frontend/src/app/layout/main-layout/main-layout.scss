@@ -16,9 +16,11 @@
 .main-nav svg, .sidebar-link svg { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width: 1.65; stroke-linecap: round; stroke-linejoin: round; flex: 0 0 auto; }
 .main-nav a.active svg { color: #60a5fa; }
 .nav-count { margin-left: auto; color: var(--text-secondary); font-size: var(--fs-sm); }
+.nav-count.pending { color: #f1c56e; font-weight: 700; }
 .sidebar-bottom { margin-top: auto; }
 .connection-card { display: flex; align-items: center; gap: 10px; margin: 0 2px 17px; padding: 12px 11px; background: #101c2c; border: 1px solid #1d2b40; border-radius: 9px; }
 .connection-dot { width: 7px; height: 7px; border-radius: 50%; background: #eab308; box-shadow: 0 0 0 4px #eab30818; }
+.connection-dot.online { background: #49bd91; box-shadow: 0 0 0 4px #49bd9118; }
 .connection-card div { display: grid; gap: 3px; }
 .connection-card strong { color: #cbd5e1; font-size: var(--fs-sm); font-weight: 600; }
 .connection-card small { color: var(--text-secondary); font-size: var(--fs-sm); }
