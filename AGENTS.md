@@ -62,11 +62,17 @@ uv run python -m nids.dataset build --day tuesday
 uv run python -m nids.train                       # -> artifacts/best.pt
 uv run python -m nids.train --cap-packet-size     # -> artifacts/best_cap.pt (tope de 1514 B)
 uv run python -m nids.train --cap-packet-size --augment-latency   # -> artifacts/best_cap_lat.pt (+ retraso simulado 0,1-300 ms en train)
+# Fase rigor (opciones de nids.train: --device auto|cpu|cuda, --lr, --weight-decay, --ablation, --seed; la GPU solo entrena, el detector en vivo sigue en CPU)
+uv run python -m nids.train --cap-packet-size --augment-latency --models ft_transformer --seed 0 --out artifacts/runs/cap_lat_ft/s0   # FT-Transformer (comparación, no se despliega)
+uv run python -m nids.train --cap-packet-size --augment-latency --models residual_mlp --ablation sin_residual --seed 0 --out artifacts/runs/cap_lat_abl/s0   # una ablación (sin_residual|sin_batchnorm|sin_dropout|sin_pesos)
+uv run python -m nids.results --runs artifacts/runs --out resultados   # resultados.md, resumen.csv y figuras; elige por validación; --deploy-variants cap_lat --deploy-models residual_mlp,cnn1d
+uv run python -m nids.explain --model artifacts/best_cap.pt --compare artifacts/best_cap_lat.pt --steps 128 --out explicacion   # gradientes integrados (por defecto en la validación)
+uv run --group explore jupyter lab notebooks/explorar_dataset.ipynb   # notebook de exploración del dataset
 sudo .venv/bin/python -m nids.live --source br-nids --model artifacts/best_cap_lat.pt --alerts alerts.jsonl   # (captura: necesita root; solo lo ejecuta el usuario)
 uv run python -m nids.live --source ~/movil.pcap --model artifacts/best_cap_lat.pt --alerts /tmp/movil-alerts.jsonl   # falsos positivos: 0 alertas agregadas
 # nids.live: alerts.jsonl = agregadas; detalle en alerts.flows.jsonl y alerts.lowconf.jsonl; --agg-window 60 --agg-min-flows 20
 # FuerzaBruta tiene ajuste propio (120 s / 10 flujos, por origen y destino): --agg-class FuerzaBruta=120:10; --agg-window/--agg-min-flows no le afectan
-# modelo recomendado en vivo: artifacts/best_cap_lat.pt; alternativa anterior: artifacts/best_cap.pt
+# modelo recomendado: artifacts/best_cap_lat.pt (fase rigor, semilla 1; pendiente de repetir la validación en vivo); alternativa validada en vivo en la Fase 1: artifacts/best_cap_lat_fase1.pt
 sudo scripts/net-up.sh --dry-run --pass <clave>   # solo lo ejecuta el usuario
 # Fase 2 (panel): ficheros del contrato en un directorio (docs/fase2/contrato.md)
 sudo .venv/bin/python -m nids.live --source br-nids --model artifacts/best_cap_lat.pt --out-dir data/live   # alerts*.jsonl (3) + traffic.flows.jsonl; solo lo ejecuta el usuario

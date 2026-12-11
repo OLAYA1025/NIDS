@@ -13,6 +13,7 @@ Todos se comparan con `nids.evaluate`.
 from __future__ import annotations
 
 import copy
+import time
 from collections.abc import Callable
 from dataclasses import dataclass
 
@@ -190,22 +191,29 @@ def augment_latency(
 
 
 class _ResidualBlock(nn.Module):
-    def __init__(self, width: int, dropout: float):
+    def __init__(self, width: int, dropout: float, residual: bool = True, batchnorm: bool = True):
         super().__init__()
-        self.body = nn.Sequential(
-            nn.Linear(width, width),
-            nn.BatchNorm1d(width),
-            nn.ReLU(),
-            nn.Dropout(dropout),
-        )
+        layers: list[nn.Module] = [nn.Linear(width, width)]
+        if batchnorm:
+            layers.append(nn.BatchNorm1d(width))
+        layers += [nn.ReLU(), nn.Dropout(dropout)]
+        self.body = nn.Sequential(*layers)
+        self.residual = residual
 
     def forward(self, x: torch.Tensor) -> torch.Tensor:
         # Conexión residual (atajo): la salida del bloque se suma a su entrada.
-        return x + self.body(x)
+        # Sin atajo (ablación) el bloque devuelve solo `body(x)`.
+        return x + self.body(x) if self.residual else self.body(x)
 
 
 class ResidualMLP(nn.Module):
-    """Red densa con bloques residuales. Entrada (batch, n_features) → logits."""
+    """Red densa con bloques residuales. Entrada (batch, n_features) → logits.
+
+    `residual` y `batchnorm` sirven para las *ablaciones*: una ablación es
+    quitar una pieza de la red cada vez (aquí el atajo residual o la capa
+    BatchNorm) y ver cuánto empeora el resultado; así se mide qué aporta cada
+    pieza. Por defecto están las dos (la red completa).
+    """
 
     def __init__(
         self,
@@ -214,6 +222,8 @@ class ResidualMLP(nn.Module):
         width: int = 128,
         n_blocks: int = 3,
         dropout: float = 0.2,
+        residual: bool = True,
+        batchnorm: bool = True,
     ):
         super().__init__()
         self.init_kwargs = {
@@ -222,10 +232,12 @@ class ResidualMLP(nn.Module):
             "width": width,
             "n_blocks": n_blocks,
             "dropout": dropout,
+            "residual": residual,
+            "batchnorm": batchnorm,
         }
         self.n_classes = n_classes
         self.input = nn.Linear(n_features, width)
-        self.blocks = nn.Sequential(*[_ResidualBlock(width, dropout) for _ in range(n_blocks)])
+        self.blocks = nn.Sequential(*[_ResidualBlock(width, dropout, residual, batchnorm) for _ in range(n_blocks)])
         self.head = nn.Linear(width, n_classes)
 
     def forward(self, x: torch.Tensor) -> torch.Tensor:
@@ -255,7 +267,142 @@ class CNN1D(nn.Module):
         return self.head(z.squeeze(-1))
 
 
-ARCHS: dict[str, type[nn.Module]] = {"residual_mlp": ResidualMLP, "cnn1d": CNN1D}
+class _FTBlock(nn.Module):
+    """Bloque pre-norm del FT-Transformer: atención y FFN, cada una con atajo."""
+
+    def __init__(self, d_token: int, n_heads: int, attn_dropout: float, ffn_dropout: float,
+                 ffn_factor: float, first: bool):
+        super().__init__()
+        # En el primer bloque no hay LayerNorm antes de la atención (como en el artículo).
+        self.norm_attn = None if first else nn.LayerNorm(d_token)
+        self.attn = nn.MultiheadAttention(d_token, n_heads, dropout=attn_dropout, batch_first=True)
+        self.norm_ffn = nn.LayerNorm(d_token)
+        hidden = int(d_token * ffn_factor)
+        self.ffn_in = nn.Linear(d_token, 2 * hidden)
+        self.ffn_drop = nn.Dropout(ffn_dropout)
+        self.ffn_out = nn.Linear(hidden, d_token)
+
+    def forward(self, x: torch.Tensor, return_weights: bool = False):
+        h = x if self.norm_attn is None else self.norm_attn(x)
+        # Con need_weights=True y average_attn_weights=True se devuelve la
+        # atención promediada sobre las cabezas: (batch, secuencia, secuencia).
+        a, w = self.attn(h, h, h, need_weights=return_weights, average_attn_weights=True)
+        x = x + a
+        # ReGLU: se parte la salida en dos mitades (a, b) y se calcula a * relu(b).
+        a_, b_ = self.ffn_in(self.norm_ffn(x)).chunk(2, dim=-1)
+        x = x + self.ffn_out(self.ffn_drop(a_ * torch.relu(b_)))
+        return (x, w) if return_weights else x
+
+
+class FTTransformer(nn.Module):
+    """FT-Transformer (Gorishniy y otros, 2021): un Transformer para datos tabulares.
+
+    Entrada (batch, n_features) -> logits (batch, n_classes).
+
+    Conceptos:
+    - *Token*: un vector de `d_token` números que representa una pieza de la
+      entrada. En un texto, un token es una palabra; aquí cada feature numérica
+      es un token. El tokenizador convierte la feature `x_j` en el vector
+      `x_j * W_j + b_j`, con `W_j` y `b_j` propios de esa feature.
+    - *Atención*: cada token mira a todos los demás y se reescribe como una
+      mezcla ponderada de ellos. Los pesos (qué tanto mira a cada uno) se
+      calculan a partir de los propios tokens y suman 1; así la red aprende qué
+      features conviene combinar. Con varias *cabezas* (`n_heads`) hace esto en
+      paralelo con distintos criterios.
+    - *CLS*: un token extra, aprendido, que se añade al final de la secuencia.
+      No corresponde a ninguna feature: al atender a todas, su salida resume el
+      flujo entero, y es la única que se clasifica.
+    - *Pre-norm*: la LayerNorm (normalizar cada token) va ANTES de la atención y
+      de la FFN, dentro de la rama residual (`x = x + f(LN(x))`). Así el atajo
+      deja pasar la señal y el gradiente sin tocarlos, y entrenar es más
+      estable que con la LayerNorm después. En el primer bloque se omite la de
+      la atención, porque los tokens recién creados ya vienen a escala útil.
+    - La FFN (red densa por token) usa ReGLU: `a * relu(b)` sobre dos mitades.
+
+    Con `d_token=48` y 4 cabezas (el artículo usa 192 y 8) tiene ~63.000
+    parámetros con 59 features: el mismo tamaño que `ResidualMLP`, para que la
+    comparación sea de arquitectura y no de tamaño.
+    """
+
+    # Lote de predicción (ver `_predict_logits`): la atención de un lote grande no cabe en memoria.
+    predict_batch = 2048
+
+    def __init__(
+        self,
+        n_features: int,
+        n_classes: int,
+        d_token: int = 48,
+        n_blocks: int = 3,
+        n_heads: int = 4,
+        attn_dropout: float = 0.2,
+        ffn_dropout: float = 0.1,
+        ffn_factor: float = 4 / 3,
+    ):
+        super().__init__()
+        self.init_kwargs = {
+            "n_features": n_features,
+            "n_classes": n_classes,
+            "d_token": d_token,
+            "n_blocks": n_blocks,
+            "n_heads": n_heads,
+            "attn_dropout": attn_dropout,
+            "ffn_dropout": ffn_dropout,
+            "ffn_factor": ffn_factor,
+        }
+        self.n_classes = n_classes
+        self.n_features = n_features
+        bound = 1.0 / d_token**0.5
+        self.weight = nn.Parameter(torch.empty(n_features, d_token).uniform_(-bound, bound))
+        self.bias = nn.Parameter(torch.empty(n_features, d_token).uniform_(-bound, bound))
+        self.cls = nn.Parameter(torch.empty(d_token).uniform_(-bound, bound))
+        self.blocks = nn.ModuleList(
+            [_FTBlock(d_token, n_heads, attn_dropout, ffn_dropout, ffn_factor, first=(i == 0))
+             for i in range(n_blocks)]
+        )
+        self.head_norm = nn.LayerNorm(d_token)
+        self.head = nn.Linear(d_token, n_classes)
+
+    def _tokens(self, x: torch.Tensor) -> torch.Tensor:
+        t = x.unsqueeze(-1) * self.weight + self.bias  # (batch, n_features, d_token)
+        cls = self.cls.expand(len(x), 1, -1)  # el CLS va al final
+        return torch.cat([t, cls], dim=1)
+
+    def forward(self, x: torch.Tensor) -> torch.Tensor:
+        z = self._tokens(x)
+        for block in self.blocks:
+            z = block(z)
+        return self.head(torch.relu(self.head_norm(z[:, -1])))
+
+    def attention_maps(self, Z) -> torch.Tensor:
+        """Atención del token CLS hacia cada feature, por bloque.
+
+        `Z` son features ya preprocesadas (batch, n_features). Devuelve un
+        tensor (n_blocks, n_features): la atención media sobre cabezas y
+        ejemplos de la fila del CLS, sin su atención a sí mismo (por eso cada
+        fila suma como mucho 1). Se calcula en modo `eval` y sin gradientes.
+        OJO: la atención no es una explicación causal. Dice dónde mira el CLS,
+        no cuánto influye cada feature en la decisión.
+        """
+        was_training = self.training
+        self.eval()
+        try:
+            with torch.no_grad():
+                Z = torch.as_tensor(Z, dtype=self.weight.dtype, device=self.weight.device)
+                z = self._tokens(Z)
+                maps = []
+                for block in self.blocks:
+                    z, w = block(z, return_weights=True)
+                    maps.append(w[:, -1, : self.n_features].mean(dim=0))
+                return torch.stack(maps)
+        finally:
+            self.train(was_training)
+
+
+ARCHS: dict[str, type[nn.Module]] = {
+    "residual_mlp": ResidualMLP,
+    "cnn1d": CNN1D,
+    "ft_transformer": FTTransformer,
+}
 
 
 # --- Entrenamiento ------------------------------------------------------------
@@ -279,14 +426,20 @@ def class_weights(y: np.ndarray, n_classes: int) -> np.ndarray:
     return np.minimum(w, MAX_CLASS_WEIGHT).astype(np.float32)
 
 
-def _predict_logits(model: nn.Module, Z: np.ndarray) -> torch.Tensor:
+def _predict_logits(model: nn.Module, Z: np.ndarray, device: str = "cpu") -> torch.Tensor:
+    """Logits de `model` sobre `Z`, por lotes. El modelo debe estar en `device`
+    y el resultado queda en `device` (por defecto CPU: es lo que usa el detector
+    en vivo)."""
     model.eval()
+    # Algunas redes (FT-Transformer) fijan un lote menor: su matriz de atención
+    # crece con el cuadrado de la secuencia y no cabe con 65536 ejemplos.
+    batch = getattr(model, "predict_batch", PREDICT_BATCH)
     outs = []
     with torch.no_grad():
-        for i in range(0, len(Z), PREDICT_BATCH):
-            outs.append(model(torch.from_numpy(Z[i : i + PREDICT_BATCH])))
+        for i in range(0, len(Z), batch):
+            outs.append(model(torch.from_numpy(Z[i : i + batch]).to(device)))
     if not outs:
-        return torch.empty(0, model.n_classes)
+        return torch.empty(0, model.n_classes, device=device)
     return torch.cat(outs)
 
 
@@ -302,15 +455,31 @@ def train_model(
     patience: int = 5,
     seed: int = 0,
     augment: Callable[[np.ndarray, np.random.Generator], np.ndarray] | None = None,
+    device: str = "cpu",
+    weight_decay: float = 1e-4,
+    class_weighted: bool = True,
 ) -> dict:
     """Entrena `model` y lo deja con los pesos de la mejor época.
 
     - Preprocesado con `preprocess`; media/desviación calculadas solo con el train.
-    - Optimizador AdamW (Adam con decaimiento de pesos, una regularización).
-    - Pérdida de entropía cruzada con pesos por clase (`class_weights`).
+    - Optimizador AdamW (Adam con decaimiento de pesos, una regularización):
+      tasa de aprendizaje `lr` y decaimiento `weight_decay`.
+    - Pérdida de entropía cruzada con pesos por clase (`class_weights`); con
+      `class_weighted=False` es la entropía cruzada normal, sin pesos (ablación).
+    - `device` ("cpu" o "cuda"): el modelo y cada lote (también en la
+      validación) se mueven a ese dispositivo. Al terminar el modelo vuelve a
+      CPU, que es donde trabajan `Artifact` y `save_artifact`.
     - Parada temprana (early stopping): tras cada época se mide el macro-F1 en
       validación; si no mejora en `patience` épocas seguidas se para, y se
       restauran los pesos de la mejor época.
+    - Cada entrada de `history` trae `train_loss`, `val_macro_f1`, `val_loss`
+      (entropía cruzada media en validación, con los mismos pesos por clase que
+      la de entrenamiento) y `epoch_seconds` (duración de la época). Ojo:
+      `train_loss` se mide en modo `train` (con dropout y con el aumento de
+      datos activos, mientras los pesos aún cambian) y `val_loss` en modo
+      `eval` (sin dropout, sobre datos sin aumentar), así que no son del todo
+      comparables. Una curva de aprendizaje con `val_loss` que sube mientras
+      `train_loss` baja indica sobreajuste.
 
     - Si hay `augment`, al empezar cada época se aplica al train crudo con
       `np.random.default_rng(seed + época)` y se preprocesa con la media/
@@ -319,6 +488,7 @@ def train_model(
     `y_*` son índices de `config.CLASSES`.
     """
     torch.manual_seed(seed)
+    model.to(device)
     n_classes = model.n_classes
     names = np.array(_class_names(n_classes))
 
@@ -338,13 +508,16 @@ def train_model(
         )
 
     loader = None if augment is not None else make_loader(preprocess(X_train, mean, std))
-    loss_fn = nn.CrossEntropyLoss(weight=torch.from_numpy(class_weights(y_train, n_classes)))
-    opt = torch.optim.AdamW(model.parameters(), lr=lr, weight_decay=1e-4)
+    weight = torch.from_numpy(class_weights(y_train, n_classes)).to(device) if class_weighted else None
+    loss_fn = nn.CrossEntropyLoss(weight=weight)
+    y_val_t = torch.from_numpy(y_val).to(device)
+    opt = torch.optim.AdamW(model.parameters(), lr=lr, weight_decay=weight_decay)
 
     best_f1, best_epoch, best_state = -1.0, 0, copy.deepcopy(model.state_dict())
     history: list[dict] = []
     stale = 0
     for epoch in range(1, epochs + 1):
+        t_epoch = time.perf_counter()
         if augment is not None:
             loader = None  # libera la copia aumentada de la época anterior
             X_aug = augment(X_train, np.random.default_rng(seed + epoch))
@@ -355,6 +528,7 @@ def train_model(
         model.train()
         total, seen = 0.0, 0
         for xb, yb in loader:
+            xb, yb = xb.to(device), yb.to(device)
             if len(xb) < 2:  # BatchNorm no admite lotes de un solo ejemplo
                 continue
             opt.zero_grad()
@@ -364,12 +538,16 @@ def train_model(
             total += loss.item() * len(xb)
             seen += len(xb)
 
-        pred = _predict_logits(model, Z_val).argmax(dim=1).numpy()
+        logits_val = _predict_logits(model, Z_val, device)
+        pred = logits_val.argmax(dim=1).cpu().numpy()
+        val_loss = loss_fn(logits_val, y_val_t).item() if len(y_val) else float("nan")
         val_f1 = evaluate(names[y_val], names[pred], list(names))["macro_f1"]
         history.append({
             "epoch": epoch,
             "train_loss": total / seen if seen else float("nan"),
             "val_macro_f1": val_f1,
+            "val_loss": val_loss,
+            "epoch_seconds": time.perf_counter() - t_epoch,
         })
         if val_f1 > best_f1:
             best_f1, best_epoch, stale = val_f1, epoch, 0
@@ -380,6 +558,7 @@ def train_model(
                 break
 
     model.load_state_dict(best_state)
+    model.to("cpu")
     model.eval()
     return {
         "best_macro_f1": float(best_f1),
@@ -406,12 +585,10 @@ class Artifact:
     arch: str
     cap_ps: bool = False
 
-    def predict_proba(self, X: np.ndarray) -> np.ndarray:
-        """Probabilidad de cada clase (orden de `classes`) para cada fila de X.
-
-        `X` es la salida cruda de `to_feature_matrix(df, self.use_dst_port)`.
-        Si `cap_ps`, se aplica `cap_packet_sizes` antes de `preprocess`.
-        """
+    def model_inputs(self, X: np.ndarray) -> np.ndarray:
+        """Entrada exacta de la red para `X` crudo: tope de paquetes (si `cap_ps`)
+        y después `preprocess`. Es el único camino de `X` a la red: lo usan
+        `predict_proba` y `nids.explain`."""
         X = np.asarray(X)
         if X.ndim != 2 or X.shape[1] != len(self.feature_columns):
             raise ValueError(
@@ -419,7 +596,15 @@ class Artifact:
             )
         if self.cap_ps:
             X = cap_packet_sizes(X, self.feature_columns)
-        Z = preprocess(X, self.scaler_mean, self.scaler_std)
+        return preprocess(X, self.scaler_mean, self.scaler_std)
+
+    def predict_proba(self, X: np.ndarray) -> np.ndarray:
+        """Probabilidad de cada clase (orden de `classes`) para cada fila de X.
+
+        `X` es la salida cruda de `to_feature_matrix(df, self.use_dst_port)`.
+        Si `cap_ps`, se aplica `cap_packet_sizes` antes de `preprocess`.
+        """
+        Z = self.model_inputs(X)
         logits = _predict_logits(self.model, Z)
         return torch.softmax(logits, dim=1).numpy().astype(np.float32)
 
@@ -439,6 +624,13 @@ def save_artifact(
     """Guarda el modelo como un dict de tipos simples y tensores (cargable con
     `torch.load(weights_only=True)`, que no ejecuta código arbitrario)."""
     kwargs = dict(model_kwargs if model_kwargs is not None else model.init_kwargs)
+    # Compatibilidad con `main`: sus modelos no conocen `residual` ni `batchnorm`.
+    # Con el valor por defecto (True) no se guardan, así el artefacto normal
+    # conserva el formato de siempre; solo las ablaciones los llevan.
+    if arch == "residual_mlp":
+        for key in ("residual", "batchnorm"):
+            if kwargs.get(key) is True:
+                del kwargs[key]
     payload = {
         "format_version": FORMAT_VERSION,
         "arch": str(arch),

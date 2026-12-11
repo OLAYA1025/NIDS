@@ -34,3 +34,9 @@ sesiones/
 graphify-out/cache/
 graphify-out/.graphify_*
 graphify-out/obsidian/
+
+# Salida por defecto de nids.explain
+explicacion/
+
+# Salida por defecto de nids.results
+resultados/

@@ -148,7 +148,7 @@ Aprobado por el usuario el 2026-12-01 ("impleméntalos").
 1. La separación temporal entrenamiento/prueba/validación se hace por **herramienta de ataque** (ventana del calendario), no por etiqueta: cada herramienta aparece en train y en test. El tráfico benigno se sigue separando por día.
 2. **Filtro de alcance** idéntico en entrenamiento y en vivo: no se clasifican flujos IGMP ni con destino multicast o broadcast (255.255.255.255). Ninguna clase objetivo usa ese tráfico.
 3. **Agregación de alertas**: una alerta es un conjunto de al menos `min_flows` flujos de la misma clase del mismo origen dentro de una ventana de `window_s` segundos (o hacia el mismo destino desde al menos 3 orígenes distintos). Las alertas por flujo se guardan aparte como detalle. `min_flows` se calibra para que `movil.pcap` dé 0 alertas agregadas y los ataques de test sigan detectándose.
-4. **Tope de tamaño de paquete** opcional (`--cap-packet-size`): las features de tamaño de paquete se limitan a 1.514 B (desviación a 757 B) antes del preprocesado, igual en train y en vivo, y se guarda en el artefacto. Se entrena con y sin tope y se elige con una métrica de paridad: recall en test sobre flujos sin super-paquetes.
+4. **Tope de tamaño de paquete** opcional (`--cap-packet-size`): las features de tamaño de paquete se limitan a 1.514 B (desviación a 757 B) antes del preprocesado, igual en train y en vivo, y se guarda en el artefacto. Se entrena con y sin tope y se elige con una métrica de paridad: recall en test sobre flujos sin super-paquetes. (Sustituida en la fase de rigor: ver el apartado final).
 5. El runbook comprueba ufw y abre `br-nids` antes de atacar.
 
 `movil.pcap` es un conjunto de prueba de falsos positivos fijo; no se usa para entrenar.
@@ -183,3 +183,28 @@ Aprobado por el usuario el 2026-12-02 ("implementa los cambios").
 - El escaneo sintético con RTT de 20–240 ms se clasifica como PortScan con confianza alta.
 - `movil.pcap` sigue dando 0 alertas agregadas; el test de CIC no empeora más de 0,02 de macro-F1.
 - En `lab-ataques.pcap`, el escaneo al PC y hydra generan alertas agregadas con el atacante 192.168.50.200.
+
+## Fase de rigor (2026-12-10)
+
+Objetivo: que las cifras del modelo sean creíbles para la exposición. No cambia el detector en vivo.
+
+### Decisiones
+
+1. **Varias semillas.** Cada variante y modelo se entrena con las semillas 0, 1 y 2 (si hay tiempo, también 3 y 4). Se informa la media ± desviación entre semillas (desviación muestral). Una sola corrida puede salir mejor por azar.
+2. **Elección por validación, con requisitos de despliegue fijados antes.** El test deja de usarse para elegir (un test que elige ya no es una estimación honesta).
+   - Requisitos, sin mirar el test: tope de paquete (en vivo no hay super-paquetes), robustez al retraso de la víctima (un móvil por Wi-Fi tarda de 100 a 240 ms y la validación de CIC no tiene retraso) y coste de inferencia compatible con tiempo real en CPU (el detector tiene cola acotada y descarta flujos si el modelo no da abasto).
+   - Entre los modelos que los cumplen, se elige por la macro-F1 de "validación sin super-paquetes", media de las semillas. Si la diferencia es menor que la desviación entre semillas, es un empate dentro del ruido.
+   - El test se mira una sola vez, al final. `nids.results` implementa la regla (`--deploy-variants`, `--deploy-models`).
+3. **Ablaciones de la red residual.** Se entrena `residual_mlp` sin una pieza cada vez (`--ablation sin_residual`, `sin_batchnorm`, `sin_dropout`, `sin_pesos`) para medir cuánto aporta cada una.
+4. **FT-Transformer de tamaño parecido como comparación.** 48 dimensiones por token, 4 cabezas de atención y 3 bloques (62 933 parámetros frente a 58 629 de la red residual), con la tasa de aprendizaje y el decaimiento de pesos del artículo original. Es una comparación de arquitectura. No se despliega: en CPU es unas 93 veces más lento que la red residual.
+5. **Gradientes integrados para interpretar** (`nids.explain`). Se comparan `best_cap` y `best_cap_lat` clase a clase. La atribución dice en qué medidas se apoya el modelo, no prueba causa.
+6. **Entrenamiento opcional en GPU (WSL)** con `--device`. El detector en vivo y los tests siguen en CPU, igual que antes. Un entrenamiento sin opciones nuevas sigue dando los mismos archivos.
+
+Resultados de la fase de rigor (3 semillas por modelo, CIC-IDS2017; media ± desviación; "ssp" = sin superpaquetes):
+- Mejor en general por validación: Random Forest (variante `cap`), val ssp 0,872 ± 0,000, en empate con `base`; test ssp 0,866.
+- Red desplegable elegida (requisitos de despliegue: tope de paquete, robustez al retraso y coste en CPU; el detector en vivo solo carga redes; ver la regla de elección en docs/dataset-howto.md, después validación): `residual_mlp` `cap_lat`, val ssp 0,861 ± 0,004; test macro-F1 0,988 ± 0,002, test ssp 0,862 ± 0,004.
+- FT-Transformer `cap_lat`: val ssp 0,870 ± 0,012, en empate con `residual_mlp` dentro del ruido; test ssp 0,860 ± 0,004.
+- Retraso fijo de la víctima (prueba E1b): con 100-240 ms, la red `cap_lat` detecta el 99 % del PortScan y el RF `cap_lat` el 42 % (igual con 5 y 10 copias aumentadas); sin aumento, las dos caen a alrededor del 1 %. La prueba usa el mismo tipo de cambio que el aumento, así que es optimista para los modelos con aumento; la comprobación de verdad fue la grabación sintética y el vivo.
+- Ablaciones (validación ssp, diferencia media por semilla): sin pesos de clase −0,083 (DDoS ssp recall 0 en las 3 semillas); sin residual −0,032; sin dropout −0,012 y sin batchnorm −0,001, las dos sin diferencia clara.
+- Tablas y figuras completas: `python -m nids.results` (salida `resultados.md`).
+
