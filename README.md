@@ -137,6 +137,7 @@ La lista completa está en el apartado "Limitaciones" de [docs/runbook-live-vali
 | `scripts/net-up.sh`, `scripts/net-down.sh` | Montan y desmontan la red del laboratorio (AP Wi-Fi, bridge, DHCP, NAT). |
 | `scripts/attacker-ns.sh` | Crea y borra el namespace `atk`, el "atacante" dentro del propio PC. |
 | `data/attack_schedule.yaml` | Horarios de los ataques de CIC-IDS2017, usados para etiquetar y para separar entrenamiento y prueba. |
+| [`docs/informe-proyecto.md`](docs/informe-proyecto.md) | Informe técnico completo del proyecto (seguridad, datos, modelos, resultados y validación en vivo), con sus figuras en `docs/informe/figuras/`. |
 | `docs/dataset-howto.md` | Guía para descargar y preparar el dataset y entrenar. |
 | `docs/runbook-live-validation.md` | Guía de la prueba en vivo, resultados y limitaciones. |
 | `docs/references/` | Notas sobre los horarios de CIC-IDS2017. |
