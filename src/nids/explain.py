@@ -2,8 +2,9 @@
 
 Método: *gradientes integrados* (Sundararajan, Taly y Yan, "Axiomatic
 Attribution for Deep Networks", ICML 2017). Para explicar un flujo se parte de
-un *punto de partida* (aquí el flujo "medio" del entrenamiento, que tras el
-z-score es el vector de ceros) y se camina en línea recta hasta el flujo real
+un *punto de partida* (aquí un flujo de referencia con el valor típico de cada
+feature en el train: su media en la escala transformada signo·log1p y z-score,
+es decir, el vector de ceros; no es un flujo real) y se camina en línea recta hasta el flujo real
 en `steps` pasos. En cada paso se calcula el gradiente (la derivada) del
 *logit* de la clase respecto a cada feature de entrada: dice cuánto subiría la
 puntuación de la clase si esa feature subiera un poco. La atribución de una
@@ -65,7 +66,7 @@ def integrated_gradients(
     Z,
     target,
     baseline=None,
-    steps: int = 64,
+    steps: int = 128,
     batch_size: int = 4096,
 ) -> np.ndarray:
     """Atribución por gradientes integrados del logit de `target`. Forma (n, n_features).
@@ -118,24 +119,25 @@ def integrated_gradients(
     for p in model.parameters():
         p.requires_grad_(False)
     try:
-        for r0 in range(0, n, rows_per_pass):
-            z = torch.from_numpy(Z[r0 : r0 + rows_per_pass])  # (r, f)
-            b = torch.from_numpy(np.ascontiguousarray(base[r0 : r0 + rows_per_pass]))
-            t = torch.from_numpy(target[r0 : r0 + rows_per_pass])
-            r = len(z)
-            grad_sum = torch.zeros(r, f)
-            for s0 in range(0, steps, steps_per_pass):
-                a = torch.from_numpy(alphas[s0 : s0 + steps_per_pass])  # (s,)
-                s = len(a)
-                # (r, s, f): b + alfa * (z - b); se aplana a (r*s, f) para la red.
-                pts = b[:, None, :] + a[None, :, None] * (z - b)[:, None, :]
-                pts = pts.reshape(r * s, f).requires_grad_(True)
-                logits = model(pts)
-                tt = t.repeat_interleave(s)
-                chosen = logits.gather(1, tt[:, None]).sum()
-                (g,) = torch.autograd.grad(chosen, pts)
-                grad_sum += g.reshape(r, s, f).sum(dim=1)
-            out[r0 : r0 + r] = ((z - b) * grad_sum / steps).numpy()
+        with torch.enable_grad():  # también si el llamador está dentro de torch.no_grad()
+            for r0 in range(0, n, rows_per_pass):
+                z = torch.from_numpy(Z[r0 : r0 + rows_per_pass])  # (r, f)
+                b = torch.from_numpy(np.ascontiguousarray(base[r0 : r0 + rows_per_pass]))
+                t = torch.from_numpy(target[r0 : r0 + rows_per_pass])
+                r = len(z)
+                grad_sum = torch.zeros(r, f)
+                for s0 in range(0, steps, steps_per_pass):
+                    a = torch.from_numpy(alphas[s0 : s0 + steps_per_pass])  # (s,)
+                    s = len(a)
+                    # (r, s, f): b + alfa * (z - b); se aplana a (r*s, f) para la red.
+                    pts = b[:, None, :] + a[None, :, None] * (z - b)[:, None, :]
+                    pts = pts.reshape(r * s, f).requires_grad_(True)
+                    logits = model(pts)
+                    tt = t.repeat_interleave(s)
+                    chosen = logits.gather(1, tt[:, None]).sum()
+                    (g,) = torch.autograd.grad(chosen, pts)
+                    grad_sum += g.reshape(r, s, f).sum(dim=1)
+                out[r0 : r0 + r] = ((z - b) * grad_sum / steps).numpy()
     finally:
         for p, flag in zip(model.parameters(), flags):
             p.requires_grad_(flag)
@@ -148,6 +150,30 @@ def model_inputs(artifact: Artifact, X_raw) -> np.ndarray:
     return artifact.model_inputs(X_raw)
 
 
+# Filas con |logit(x) - logit(base)| menor que esto se excluyen del error relativo de
+# completitud (dividir por casi cero lo dispara sin que signifique nada).
+COMPLETENESS_MIN_DELTA = 1e-3
+
+
+def completeness_error(model: nn.Module, Z, target, attr, baseline=None) -> np.ndarray:
+    """Error relativo de completitud por fila.
+
+    |suma(atribuciones) - (logit(x) - logit(base))| / |logit(x) - logit(base)|.
+    La completitud dice que ese error sería 0 con una integral exacta; con
+    `steps` pasos es una aproximación. Las filas con |logit(x) - logit(base)| <
+    `COMPLETENESS_MIN_DELTA` salen como NaN.
+    """
+    Z = np.asarray(Z, dtype=np.float32)
+    base = np.zeros_like(Z) if baseline is None else np.array(np.broadcast_to(np.asarray(baseline, np.float32), Z.shape))
+    tgt = np.array(np.broadcast_to(np.asarray(target, dtype=np.int64), (len(Z),)))
+    rows = np.arange(len(Z))
+    delta = (_predict_logits(model, Z).numpy()[rows, tgt] - _predict_logits(model, base).numpy()[rows, tgt]).astype(np.float64)
+    err = np.abs(np.asarray(attr, dtype=np.float64).sum(axis=1) - delta)
+    with np.errstate(divide="ignore", invalid="ignore"):
+        rel = np.where(np.abs(delta) >= COMPLETENESS_MIN_DELTA, err / np.abs(delta), np.nan)
+    return rel
+
+
 # --- Atribuciones por clase -----------------------------------------------------
 
 
@@ -158,7 +184,7 @@ def attributions_by_class(
     per_class: int = 1000,
     seed: int = 0,
     target: str = "true",
-    steps: int = 64,
+    steps: int = 128,
     baseline=None,
 ) -> pd.DataFrame:
     """Atribución media de cada feature, por clase real. Formato largo.
@@ -170,6 +196,10 @@ def attributions_by_class(
     Se toman como mucho `per_class` flujos por clase, al azar con `seed`.
     `target="true"` atribuye hacia el logit de la clase real; `"pred"`, hacia el
     de la clase que predice la red.
+
+    El resultado lleva en `df.attrs["completitud"]` el error relativo de
+    completitud de todos los flujos explicados: `{"media", "max", "n"}`
+    (ver `completeness_error`; no se guarda en el CSV).
     """
     if target not in ("true", "pred"):
         raise ValueError("target debe ser 'true' o 'pred'")
@@ -177,6 +207,7 @@ def attributions_by_class(
     y = np.asarray(y, dtype=np.int64)
     rng = np.random.default_rng(seed)
     rows = []
+    rel_errors = []
     for k in range(len(artifact.classes)):
         idx = np.flatnonzero(y == k)
         if len(idx) == 0:
@@ -188,6 +219,7 @@ def attributions_by_class(
         if target == "pred":
             tgt = _predict_logits(artifact.model, Z).argmax(dim=1).numpy()
         attr = integrated_gradients(artifact.model, Z, tgt, baseline=baseline, steps=steps)
+        rel_errors.append(completeness_error(artifact.model, Z, tgt, attr, baseline))
         for j, name in enumerate(artifact.feature_columns):
             rows.append({
                 "clase": artifact.classes[k],
@@ -196,15 +228,29 @@ def attributions_by_class(
                 "media": float(attr[:, j].mean()),
                 "n": int(len(idx)),
             })
-    return pd.DataFrame(rows, columns=["clase", "feature", "media_abs", "media", "n"])
+    df = pd.DataFrame(rows, columns=["clase", "feature", "media_abs", "media", "n"])
+    rel = np.concatenate(rel_errors) if rel_errors else np.array([])
+    rel = rel[~np.isnan(rel)]
+    df.attrs["completitud"] = {
+        "media": float(rel.mean()) if len(rel) else float("nan"),
+        "max": float(rel.max()) if len(rel) else float("nan"),
+        "n": int(len(rel)),
+    }
+    return df
 
 
 # --- Nombres legibles -----------------------------------------------------------
 
-_DIRS = {"bidirectional": "bidireccional", "src2dst": "origen→destino", "dst2src": "destino→origen"}
+_DIRS = {"bidirectional": "ambos sentidos", "src2dst": "origen→destino", "dst2src": "destino→origen"}
 _STATS = {"min": "mínimo", "mean": "medio", "stddev": "desviación", "max": "máximo"}
-_METRICS = {"duration_ms": "Duración {d} (ms)", "packets": "Paquetes {d}", "bytes": "Bytes {d}"}
 _FIXED = {"protocol": "Protocolo", "ip_version": "Versión de IP", "dst_port": "Puerto de destino"}
+
+
+def _with_dir(base: str, direction: str, unit: str = "") -> str:
+    """"Paquetes (ambos sentidos)", "Duración origen→destino (ms)"."""
+    if direction == "bidirectional":
+        return f"{base} ({_DIRS[direction]}{', ' + unit if unit else ''})"
+    return f"{base} {_DIRS[direction]}" + (f" ({unit})" if unit else "")
 
 
 def pretty_feature(name: str) -> str:
@@ -214,99 +260,122 @@ def pretty_feature(name: str) -> str:
     m = re.fullmatch(r"(bidirectional|src2dst|dst2src)_(.+)", name)
     if not m:
         return name
-    d, rest = _DIRS[m.group(1)], m.group(2)
-    if rest in _METRICS:
-        return _METRICS[rest].format(d=d)
+    d, rest = m.group(1), m.group(2)
+    simple = {"duration_ms": ("Duración", "ms"), "packets": ("Paquetes", ""), "bytes": ("Bytes", "")}
+    if rest in simple:
+        return _with_dir(*simple[rest][:1], d, simple[rest][1])
     m2 = re.fullmatch(r"(min|mean|stddev|max)_ps", rest)
     if m2:
-        return f"Tamaño de paquete {_STATS[m2.group(1)]} {d} (B)"
+        st = m2.group(1)
+        base = "Desviación del tamaño de paquete" if st == "stddev" else f"Tamaño {_STATS[st]} de paquete"
+        return _with_dir(base, d, "B")
     m2 = re.fullmatch(r"(min|mean|stddev|max)_piat_ms", rest)
     if m2:
-        return f"Tiempo entre paquetes {_STATS[m2.group(1)]} {d} (ms)"
+        st = m2.group(1)
+        base = "Desviación del tiempo entre paquetes" if st == "stddev" else f"Tiempo {_STATS[st]} entre paquetes"
+        return _with_dir(base, d, "ms")
     m2 = re.fullmatch(r"([a-z]+)_packets", rest)
     if m2:
-        return f"Paquetes {m2.group(1).upper()} {d}"
+        return _with_dir(f"Paquetes {m2.group(1).upper()}", d)
     return name
 
 
 # --- Gráficas -------------------------------------------------------------------
 
 
-def _pyplot():
+def _style():
+    """Estilo del proyecto, solo dentro de un `with` (no toca el de matplotlib global)."""
     import matplotlib
 
-    matplotlib.use("Agg")
-    import matplotlib.pyplot as plt
-
-    plt.rcParams.update({
+    return matplotlib.rc_context({
         "text.color": TEXT, "axes.labelcolor": TEXT_MUTED, "xtick.color": TEXT_MUTED,
         "ytick.color": TEXT, "axes.edgecolor": GRID, "axes.facecolor": "white",
         "figure.facecolor": "white", "axes.grid": True, "grid.color": GRID,
         "axes.axisbelow": True, "axes.spines.top": False, "axes.spines.right": False,
     })
-    return plt
+
+
+def _new_figure(figsize):
+    """Figura sin pyplot: no cambia el backend ni el estado global de matplotlib.
+
+    Se guarda con el motor Agg (el de PNG), así que no necesita pantalla.
+    """
+    from matplotlib.backends.backend_agg import FigureCanvasAgg
+    from matplotlib.figure import Figure
+
+    fig = Figure(figsize=figsize)
+    FigureCanvasAgg(fig)
+    return fig
 
 
 def _top(df: pd.DataFrame, clase: str, k: int) -> pd.DataFrame:
     return df[df["clase"] == clase].sort_values("media_abs", ascending=False).head(k)
 
 
-def plot_top_features(df: pd.DataFrame, k: int = 12, path: str = "top_features.png", title: str | None = None) -> None:
-    """Un panel por clase: barras horizontales de `media_abs` de las k features principales."""
-    plt = _pyplot()
+def plot_top_features(df: pd.DataFrame, k: int = 12, path: str = "top_features.png", title: str | None = None):
+    """Un panel por clase: barras horizontales de `media_abs` de las k features principales.
+
+    Guarda el PNG en `path` (con `bbox_inches="tight"`, para que no se corte ni
+    el título ni las etiquetas) y devuelve la figura.
+    """
     classes = [c for c in CLASSES if c in set(df["clase"])] or sorted(set(df["clase"]))
     ncols = min(3, max(1, len(classes)))
     nrows = -(-len(classes) // ncols)
-    fig, axes = plt.subplots(nrows, ncols, figsize=(6.2 * ncols, 0.42 * k * nrows + 1.8 * nrows), squeeze=False)
-    for ax in axes.ravel()[len(classes):]:
-        ax.set_visible(False)
-    for ax, c in zip(axes.ravel(), classes):
-        top = _top(df, c, k).iloc[::-1]
-        ax.barh([pretty_feature(f) for f in top["feature"]], top["media_abs"],
-                color=CLASS_COLORS.get(c, "#888888"))
-        ax.set_title(c, color=CLASS_COLORS.get(c, TEXT), fontweight="bold", loc="left")
-        ax.set_xlabel("Atribución media absoluta (logit)")
-        ax.grid(axis="y", visible=False)
-    fig.suptitle(title or f"Las {k} features con más peso en la decisión del modelo, por clase "
-                 "(gradientes integrados)", color=TEXT, fontsize=13, x=0.01, ha="left")
-    fig.tight_layout(rect=(0, 0, 1, 0.95))
-    fig.savefig(path, dpi=150)
-    plt.close(fig)
+    with _style():
+        fig = _new_figure((7.2 * ncols, 0.42 * k * nrows + 1.8 * nrows))
+        axes = fig.subplots(nrows, ncols, squeeze=False)
+        for ax in axes.ravel()[len(classes):]:
+            ax.set_visible(False)
+        for ax, c in zip(axes.ravel(), classes):
+            top = _top(df, c, k).iloc[::-1]
+            ax.barh([pretty_feature(f) for f in top["feature"]], top["media_abs"],
+                    color=CLASS_COLORS.get(c, "#888888"))
+            ax.set_title(c, color=CLASS_COLORS.get(c, TEXT), fontweight="bold", loc="left")
+            ax.set_xlabel("Atribución media absoluta (logit)")
+            ax.grid(axis="y", visible=False)
+        fig.suptitle(title or f"Las {k} features con más peso en la decisión del modelo, por clase "
+                     "(gradientes integrados)", color=TEXT, fontsize=13, x=0.01, ha="left")
+        fig.tight_layout(rect=(0, 0, 1, 0.95))
+        fig.savefig(path, dpi=150, bbox_inches="tight")
+    return fig
 
 
 def plot_compare(
     df_a: pd.DataFrame, df_b: pd.DataFrame, label_a: str, label_b: str, clase: str, k: int = 12,
     path: str = "compara.png",
-) -> None:
+):
     """Para una clase: las k features principales de los dos modelos en el mismo eje.
 
-    Modelo A con barra lisa y modelo B con relleno rayado, los dos en el color de la clase.
+    Modelo A con barra lisa y modelo B con relleno rayado, los dos en el color
+    de la clase. Las k features son las de mayor suma de los dos modelos.
+    Guarda el PNG con `bbox_inches="tight"` y devuelve la figura.
     """
     from matplotlib.patches import Patch
 
-    plt = _pyplot()
     a = _top(df_a, clase, 10**9).set_index("feature")["media_abs"]
     b = _top(df_b, clase, 10**9).set_index("feature")["media_abs"]
     feats = a.add(b, fill_value=0).sort_values(ascending=False).head(k).index[::-1]
     color = CLASS_COLORS.get(clase, "#888888")
     y = np.arange(len(feats))
     h = 0.38
-    fig, ax = plt.subplots(figsize=(8.5, 0.62 * len(feats) + 2.2))
-    ax.barh(y + h / 2, [a.get(f, 0.0) for f in feats], h, color=color, edgecolor=color)
-    ax.barh(y - h / 2, [b.get(f, 0.0) for f in feats], h, color="white", edgecolor=color, hatch="////")
-    ax.set_yticks(y, [pretty_feature(f) for f in feats])
-    ax.set_xlabel("Atribución media absoluta (logit)")
-    ax.grid(axis="y", visible=False)
-    ax.legend(
-        handles=[Patch(facecolor=color, edgecolor=color, label=label_a),
-                 Patch(facecolor="white", edgecolor=color, hatch="////", label=label_b)],
-        loc="lower right", frameon=False,
-    )
-    ax.set_title(f"Clase {clase}: peso de cada feature en {label_a} y en {label_b}",
-                 color=TEXT, loc="left", fontsize=12)
-    fig.tight_layout()
-    fig.savefig(path, dpi=150)
-    plt.close(fig)
+    with _style():
+        fig = _new_figure((9.5, 0.62 * len(feats) + 2.2))
+        ax = fig.subplots()
+        ax.barh(y + h / 2, [a.get(f, 0.0) for f in feats], h, color=color, edgecolor=color)
+        ax.barh(y - h / 2, [b.get(f, 0.0) for f in feats], h, color="white", edgecolor=color, hatch="////")
+        ax.set_yticks(y, [pretty_feature(f) for f in feats])
+        ax.set_xlabel("Atribución media absoluta (logit)")
+        ax.grid(axis="y", visible=False)
+        ax.legend(
+            handles=[Patch(facecolor=color, edgecolor=color, label=f"{label_a} (liso)"),
+                     Patch(facecolor="white", edgecolor=color, hatch="////", label=f"{label_b} (rayado)")],
+            loc="lower right", frameon=False,
+        )
+        fig.suptitle(f"Clase {clase}: las {len(feats)} features con más peso en {label_a} (liso) "
+                     f"y en {label_b} (rayado)", color=TEXT, fontsize=12, x=0.01, ha="left")
+        fig.tight_layout(rect=(0, 0, 1, 0.95))
+        fig.savefig(path, dpi=150, bbox_inches="tight")
+    return fig
 
 
 # --- Texto explicativo ----------------------------------------------------------
@@ -323,7 +392,7 @@ for Deep Networks", ICML 2017) reparten esa puntuación entre las features de
 entrada: a cada una le asignan un número, su *atribución*.
 
 Cómo se calcula: se parte de un flujo de referencia y se va, en línea recta,
-hasta el flujo real en muchos pasos pequeños (aquí 64). En cada paso se mide
+hasta el flujo real en muchos pasos pequeños (aquí {steps}). En cada paso se mide
 el *gradiente*: cuánto cambiaría el logit de la clase si esa feature subiera un
 poco. Se promedian los gradientes de todo el camino y se multiplican por cuánto
 se movió cada feature. (El gradiente de un solo punto no basta: la red puede
@@ -332,9 +401,14 @@ estar "saturada" y dar gradiente casi cero aunque la feature importe.)
 ## El punto de partida
 
 Es el flujo de referencia desde el que se camina. Aquí es el flujo "medio" del
-entrenamiento: tras normalizar las features (restar la media y dividir por la
-desviación del train) es el vector de ceros. Las atribuciones responden a
-"¿qué hace este flujo, comparado con un flujo medio, para que la red le dé esta
+entrenamiento, pero ojo con qué significa "medio": la red no ve los valores
+crudos, sino los transformados (primero `signo·log1p(|x|)`, que comprime las
+magnitudes, y después el z-score, que resta la media y divide por la
+desviación del train). El punto de partida es el vector de ceros de esa escala:
+la media de cada feature EN ESCALA LOGARÍTMICA (algo parecido a una media
+geométrica), no la media de los valores crudos. Tampoco es un flujo real: cada
+feature toma su propio valor típico. Las atribuciones responden a "¿qué hace
+este flujo, comparado con ese flujo de referencia, para que la red le dé esta
 puntuación?". Con otro punto de partida las atribuciones cambiarían.
 
 ## Positiva o negativa
@@ -349,8 +423,9 @@ puntuación?". Con otro punto de partida las atribuciones cambiarían.
 
 La suma de las atribuciones de todas las features es igual a
 logit(flujo) - logit(punto de partida), salvo el error de aproximar la
-integral con 64 pasos. Es una propiedad que se comprueba en los tests
+integral con {steps} pasos. Es una propiedad que se comprueba en los tests
 (`tests/test_explain.py`): ninguna parte de la puntuación queda sin repartir.
+El error medido en esta ejecución se da más abajo, en "Resultados".
 
 ## Advertencia
 
@@ -373,9 +448,24 @@ def _top5_section(label: str, df: pd.DataFrame) -> str:
     return "\n".join(lines) + "\n"
 
 
-def write_explanation(path: Path, results: dict[str, pd.DataFrame], info: str) -> None:
-    """`explicacion.md`: las 5 features principales por clase de cada modelo y el método."""
-    parts = [_METHOD_TEXT, "## Resultados\n", info + "\n",
+def _completeness_line(label: str, df: pd.DataFrame) -> str:
+    c = df.attrs.get("completitud")
+    if not c or not c["n"]:
+        return f"- {label}: sin flujos con diferencia de logits suficiente para medirla."
+    return (f"- {label}: error relativo medio {c['media'] * 100:.2f} %, máximo {c['max'] * 100:.2f} % "
+            f"({c['n']} flujos)")
+
+
+def write_explanation(path: Path, results: dict[str, pd.DataFrame], info: str, steps: int = 128) -> None:
+    """`explicacion.md`: método, completitud medida y las 5 features principales por clase.
+
+    El error de completitud de cada modelo es
+    |suma(atribuciones) - (logit(x) - logit(base))| / |logit(x) - logit(base)|,
+    con `steps` pasos (se toma de `df.attrs["completitud"]`).
+    """
+    parts = [_METHOD_TEXT.replace("{steps}", str(steps)), "## Resultados\n", info + "\n",
+             f"### Error de completitud medido ({steps} pasos)\n",
+             "\n".join(_completeness_line(label, df) for label, df in results.items()) + "\n",
              "Entre paréntesis, la atribución media absoluta (en unidades de logit).\n"]
     parts += [_top5_section(label, df) for label, df in results.items()]
     path.write_text("\n".join(parts), encoding="utf-8")
@@ -394,10 +484,10 @@ def _parser() -> argparse.ArgumentParser:
     p.add_argument("--split", choices=["val", "test"], default="val", help="partición a explicar")
     p.add_argument("--per-class", type=int, default=1000, help="flujos por clase")
     p.add_argument("--seed", type=int, default=0)
-    p.add_argument("--steps", type=int, default=64, help="pasos de la integral")
+    p.add_argument("--steps", type=int, default=128, help="pasos de la integral")
     p.add_argument("--target", choices=["true", "pred"], default="true", help="clase real o predicha")
     p.add_argument("--top", type=int, default=12, help="features por gráfica")
-    p.add_argument("--out", default="explicacion", help="carpeta de salida")
+    p.add_argument("--out", default="explicacion", help="carpeta de salida (explicacion/ está en .gitignore)")
     return p
 
 
@@ -427,6 +517,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     _, val = split_train_val(train_all, train_frac=VAL_FRAC_OF_TRAIN, gap_s=GAP_S)
     del train_all
     part = val if args.split == "val" else test
+    del val, test  # la partición que no se usa no hace falta en memoria
     part = subsample_per_class(part, args.per_class, seed=args.seed)  # evita construir la matriz entera
     y = _label_indices(part["label"])
 
@@ -450,7 +541,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             plot_compare(results[a], results[b], a, b, c, k=args.top, path=str(out / f"compara_{c}.png"))
     info = (f"Partición: {args.split}; como mucho {args.per_class} flujos por clase; semilla {args.seed}; "
             f"{args.steps} pasos; objetivo: clase {'real' if args.target == 'true' else 'predicha'}.")
-    write_explanation(out / "explicacion.md", results, info)
+    write_explanation(out / "explicacion.md", results, info, steps=args.steps)
     return 0
 
 

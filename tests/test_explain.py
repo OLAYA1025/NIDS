@@ -123,9 +123,15 @@ def test_model_inputs_matches_predict_proba(cap_ps):
 
 
 def test_pretty_feature_is_readable():
-    assert pretty_feature("bidirectional_duration_ms") == "Duración bidireccional (ms)"
-    assert "origen" in pretty_feature("src2dst_mean_ps")
+    assert pretty_feature("bidirectional_duration_ms") == "Duración (ambos sentidos, ms)"
+    assert pretty_feature("bidirectional_packets") == "Paquetes (ambos sentidos)"
+    assert pretty_feature("src2dst_packets") == "Paquetes origen→destino"
+    assert pretty_feature("bidirectional_syn_packets") == "Paquetes SYN (ambos sentidos)"
+    assert pretty_feature("dst2src_stddev_ps") == "Desviación del tamaño de paquete destino→origen (B)"
     assert pretty_feature("algo_raro") == "algo_raro"
+    names = [pretty_feature(c) for c in feature_columns(True)]
+    assert len(set(names)) == len(names)
+    assert not any("bidireccional" in n or n.startswith("bidirectional") for n in names)
 
 
 def test_plots_write_nonempty_files(tmp_path):
@@ -194,3 +200,60 @@ def test_cli_missing_model_fails_clearly(tmp_path, capsys):
     rc = main(["--model", str(tmp_path / "no.pt"), "--out", str(tmp_path / "o")])
     assert rc == 1
     assert "no.pt" in capsys.readouterr().err
+
+
+def test_integrated_gradients_works_inside_no_grad():
+    torch.manual_seed(0)
+    model = ResidualMLP(6, N, width=8, n_blocks=1)
+    Z = np.random.default_rng(0).normal(size=(3, 6)).astype(np.float32)
+    expected = integrated_gradients(model, Z, 1, steps=8)
+    with torch.no_grad():
+        got = integrated_gradients(model, Z, 1, steps=8)
+    np.testing.assert_allclose(got, expected, atol=1e-6)
+
+
+def test_plot_titles_contain_both_model_names_and_are_not_clipped(tmp_path):
+    from nids.explain import plot_compare, plot_top_features
+
+    rng = np.random.default_rng(0)
+    rows = [{"clase": c, "feature": f, "media_abs": rng.random(), "media": 0.0, "n": 5}
+            for c in CLASSES for f in feature_columns(True)]
+    df = pd.DataFrame(rows)
+    fig = plot_compare(df, df, "best_cap", "best_cap_lat", "PortScan", k=12, path=str(tmp_path / "c.png"))
+    title = fig._suptitle.get_text()
+    assert "best_cap" in title and "best_cap_lat" in title and "PortScan" in title
+    fig2 = plot_top_features(df, k=12, path=str(tmp_path / "t.png"), title="Peso de best_cap_lat")
+    assert "best_cap_lat" in fig2._suptitle.get_text()
+    # bbox_inches="tight": el PNG es más ancho que la figura si el título lo necesita, nunca recortado.
+    from PIL import Image
+
+    assert Image.open(tmp_path / "c.png").size[0] >= 100
+
+
+def test_plots_do_not_change_global_matplotlib_style(tmp_path):
+    import matplotlib
+
+    from nids.explain import plot_top_features
+
+    before = dict(matplotlib.rcParams)
+    df = pd.DataFrame([{"clase": "Benigno", "feature": "protocol", "media_abs": 1.0, "media": 0.0, "n": 1}])
+    plot_top_features(df, k=1, path=str(tmp_path / "t.png"))
+    assert dict(matplotlib.rcParams) == before
+
+
+def test_completeness_error_in_attrs_and_explanation_uses_real_steps(tmp_path):
+    from nids.explain import write_explanation
+
+    X = np.random.default_rng(0).normal(size=(60, 4)).astype(np.float32)
+    y = np.repeat([0, 1, 2], 20)
+    torch.manual_seed(0)
+    model = ResidualMLP(4, N, width=8, n_blocks=1)
+    cols = [f"f{i}" for i in range(4)]
+    art = Artifact(model, np.zeros(4, np.float32), np.ones(4, np.float32), list(CLASSES), cols, False, "residual_mlp")
+    df = attributions_by_class(art, X, y, per_class=20, steps=128)
+    c = df.attrs["completitud"]
+    assert c["n"] > 0 and 0 <= c["media"] <= c["max"] < 0.1
+    write_explanation(tmp_path / "e.md", {"m": df}, "info", steps=128)
+    text = (tmp_path / "e.md").read_text(encoding="utf-8")
+    assert "128 pasos" in text and "64 pasos" not in text and "{steps}" not in text
+    assert "error relativo medio" in text and "escala" in text and "logarít" in text.lower()
