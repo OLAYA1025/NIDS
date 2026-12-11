@@ -14,6 +14,8 @@ en el mismo Pull Request que cambia el código.
 | Versiones de los crates | Últimas estables: axum 0.8, sqlx 0.9, utoipa 6, entre otras. `Cargo.lock` se versiona. | Compilaciones repetibles. |
 | Consultas SQL | `sqlx::query!`, que comprueba las consultas al compilar, con los ficheros `.sqlx` en git. | Detecta errores antes y permite compilar sin base de datos. |
 | Crates fuera de la pila propuesta | Autorizados: `serde`, `uuid`, `chrono`, `dotenvy`, `tracing`, `clap`, `rpassword`, `ipnet`, `tower-http`, `file-id`, `maxminddb` y `csv`. Cada uno se añade cuando hace falta. | Cualquier otro se pregunta antes. |
+| Crates añadidos después | `serde_json` y `tower`, solo para los tests. Además, `sqlx-cli` como herramienta de desarrollo. | Permiso general para instalar lo necesario. |
+| Respuesta de `GET /health` | **Propuesta, pendiente de confirmar con frontend.** Siempre 200; el estado va en el cuerpo: `status` y `database` (`ok` o `error`) e `ingest`, con `file`, `last_data_ts` y `last_read_at` por fichero. | La documentación no fija la forma. Así el panel lee el motivo aunque falle la base. |
 
 ## Pendiente de decidir
 
