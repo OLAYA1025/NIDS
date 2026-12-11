@@ -630,14 +630,14 @@ La macro-F1 baja en el test sin super-paquetes sobre todo por la precisión. En 
 | Semilla 2 (comparación) | 1.000 / 1.000 `PortScan` y 1 alerta agregada |
 | Control `best_cap.pt` (sin aumento de latencia) | 0 desde 20 ms (como en la tabla de arriba) |
 
-- **El anterior** queda como `artifacts/best_cap_lat_fase1.pt` (con su informe `best_cap_lat_fase1.json`). Para volver a él, copiarlo sobre `best_cap_lat.pt`.
+- **El anterior** queda como `artifacts/best_cap_lat_fase1.pt`. Para volver a él, copiarlo sobre `best_cap_lat.pt`.
 - **Compatibilidad.** El artefacto se guarda sin las opciones `residual` y `batchnorm` cuando valen lo de por defecto, así que carga con el código de `main` y con el de la rama (mismos pesos, diferencia de probabilidades 0,0).
 - **Pendiente de repetir con el modelo nuevo** (solo en el PC del laboratorio):
   1. `movil.pcap`, falsas alarmas:
      ```bash
      uv run python -m nids.live --source ~/movil.pcap --model artifacts/best_cap_lat.pt --alerts /tmp/movil-alerts.jsonl
      ```
-     Esperado: 0 alertas agregadas (`alerts.jsonl` vacío).
+     Esperado: 0 alertas agregadas (`/tmp/movil-alerts.jsonl` vacío).
   2. `lab-ataques.pcap`, ataques propios:
      ```bash
      uv run python -m nids.live --source ~/lab-ataques.pcap --model artifacts/best_cap_lat.pt --alerts /tmp/lab-alerts.jsonl
