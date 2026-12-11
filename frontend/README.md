@@ -10,7 +10,8 @@ Panel web para el proyecto NIDS, construido con Angular standalone y SCSS.
 - La página Alertas usa los ejemplos oficiales de `contract/v1/examples/alerts.jsonl` y `alerts.flows.jsonl` del repositorio NIDS.
 - Incluye filtros por estado, clase, IP y fechas; detalle; resumen de indicadores; tabla de flujos; historial y notas locales; clasificación de operador; exportación JSONL de las alertas revisadas/falsas alarmas que coincidan con los filtros.
 - Los cambios de estado y notas se mantienen solo mientras la aplicación está abierta. No se envían ni guardan en el backend.
-- Las demás páginas siguen siendo placeholders. Login, SSE, autenticación, API real y persistencia todavía no están integrados.
+- El inicio y el cierre de sesión son reales: los hace el backend (`src/app/core/auth.ts`). Sin sesión no se puede ver el panel.
+- Los datos de las páginas siguen siendo de demostración. SSE, API de datos y persistencia todavía no están integrados.
 
 ## Requisitos
 
@@ -24,6 +25,8 @@ npm start
 ```
 
 Abre `http://localhost:4200`.
+
+El backend tiene que estar arrancado en `http://127.0.0.1:8080` y tener una cuenta creada: ver [backend/README.md](../backend/README.md). `proxy.conf.json` le manda las peticiones a `/api`, así que la cookie de sesión funciona sin configurar nada más.
 
 ## Próximo paso
 

@@ -2,7 +2,7 @@
 
 ## Estado de esta versión
 
-V3 es una entrega de interfaz frontend. No incluye servidor, base de datos, autenticación real, captura de paquetes, conexión HTTP, SSE ni persistencia. Los indicadores, gráficos, dominios, dispositivos y flujos que aparecen en pantalla son datos de demostración y no representan actividad real.
+V3 es una entrega de interfaz frontend. El inicio de sesión ya está conectado al backend (`src/app/core/auth.ts`, con el proxy de `proxy.conf.json`). Lo demás no: no hay SSE, persistencia ni datos reales. Los indicadores, gráficos, dominios, dispositivos y flujos que aparecen en pantalla son datos de demostración y no representan actividad real.
 
 ## Stack y ejecución
 
