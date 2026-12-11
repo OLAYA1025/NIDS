@@ -9,6 +9,7 @@ authors = [
 requires-python = ">=3.13"
 dependencies = [
     "jsonschema>=4.26.0",
+    "matplotlib>=3.11.2",
     "nfstream>=6.6.0",
     "pandas>=2.3.3",
     "pyarrow>=26.0.1",
