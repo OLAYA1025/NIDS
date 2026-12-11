@@ -50,6 +50,7 @@ pub mod contract;
 pub mod health;
 pub mod ingest;
 pub mod query;
+pub mod traffic;
 
 /// Un texto que no corresponde a ningún valor conocido de un `enum`.
 #[derive(Debug, Clone, PartialEq, Eq)]

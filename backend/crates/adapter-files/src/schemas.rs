@@ -11,12 +11,14 @@ use crate::SchemaError;
 // no depende de encontrar `contract/` al ejecutarse.
 const ALERT: &str = include_str!("../../../../contract/v1/alert.schema.json");
 const FLOW_ALERT: &str = include_str!("../../../../contract/v1/flow_alert.schema.json");
+const TRAFFIC_FLOW: &str = include_str!("../../../../contract/v1/traffic_flow.schema.json");
 
 /// Validadores ya compilados, uno por tipo de línea.
 #[derive(Debug)]
 pub(crate) struct Schemas {
     pub alert: Validator,
     pub flow_alert: Validator,
+    pub traffic_flow: Validator,
 }
 
 impl Schemas {
@@ -24,6 +26,7 @@ impl Schemas {
         Ok(Self {
             alert: compile(ALERT)?,
             flow_alert: compile(FLOW_ALERT)?,
+            traffic_flow: compile(TRAFFIC_FLOW)?,
         })
     }
 }

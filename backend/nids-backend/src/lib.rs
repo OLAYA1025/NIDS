@@ -21,7 +21,9 @@ use nids_application::auth::AuthService;
 use nids_application::health::CheckHealth;
 use nids_application::ingest::IngestFile;
 use nids_application::ports::{Clock, SystemClock};
+use nids_application::traffic::TrafficService;
 use nids_domain::ingest::ContractFile;
+use nids_domain::traffic::LanSubnet;
 use sqlx::PgPool;
 
 /// Las piezas compartidas, creadas una sola vez.
@@ -41,9 +43,14 @@ impl std::fmt::Debug for Components {
 }
 
 impl Components {
+    /// Con la subred por defecto (`192.168.50.0/24`).
     pub fn new(pool: PgPool) -> Self {
+        Self::with_lan(pool, LanSubnet::default())
+    }
+
+    pub fn with_lan(pool: PgPool, lan: LanSubnet) -> Self {
         Self {
-            store: Arc::new(PgStore::new(pool)),
+            store: Arc::new(PgStore::with_lan(pool, lan)),
             clock: Arc::new(SystemClock),
             stream: Arc::default(),
         }
@@ -68,6 +75,7 @@ impl Components {
                 self.clock.clone(),
             )),
             auth: Arc::new(self.auth()),
+            traffic: Arc::new(TrafficService::new(self.store.clone(), self.clock.clone())),
             stream: self.stream.clone(),
         })
     }

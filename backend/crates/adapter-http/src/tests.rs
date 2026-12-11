@@ -16,11 +16,13 @@ use nids_application::auth::{
 };
 use nids_application::health::HealthQuery;
 use nids_application::ports::Clock;
+use nids_application::traffic::{TrafficReader, TrafficService};
 use nids_domain::alert::{AlertEvent, AlertFilter, AlertRecord, AlertStatus, EventKind};
 use nids_domain::auth::User;
 use nids_domain::contract::{Alert, AlertRole, AttackLabel, FlowAlert};
 use nids_domain::health::{FileHealth, HealthReport, ServiceStatus};
-use nids_domain::query::{Page, PageRequest};
+use nids_domain::query::{Page, PageRequest, TimeRange};
+use nids_domain::traffic::{ConversationTraffic, HostTraffic, Step, TotalRow, Volume};
 use serde_json::{Value, json};
 use tower::ServiceExt;
 use uuid::Uuid;
@@ -225,6 +227,75 @@ impl AlertWriter for OneAlert {
     }
 }
 
+/// Tráfico falso: un solo minuto con 1000 bytes de subida.
+struct NoTraffic;
+
+#[async_trait]
+impl TrafficReader for NoTraffic {
+    async fn totals(
+        &self,
+        _: Step,
+        from: DateTime<Utc>,
+        _: DateTime<Utc>,
+    ) -> Result<std::collections::BTreeMap<DateTime<Utc>, TotalRow>, PortError> {
+        let mut m = std::collections::BTreeMap::new();
+        m.insert(
+            from,
+            TotalRow {
+                volume: Volume {
+                    up_bytes: 1000,
+                    ..Volume::default()
+                },
+                flows: 1,
+            },
+        );
+        Ok(m)
+    }
+    async fn top_hosts(
+        &self,
+        _: Step,
+        _: &TimeRange,
+        p: PageRequest,
+    ) -> Result<Page<HostTraffic>, PortError> {
+        Ok(Page {
+            items: vec![HostTraffic {
+                ip: [192, 168, 50, 9].into(),
+                mac: "02:00:00:00:00:09".into(),
+                volume: Volume {
+                    up_bytes: 10,
+                    down_bytes: 90,
+                    ..Volume::default()
+                },
+                flows: 2,
+            }],
+            page: p.page,
+            page_size: p.page_size,
+            total: 1,
+        })
+    }
+    async fn top_conversations(
+        &self,
+        _: Step,
+        _: &TimeRange,
+        p: PageRequest,
+    ) -> Result<Page<ConversationTraffic>, PortError> {
+        Ok(Page {
+            items: vec![ConversationTraffic {
+                src_ip: [192, 168, 50, 9].into(),
+                dst_ip: [8, 8, 8, 8].into(),
+                bytes: 100,
+                packets: 4,
+                flows: 2,
+                first_ts: t0(),
+                last_ts: t0() + chrono::TimeDelta::milliseconds(1500),
+            }],
+            page: p.page,
+            page_size: p.page_size,
+            total: 1,
+        })
+    }
+}
+
 fn report(database_ok: bool) -> HealthReport {
     HealthReport {
         status: if database_ok {
@@ -257,6 +328,10 @@ fn app_with_stream(
             reader.clone(),
             reader,
             stream.clone(),
+            Arc::new(FixedClock),
+        )),
+        traffic: Arc::new(TrafficService::new(
+            Arc::new(NoTraffic),
             Arc::new(FixedClock),
         )),
         stream,
@@ -626,4 +701,35 @@ async fn stream_events_carry_name_and_alert_json() {
         "{text}"
     );
     assert!(text.contains("\"status\":\"nueva\""), "{text}");
+}
+
+#[tokio::test]
+async fn traffic_series_has_no_gaps_and_marks_peaks() {
+    let (status, body) = get_json(app(), "/api/v1/traffic/series").await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["step"], "minute");
+    let points = body["points"].as_array().cloned().unwrap_or_default();
+    assert_eq!(points.len(), 24 * 60);
+    assert_eq!(points[0]["total_bytes"], 1000);
+    assert_eq!(points[0]["peak"], true);
+    assert_eq!(points[1]["total_bytes"], 0);
+}
+
+#[tokio::test]
+async fn traffic_series_rejects_bad_step() {
+    let (status, body) = get_json(app(), "/api/v1/traffic/series?step=second").await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    assert!(body["error"].is_string());
+}
+
+#[tokio::test]
+async fn traffic_tops_are_pages() {
+    let (status, body) = get_json(app(), "/api/v1/traffic/top-hosts").await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(body["items"][0]["total_bytes"], 100);
+    assert_eq!(body["total"], 1);
+    let (status, body) = get_json(app(), "/api/v1/traffic/top-conversations").await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(body["items"][0]["duration_s"], 1.5);
+    assert_eq!(body["items"][0]["dst_ip"], "8.8.8.8");
 }

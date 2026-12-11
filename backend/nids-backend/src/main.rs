@@ -99,7 +99,8 @@ async fn serve(config: Config, pool: PgPool) -> anyhow::Result<()> {
     if !config.bind.ip().is_loopback() {
         tracing::warn!(bind = %config.bind, "NIDS_BIND no es local: la API queda accesible desde la red");
     }
-    let components = Components::new(pool);
+    tracing::info!(lan = %config.lan, "subred del laboratorio");
+    let components = Components::with_lan(pool, config.lan);
 
     // Ingesta: una tarea por fichero del contrato.
     report_data_dir(&config.data_dir);

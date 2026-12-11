@@ -9,6 +9,7 @@ mod alert_events;
 mod alerts;
 mod auth;
 mod ingest;
+mod traffic;
 
 use std::time::Duration;
 
@@ -17,6 +18,7 @@ use chrono::{DateTime, Utc};
 use nids_application::PortError;
 use nids_application::ports::{DatabaseProbe, IngestProgressReader};
 use nids_domain::health::IngestProgress;
+use nids_domain::traffic::LanSubnet;
 use sqlx::migrate::Migrator;
 use sqlx::postgres::{PgPool, PgPoolOptions};
 
@@ -41,11 +43,19 @@ pub async fn connect(database_url: &str) -> Result<PgPool, sqlx::Error> {
 #[derive(Debug, Clone)]
 pub struct PgStore {
     pub(crate) pool: PgPool,
+    /// Subred del laboratorio: decide qué es host de la LAN y qué destino
+    /// externo al resumir el tráfico.
+    pub(crate) lan: LanSubnet,
 }
 
 impl PgStore {
+    /// Con la subred por defecto (`192.168.50.0/24`).
     pub fn new(pool: PgPool) -> Self {
-        Self { pool }
+        Self::with_lan(pool, LanSubnet::default())
+    }
+
+    pub fn with_lan(pool: PgPool, lan: LanSubnet) -> Self {
+        Self { pool, lan }
     }
 }
 

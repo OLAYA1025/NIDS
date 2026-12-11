@@ -11,6 +11,7 @@ use chrono::{DateTime, Utc};
 use jsonschema::Validator;
 use nids_domain::contract::{Alert, AlertRole, AttackLabel, FlowAlert};
 use nids_domain::ingest::Batch;
+use nids_domain::traffic::{Expiration, TrafficFlow};
 use serde::Deserialize;
 use serde::de::DeserializeOwned;
 use serde_json::Value;
@@ -49,6 +50,26 @@ struct WireFlowAlert {
     alert_id: Option<Uuid>,
 }
 
+#[derive(Deserialize)]
+struct WireTrafficFlow {
+    flow_id: Uuid,
+    first_ts: DateTime<Utc>,
+    last_ts: DateTime<Utc>,
+    src_ip: IpAddr,
+    src_port: u16,
+    src_mac: String,
+    dst_ip: IpAddr,
+    dst_port: u16,
+    dst_mac: String,
+    protocol: u8,
+    src2dst_bytes: u64,
+    dst2src_bytes: u64,
+    src2dst_packets: u64,
+    dst2src_packets: u64,
+    in_scope: bool,
+    expiration: String,
+}
+
 /// Valida `line` y la añade al lote. Devuelve el motivo si es inválida.
 pub(crate) fn parse_into(schemas: &Schemas, line: &[u8], batch: &mut Batch) -> Result<(), String> {
     match batch {
@@ -83,6 +104,30 @@ pub(crate) fn parse_into(schemas: &Schemas, line: &[u8], batch: &mut Batch) -> R
                 label: parse_text::<AttackLabel>(&w.label)?,
                 confidence: w.confidence,
                 alert_id: w.alert_id,
+            });
+        }
+        Batch::TrafficFlows(out) => {
+            let w: WireTrafficFlow = decode(&schemas.traffic_flow, line)?;
+            if w.last_ts < w.first_ts {
+                return Err("last_ts es anterior a first_ts".into());
+            }
+            out.push(TrafficFlow {
+                flow_id: w.flow_id,
+                first_ts: w.first_ts,
+                last_ts: w.last_ts,
+                src_ip: w.src_ip,
+                src_port: w.src_port,
+                src_mac: w.src_mac,
+                dst_ip: w.dst_ip,
+                dst_port: w.dst_port,
+                dst_mac: w.dst_mac,
+                protocol: w.protocol,
+                src2dst_bytes: w.src2dst_bytes,
+                dst2src_bytes: w.dst2src_bytes,
+                src2dst_packets: w.src2dst_packets,
+                dst2src_packets: w.dst2src_packets,
+                in_scope: w.in_scope,
+                expiration: parse_text::<Expiration>(&w.expiration)?,
             });
         }
     }

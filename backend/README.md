@@ -13,7 +13,8 @@ Guía para empezar: [docs/fase2/guia-backend.md](../docs/fase2/guia-backend.md).
 | 3. `GET /alerts*` y OpenAPI en `/api/docs` | Hecha |
 | 4. Autenticación (`create-user`, login, cookie, 401) | Hecha |
 | 5. Tiempo real (`/stream`), cambio de estado, notas e historial | Hecha |
-| 6 y 7. Tráfico y el resto | Pendiente |
+| 6. Tráfico: ingesta de `traffic.flows.jsonl`, resúmenes por minuto y hora, `/traffic/*` con picos | Hecha |
+| 7. DNS, dispositivos, destinos, `/overview`, exportación y retención | Pendiente |
 
 ## Arquitectura hexagonal
 

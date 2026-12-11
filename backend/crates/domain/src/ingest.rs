@@ -2,6 +2,7 @@
 //! `docs/fase2/contrato.md`).
 
 use crate::contract::{Alert, FlowAlert};
+use crate::traffic::TrafficFlow;
 
 text_enum! {
     /// Los ficheros del contrato que ingiere el backend. Los nombres son fijos.
@@ -9,6 +10,7 @@ text_enum! {
     ContractFile {
         Alerts => "alerts.jsonl",
         AlertFlows => "alerts.flows.jsonl",
+        TrafficFlows => "traffic.flows.jsonl",
     }
 }
 
@@ -64,6 +66,7 @@ pub fn must_restart(stored: &Cursor, file_len: u64, fingerprint: Option<&str>) -
 pub enum Batch {
     Alerts(Vec<Alert>),
     AlertFlows(Vec<FlowAlert>),
+    TrafficFlows(Vec<TrafficFlow>),
 }
 
 impl Batch {
@@ -72,6 +75,7 @@ impl Batch {
         match file {
             ContractFile::Alerts => Batch::Alerts(Vec::new()),
             ContractFile::AlertFlows => Batch::AlertFlows(Vec::new()),
+            ContractFile::TrafficFlows => Batch::TrafficFlows(Vec::new()),
         }
     }
 
@@ -79,6 +83,7 @@ impl Batch {
         match self {
             Batch::Alerts(v) => v.len(),
             Batch::AlertFlows(v) => v.len(),
+            Batch::TrafficFlows(v) => v.len(),
         }
     }
 

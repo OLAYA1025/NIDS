@@ -3,6 +3,8 @@
 use std::net::SocketAddr;
 use std::path::PathBuf;
 
+use nids_domain::traffic::LanSubnet;
+
 /// Dirección por defecto: solo este PC (diseño de la Fase 2, "Seguridad").
 pub const DEFAULT_BIND: &str = "127.0.0.1:8080";
 
@@ -20,6 +22,9 @@ pub struct Config {
     pub bind: SocketAddr,
     /// `NIDS_DATA_DIR`: directorio con los ficheros del contrato. Solo se lee.
     pub data_dir: PathBuf,
+    /// `NIDS_LAN_SUBNET`: subred del laboratorio (por defecto
+    /// `192.168.50.0/24`). Separa hosts de la LAN de destinos externos.
+    pub lan: LanSubnet,
 }
 
 impl std::fmt::Debug for Config {
@@ -28,6 +33,7 @@ impl std::fmt::Debug for Config {
             .field("database_url", &"<oculta>")
             .field("bind", &self.bind)
             .field("data_dir", &self.data_dir)
+            .field("lan", &self.lan.to_string())
             .finish()
     }
 }
@@ -38,6 +44,7 @@ impl std::fmt::Debug for Config {
 pub enum ConfigError {
     Missing(&'static str),
     InvalidBind(String),
+    InvalidSubnet(String),
 }
 
 impl std::fmt::Display for ConfigError {
@@ -50,6 +57,7 @@ impl std::fmt::Display for ConfigError {
             Self::InvalidBind(v) => {
                 write!(f, "NIDS_BIND no es una dirección IP:puerto válida: {v:?}")
             }
+            Self::InvalidSubnet(e) => write!(f, "NIDS_LAN_SUBNET: {e}"),
         }
     }
 }
@@ -81,10 +89,15 @@ impl Config {
         let data_dir = get("NIDS_DATA_DIR")
             .filter(|v| !v.trim().is_empty())
             .unwrap_or_else(|| DEFAULT_DATA_DIR.to_owned());
+        let lan = match get("NIDS_LAN_SUBNET").filter(|v| !v.trim().is_empty()) {
+            Some(text) => text.parse().map_err(ConfigError::InvalidSubnet)?,
+            None => LanSubnet::default(),
+        };
         Ok(Self {
             database_url,
             bind,
             data_dir: PathBuf::from(data_dir.trim()),
+            lan,
         })
     }
 }
@@ -143,6 +156,22 @@ mod tests {
     fn data_dir_defaults_to_sample_data() {
         let cfg = Config::from_lookup(lookup(&[("DATABASE_URL", "postgres://x")]));
         assert_eq!(cfg.map(|c| c.data_dir), Ok(PathBuf::from("data/sample")));
+    }
+
+    #[test]
+    fn lan_subnet_has_a_default_and_is_validated() {
+        let cfg = Config::from_lookup(lookup(&[("DATABASE_URL", "postgres://x")]));
+        assert_eq!(cfg.map(|c| c.lan.to_string()), Ok("192.168.50.0/24".into()));
+        let cfg = Config::from_lookup(lookup(&[
+            ("DATABASE_URL", "postgres://x"),
+            ("NIDS_LAN_SUBNET", "10.1.0.0/16"),
+        ]));
+        assert_eq!(cfg.map(|c| c.lan.to_string()), Ok("10.1.0.0/16".into()));
+        let cfg = Config::from_lookup(lookup(&[
+            ("DATABASE_URL", "postgres://x"),
+            ("NIDS_LAN_SUBNET", "10.1.0.0"),
+        ]));
+        assert!(matches!(cfg, Err(ConfigError::InvalidSubnet(_))));
     }
 
     #[test]

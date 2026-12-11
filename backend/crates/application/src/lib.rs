@@ -13,5 +13,6 @@ pub mod error;
 pub mod health;
 pub mod ingest;
 pub mod ports;
+pub mod traffic;
 
 pub use error::{AppError, PortError};

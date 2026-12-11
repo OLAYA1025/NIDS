@@ -15,6 +15,7 @@ pub mod dto;
 pub mod error;
 mod health;
 pub mod stream;
+mod traffic;
 
 use std::sync::Arc;
 
@@ -24,6 +25,7 @@ use axum::{Json, Router};
 use nids_application::alerts::AlertService;
 use nids_application::auth::AuthService;
 use nids_application::health::HealthQuery;
+use nids_application::traffic::TrafficService;
 use utoipa::OpenApi;
 use utoipa_scalar::{Scalar, Servable};
 
@@ -38,6 +40,7 @@ pub struct AppState {
     pub health: Arc<dyn HealthQuery>,
     pub alerts: Arc<AlertService>,
     pub auth: Arc<AuthService>,
+    pub traffic: Arc<TrafficService>,
     /// Canal de avisos en tiempo real (`/stream`).
     pub stream: Arc<AlertBroadcast>,
 }
@@ -73,10 +76,14 @@ impl std::fmt::Debug for AppState {
         alerts::add_note,
         alerts::events,
         stream::stream,
+        traffic::series,
+        traffic::top_hosts,
+        traffic::top_conversations,
     ),
     tags(
         (name = "sistema", description = "Estado del backend"),
         (name = "sesión", description = "Inicio y cierre de sesión"),
+        (name = "tráfico", description = "Volumen de la red, hosts y conversaciones"),
         (name = "alertas", description = "Ataques detectados y sus flujos"),
     )
 )]
@@ -105,6 +112,12 @@ pub fn router(state: AppState) -> Router {
         .route("/alerts/{id}/notes", post(alerts::add_note))
         .route("/alerts/{id}/events", get(alerts::events))
         .route("/stream", get(stream::stream))
+        .route("/traffic/series", get(traffic::series))
+        .route("/traffic/top-hosts", get(traffic::top_hosts))
+        .route(
+            "/traffic/top-conversations",
+            get(traffic::top_conversations),
+        )
         .route_layer(from_fn_with_state(state.clone(), auth::require_session));
 
     Router::new()

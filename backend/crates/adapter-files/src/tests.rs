@@ -30,6 +30,7 @@ async fn read(dir: &JsonlDirectory, file: ContractFile, from: &Cursor) -> Chunk 
 fn flows(batch: &Batch) -> usize {
     match batch {
         Batch::AlertFlows(v) => v.len(),
+        Batch::TrafficFlows(v) => v.len(),
         _ => 0,
     }
 }
@@ -71,6 +72,10 @@ async fn contract_examples_are_all_valid() {
         .map(|m| m.len())
         .unwrap_or_default();
     assert_eq!(flows.next.offset, size);
+
+    let traffic = read(&dir, ContractFile::TrafficFlows, &Cursor::start()).await;
+    assert!(traffic.invalid.is_empty(), "{:?}", traffic.invalid);
+    assert_eq!(traffic.batch.len(), 116);
 }
 
 #[tokio::test]

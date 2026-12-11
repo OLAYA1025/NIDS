@@ -47,6 +47,9 @@ impl IngestStore for PgStore {
         let outcome = match batch {
             Batch::Alerts(alerts) => insert_alerts(&mut tx, alerts).await?,
             Batch::AlertFlows(flows) => insert_flow_alerts(&mut tx, &flows).await?,
+            Batch::TrafficFlows(flows) => {
+                crate::traffic::insert_traffic_flows(&mut tx, &flows, &self.lan).await?
+            }
         };
         save_cursor(&mut tx, file, next, line_seen_at).await?;
         tx.commit().await.map_err(PortError::new)?;
