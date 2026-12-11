@@ -2,7 +2,7 @@
 
 ## Estado de esta versión
 
-V3 es una entrega de interfaz frontend. El inicio de sesión ya está conectado al backend (`src/app/core/auth.ts`, con el proxy de `proxy.conf.json`). Lo demás no: no hay SSE, persistencia ni datos reales. Los indicadores, gráficos, dominios, dispositivos y flujos que aparecen en pantalla son datos de demostración y no representan actividad real.
+V3 es una entrega de interfaz frontend. El inicio de sesión (`src/app/core/auth.ts`) y la página de Alertas, con sus avisos en directo, ya están conectados al backend a través del proxy de `proxy.conf.mjs`. Las demás páginas no: los indicadores, gráficos, dominios, dispositivos y conversaciones que muestran son datos de demostración y no representan actividad real.
 
 ## Stack y ejecución
 
@@ -17,16 +17,14 @@ V3 es una entrega de interfaz frontend. El inicio de sesión ya está conectado 
 | Ruta | Componente | Responsabilidad |
 |---|---|---|
 | `/overview` | `features/overview/overview.ts` | KPIs, actividad, distribución y alertas recientes |
-| `/alerts` | `features/alerts/alerts.ts` | Listado, filtros, detalle, estado, notas, historial y exportación JSONL local |
+| `/alerts` | `features/alerts/alerts.ts` | Listado, filtros, detalle, estado, notas, historial y exportación JSONL |
 | `/traffic` | `features/traffic/traffic.ts` | Volumen, paquetes, flujos y conversaciones principales |
 | `/destinations` | `features/destinations/destinations.ts` | Países, ASN, dominios y búsqueda local |
 | `/devices` | `features/devices/devices.ts` | Inventario, estado y búsqueda/filtro local |
 
 ## Datos de demostración
 
-- Alertas: `features/alerts/data/alerts-demo.ts`.
 - Resumen, tráfico, destinos y dispositivos: datos declarados en sus respectivos componentes.
-- Los filtros y cambios de estado de Alertas son locales a la sesión. No se guardan en servidor ni sobreviven al recargar.
 - No usar estos valores como evidencia, métricas operativas o prueba del detector.
 
 ## Puntos de integración previstos
