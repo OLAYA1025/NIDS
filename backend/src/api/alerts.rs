@@ -231,7 +231,19 @@ pub async fn flows(
     )
     .fetch_one(&pool)
     .await?;
-    let items = sqlx::query_as!(
+    let items = flows_of(&pool, id, &filter, page.limit(), page.offset()).await?;
+    Ok(Json(page.of(items, total)))
+}
+
+/// Los flujos de una alerta, por orden de hora.
+pub async fn flows_of(
+    pool: &PgPool,
+    id: Uuid,
+    filter: &RangeFilter,
+    limit: i64,
+    offset: i64,
+) -> sqlx::Result<Vec<Flow>> {
+    sqlx::query_as!(
         Flow,
         r#"SELECT f.flow_id, f.ts, f.src_ip AS "src_ip: IpAddr", f.src_port,
                   f.dst_ip AS "dst_ip: IpAddr", f.dst_port, f.protocol,
@@ -245,12 +257,11 @@ pub async fn flows(
         id,
         filter.from,
         filter.to,
-        page.limit(),
-        page.offset()
+        limit,
+        offset
     )
-    .fetch_all(&pool)
-    .await?;
-    Ok(Json(page.of(items, total)))
+    .fetch_all(pool)
+    .await
 }
 
 pub async fn find(pool: &PgPool, id: Uuid) -> sqlx::Result<Option<AlertDetail>> {

@@ -16,6 +16,10 @@ pub struct Config {
     pub bind: SocketAddr,
     /// Las IPs de aquí son equipos de la red; las demás, de fuera.
     pub lan: IpNet,
+    /// Bases opcionales; sin ellas, esos datos salen como desconocidos.
+    pub geoip_country: Option<PathBuf>,
+    pub geoip_asn: Option<PathBuf>,
+    pub oui_file: Option<PathBuf>,
 }
 
 /// El router, que es la primera IP de la subred.
@@ -56,6 +60,9 @@ impl Config {
                 Ok(lan) => lan.trunc(),
                 Err(_) => return Err(ConfigError::InvalidSubnet(lan)),
             },
+            geoip_country: get("NIDS_GEOIP_COUNTRY").map(Into::into),
+            geoip_asn: get("NIDS_GEOIP_ASN").map(Into::into),
+            oui_file: get("NIDS_OUI_FILE").map(Into::into),
         })
     }
 }
@@ -68,6 +75,9 @@ impl fmt::Debug for Config {
             .field("data_dir", &self.data_dir)
             .field("bind", &self.bind)
             .field("lan", &self.lan)
+            .field("geoip_country", &self.geoip_country)
+            .field("geoip_asn", &self.geoip_asn)
+            .field("oui_file", &self.oui_file)
             .finish()
     }
 }

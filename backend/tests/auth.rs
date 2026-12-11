@@ -15,7 +15,12 @@ async fn app_with_account(pool: &PgPool) -> Router {
     auth::create_user(pool, "ana", PASSWORD, false)
         .await
         .unwrap();
-    api::router(pool.clone(), AlertEvents::default(), common::lan())
+    api::router(
+        pool.clone(),
+        AlertEvents::default(),
+        common::lan(),
+        Default::default(),
+    )
 }
 
 async fn login(app: &Router, username: &str, password: &str) -> Reply {
@@ -51,6 +56,10 @@ async fn everything_but_login_health_and_docs_needs_a_session(pool: PgPool) {
         ("GET", "/stream".into()),
         ("GET", "/overview".into()),
         ("GET", "/devices".into()),
+        ("GET", "/alerts/export".into()),
+        ("GET", "/destinations/countries".into()),
+        ("GET", "/destinations/asns".into()),
+        ("GET", "/destinations/domains".into()),
         ("GET", "/devices/02:00:00:00:00:20".into()),
         ("GET", "/devices/02:00:00:00:00:20/traffic".into()),
         ("GET", "/devices/02:00:00:00:00:20/conversations".into()),
@@ -126,7 +135,12 @@ async fn wrong_credentials_all_look_the_same(pool: PgPool) {
 #[sqlx::test]
 async fn nobody_gets_in_before_the_account_exists(pool: PgPool) {
     let reply = login(
-        &api::router(pool, AlertEvents::default(), common::lan()),
+        &api::router(
+            pool,
+            AlertEvents::default(),
+            common::lan(),
+            Default::default(),
+        ),
         "",
         "",
     )

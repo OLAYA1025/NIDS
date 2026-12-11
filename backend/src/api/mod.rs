@@ -2,8 +2,10 @@
 
 mod alerts;
 mod auth;
+mod destinations;
 mod devices;
 mod error;
+mod export;
 mod health;
 mod params;
 mod stream;
@@ -26,6 +28,7 @@ use utoipa_axum::routes;
 use utoipa_swagger_ui::SwaggerUi;
 
 use crate::auth::LoginThrottle;
+use crate::enrichment::Enrichment;
 use crate::events::AlertEvents;
 use error::{ApiError, ErrorBody};
 
@@ -41,14 +44,21 @@ struct AppState {
     pool: PgPool,
     events: AlertEvents,
     lan: IpNet,
+    enrichment: Arc<Enrichment>,
     throttle: Arc<Mutex<LoginThrottle>>,
 }
 
-pub fn router(pool: PgPool, events: AlertEvents, lan: IpNet) -> Router {
+pub fn router(
+    pool: PgPool,
+    events: AlertEvents,
+    lan: IpNet,
+    enrichment: Arc<Enrichment>,
+) -> Router {
     let state = AppState {
         pool,
         events,
         lan,
+        enrichment,
         throttle: Arc::default(),
     };
     // `routes!` registra la ruta y la documenta a la vez: no pueden desajustarse.
@@ -60,6 +70,7 @@ pub fn router(pool: PgPool, events: AlertEvents, lan: IpNet) -> Router {
         .routes(routes!(auth::logout))
         .routes(routes!(auth::me))
         .routes(routes!(alerts::list))
+        .routes(routes!(export::export))
         .routes(routes!(alerts::detail))
         .routes(routes!(alerts::flows))
         .routes(routes!(triage::change_status))
@@ -70,6 +81,9 @@ pub fn router(pool: PgPool, events: AlertEvents, lan: IpNet) -> Router {
         .routes(routes!(traffic::series))
         .routes(routes!(traffic::top_hosts))
         .routes(routes!(traffic::top_conversations))
+        .routes(routes!(destinations::countries))
+        .routes(routes!(destinations::asns))
+        .routes(routes!(destinations::domains))
         .routes(routes!(devices::list))
         .routes(routes!(devices::detail))
         .routes(routes!(devices::device_traffic))

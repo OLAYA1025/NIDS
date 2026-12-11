@@ -286,6 +286,7 @@ async fn the_openapi_document_describes_every_endpoint(pool: PgPool) {
         paths,
         [
             "/api/v1/alerts",
+            "/api/v1/alerts/export",
             "/api/v1/alerts/{id}",
             "/api/v1/alerts/{id}/events",
             "/api/v1/alerts/{id}/flows",
@@ -293,6 +294,9 @@ async fn the_openapi_document_describes_every_endpoint(pool: PgPool) {
             "/api/v1/auth/login",
             "/api/v1/auth/logout",
             "/api/v1/auth/me",
+            "/api/v1/destinations/asns",
+            "/api/v1/destinations/countries",
+            "/api/v1/destinations/domains",
             "/api/v1/devices",
             "/api/v1/devices/{mac}",
             "/api/v1/devices/{mac}/alerts",

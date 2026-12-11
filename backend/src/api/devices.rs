@@ -1,6 +1,7 @@
 //! `/devices`: el inventario de la red y lo que hace cada dispositivo.
 
 use std::net::IpAddr;
+use std::sync::Arc;
 
 use axum::Json;
 use axum::extract::State;
@@ -14,6 +15,7 @@ use super::alerts::{self, Alert, AlertFilter};
 use super::error::{ApiError, ErrorBody};
 use super::params::{Page, PageRequest, Path, Query, RangeFilter, check_range};
 use super::traffic::{self, Conversation, Range, Series, SeriesFilter};
+use crate::enrichment::Enrichment;
 
 /// Una MAC bien escrita, en minúsculas y con dos puntos.
 #[derive(Deserialize)]
@@ -100,6 +102,7 @@ pub struct Address {
 )]
 pub async fn list(
     State(pool): State<PgPool>,
+    State(enrichment): State<Arc<Enrichment>>,
     Query(filter): Query<RangeFilter>,
 ) -> Result<Json<Page<Device>>, ApiError> {
     let page = PageRequest::new(filter.page, filter.page_size)?;
@@ -113,7 +116,7 @@ pub async fn list(
     )
     .fetch_one(&pool)
     .await?;
-    let items = fetch(&pool, None, &filter, page).await?;
+    let items = fetch(&pool, &enrichment, None, &filter, page).await?;
     Ok(Json(page.of(items, total)))
 }
 
@@ -132,10 +135,12 @@ pub async fn list(
 )]
 pub async fn detail(
     State(pool): State<PgPool>,
+    State(enrichment): State<Arc<Enrichment>>,
     Path(mac): Path<Mac>,
 ) -> Result<Json<DeviceDetail>, ApiError> {
     let page = PageRequest::new(None, None)?;
-    let found = fetch(&pool, Some(&mac), &RangeFilter::default(), page).await?;
+    let all = RangeFilter::default();
+    let found = fetch(&pool, &enrichment, Some(&mac), &all, page).await?;
     let device = found.into_iter().next().ok_or(ApiError::NotFound)?;
     let addresses = sqlx::query_as!(
         Address,
@@ -150,12 +155,13 @@ pub async fn detail(
 
 async fn fetch(
     pool: &PgPool,
+    enrichment: &Enrichment,
     mac: Option<&Mac>,
     filter: &RangeFilter,
     page: PageRequest,
 ) -> sqlx::Result<Vec<Device>> {
     // El segundo bit del primer byte marca una MAC que no puso el fabricante.
-    sqlx::query_as!(
+    let mut devices = sqlx::query_as!(
         Device,
         r#"SELECT mac::text AS "mac!", ip AS "ip: IpAddr", hostname, NULL::text AS vendor,
                   mac & '02:00:00:00:00:00'::macaddr <> '00:00:00:00:00:00'::macaddr
@@ -175,7 +181,11 @@ async fn fetch(
         page.offset()
     )
     .fetch_all(pool)
-    .await
+    .await?;
+    for device in devices.iter_mut().filter(|device| !device.random_mac) {
+        device.vendor = enrichment.vendor(&device.mac).map(str::to_owned);
+    }
+    Ok(devices)
 }
 
 async fn check_exists(pool: &PgPool, mac: &Mac) -> Result<(), ApiError> {

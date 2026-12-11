@@ -23,7 +23,12 @@ async fn app(pool: &PgPool) -> (Router, AlertEvents) {
     common::sign_in(pool).await;
     let events = AlertEvents::default();
     (
-        api::router(pool.clone(), events.clone(), common::lan()),
+        api::router(
+            pool.clone(),
+            events.clone(),
+            common::lan(),
+            Default::default(),
+        ),
         events,
     )
 }

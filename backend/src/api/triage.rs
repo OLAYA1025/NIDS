@@ -196,6 +196,18 @@ pub async fn history(
     )
     .fetch_one(&pool)
     .await?;
+    let items = events_of(&pool, id, &filter, page.limit(), page.offset()).await?;
+    Ok(Json(page.of(items, total)))
+}
+
+/// El historial de una alerta, de lo más antiguo a lo más nuevo.
+pub async fn events_of(
+    pool: &PgPool,
+    id: Uuid,
+    filter: &RangeFilter,
+    limit: i64,
+    offset: i64,
+) -> sqlx::Result<Vec<AlertEvent>> {
     let rows = sqlx::query_as!(
         EventRow,
         r#"SELECT event_id, ts, username, from_status AS "from_status: AlertStatus",
@@ -209,13 +221,12 @@ pub async fn history(
         id,
         filter.from,
         filter.to,
-        page.limit(),
-        page.offset()
+        limit,
+        offset
     )
-    .fetch_all(&pool)
+    .fetch_all(pool)
     .await?;
-    let items = rows.into_iter().map(AlertEvent::from).collect();
-    Ok(Json(page.of(items, total)))
+    Ok(rows.into_iter().map(AlertEvent::from).collect())
 }
 
 /// El estado actual. Bloquea la alerta hasta el final de la transacción, para que

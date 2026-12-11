@@ -52,6 +52,13 @@ impl PageRequest {
         i64::from(self.page - 1) * i64::from(self.page_size)
     }
 
+    /// La página que toca de una lista entera.
+    pub fn cut<T>(self, items: Vec<T>) -> Page<T> {
+        let total = items.len() as i64;
+        let (skip, take) = (self.offset() as usize, self.page_size as usize);
+        self.of(items.into_iter().skip(skip).take(take).collect(), total)
+    }
+
     pub fn of<T>(self, items: Vec<T>, total: i64) -> Page<T> {
         Page {
             items,
@@ -84,6 +91,17 @@ pub struct Page<T> {
     page_size: u32,
     /// Elementos que hay en total, sumando todas las páginas.
     total: i64,
+}
+
+impl<T> Page<T> {
+    pub fn map<U>(self, change: impl FnMut(T) -> U) -> Page<U> {
+        Page {
+            items: self.items.into_iter().map(change).collect(),
+            page: self.page,
+            page_size: self.page_size,
+            total: self.total,
+        }
+    }
 }
 
 pub fn check_range(from: Option<DateTime<Utc>>, to: Option<DateTime<Utc>>) -> Result<(), ApiError> {

@@ -50,7 +50,7 @@ impl Step {
 pub struct Range {
     pub from: DateTime<Utc>,
     pub to: DateTime<Utc>,
-    step: Step,
+    pub step: Step,
 }
 
 impl Range {
@@ -80,7 +80,7 @@ impl Range {
     }
 
     /// Comienzo del intervalo que contiene `from`: los intervalos van enteros.
-    fn start(&self) -> Result<DateTime<Utc>, ApiError> {
+    pub fn start(&self) -> Result<DateTime<Utc>, ApiError> {
         self.from
             .duration_trunc(self.step.duration())
             .map_err(|_| ApiError::Invalid("from está fuera de rango".into()))

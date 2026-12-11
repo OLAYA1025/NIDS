@@ -1,6 +1,8 @@
 //! Ayudas para los tests de la API.
 #![allow(dead_code)] // Cada fichero de tests usa solo algunas.
 
+pub mod mmdb;
+
 use std::sync::LazyLock;
 
 use axum::Router;
@@ -60,7 +62,12 @@ pub async fn send(
 /// Pide `path` sin sesión.
 pub async fn get_anonymous(pool: &PgPool, path: &str) -> (StatusCode, Value) {
     let reply = send(
-        &api::router(pool.clone(), AlertEvents::default(), lan()),
+        &api::router(
+            pool.clone(),
+            AlertEvents::default(),
+            lan(),
+            Default::default(),
+        ),
         "GET",
         path,
         None,
@@ -90,7 +97,12 @@ pub async fn get(pool: &PgPool, path: &str) -> (StatusCode, Value) {
     sign_in(pool).await;
     let cookie = Some(COOKIE);
     let reply = send(
-        &api::router(pool.clone(), AlertEvents::default(), lan()),
+        &api::router(
+            pool.clone(),
+            AlertEvents::default(),
+            lan(),
+            Default::default(),
+        ),
         "GET",
         path,
         cookie,
