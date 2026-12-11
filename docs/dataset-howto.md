@@ -134,9 +134,58 @@ Los resultados quedan en `artifacts/`. Cada entrenamiento sobrescribe los ficher
 - **Comparación de modelos**: para cada modelo, la *macro-F1* (la media de la F1 de las cinco clases; la F1 de una clase combina cuántos de sus flujos se detectan y cuántas de sus alertas son correctas, y vale 1 si es perfecta) y el *recall* por clase (la fracción de flujos de esa clase que el modelo acierta). La *accuracy* (aciertos totales) sola engaña, porque casi todo el tráfico es benigno.
 - **Recall por herramienta de ataque**: el recall separado por herramienta (por ejemplo, `FTP-Patator` y `SSH-Patator` dentro de `FuerzaBruta`). Sirve para ver si una clase va bien solo porque una herramienta domina.
 - **Test sin super-paquetes (paridad con la captura en vivo)**: las mismas métricas, pero solo con los flujos de test que no tienen ningún paquete de más de 1514 bytes, que son los únicos que se parecen a lo que se ve en vivo.
+- **Validación sin super-paquetes**: lo mismo, pero sobre la validación (clave `val_sin_superpaquetes` del `report_*.json`). Es la tabla que se usa para elegir (ver más abajo).
 - Una matriz de confusión por modelo (qué clase real se confunde con cuál).
 
-El test no lleva retraso simulado, así que no mide la mejora en redes lentas. En él, la macro-F1 de `best_cap_lat.pt` es 0,985 en el test completo (0,988 con `best_cap.pt`) y 0,856 en el test sin super-paquetes (0,840 con `best_cap.pt`). La mejora con retrasos se mide aparte, con el escaneo sintético de la guía de validación. Para elegir entre las variantes, compara la tabla "Test sin super-paquetes" de los informes, sobre todo la macro-F1 y el recall de `DoS` y `DDoS`, y mira que en "Recall por herramienta de ataque" ninguna herramienta quede cerca de 0. Gana el que mejor resultado da en esa tabla, porque es la que mejor predice el comportamiento en vivo. La validación en vivo usa el elegido.
+El test no lleva retraso simulado, así que no mide la mejora en redes lentas. En él, la macro-F1 de `best_cap_lat.pt` es 0,985 en el test completo (0,988 con `best_cap.pt`) y 0,856 en el test sin super-paquetes (0,840 con `best_cap.pt`). La mejora con retrasos se mide aparte, con el escaneo sintético de la guía de validación. Para elegir entre las variantes y los modelos, ya no se usa esta tabla de test. Mira el apartado "Cómo elegir la variante y el modelo" de más abajo.
+
+### Opciones para el rigor: GPU, semillas, ablaciones y FT-Transformer
+
+Estas opciones son nuevas. Sin ellas, `nids.train` hace lo mismo que antes y escribe los mismos archivos.
+
+- `--device {auto,cpu,cuda}`: dónde se entrenan las redes. `auto` usa la GPU (`cuda`) si hay una y, si no, la CPU. Solo cambia el entrenamiento: el detector en vivo sigue en CPU. Si pides `cuda` y no hay GPU, da un error claro.
+- `--lr` y `--weight-decay`: la *tasa de aprendizaje* (cuánto se mueven los pesos de la red en cada paso) y el *decaimiento de pesos* (una penalización que evita pesos demasiado grandes). Sin ellas se usan los valores de cada red (`ARCH_DEFAULTS` en `train.py`).
+- `--ablation {ninguna,sin_residual,sin_batchnorm,sin_dropout,sin_pesos}`: una *ablación* es quitar una pieza del modelo para ver cuánto aportaba. `sin_residual` quita los atajos de la red residual, `sin_batchnorm` quita la normalización por lotes, `sin_dropout` apaga el dropout (que apaga neuronas al azar al entrenar) y `sin_pesos` entrena sin dar más peso a las clases poco frecuentes. Las tres primeras solo afectan a `residual_mlp`; `sin_pesos` afecta a todas las redes; el Random Forest no cambia. Los archivos de una ablación llevan el sufijo `_abl-<valor>`, así no pisan a los normales.
+- `--models ft_transformer`: añade el *FT-Transformer*, una red que convierte cada medida del flujo en un *token* (un vector corto, como si fuera una palabra) y deja que *la atención* (un mecanismo que calcula cuánto debe mirar cada token a los demás) los combine. Tiene un tamaño parecido a la red residual (unos 63 000 parámetros frente a 58 629), así la comparación es de arquitectura. No se entrena por defecto: hay que pedirlo. Es unas 90 veces más lento que `residual_mlp` en CPU, así que se usa como comparación y no en vivo. Para entrenarlo conviene la GPU.
+
+**Varias semillas.** La *semilla* es el número que fija todo lo que depende del azar (pesos iniciales, orden de los datos, aumento de latencia, submuestreo). Una sola corrida puede salir mejor o peor por suerte. Por eso se repite con semillas distintas y se informa la media con su desviación (media ± desviación). Cada semilla va a su propia carpeta:
+
+```bash
+for N in 0 1 2; do
+  uv run python -m nids.train --cap-packet-size --augment-latency --max-rows-per-class 300000 \
+    --seed $N --out artifacts/runs/cap_lat/s$N
+done
+```
+
+Haz lo mismo para las otras variantes (`artifacts/runs/base/s$N`, `artifacts/runs/cap/s$N`) y para cada ablación (por ejemplo, `--ablation sin_residual --models residual_mlp`). Después junta todo:
+
+```bash
+uv run python -m nids.results --runs artifacts/runs --out resultados
+```
+
+`nids.results` busca los `report_*.json` dentro de `--runs` (en todas las subcarpetas) y escribe en `--out`: `resultados.md` (tablas y explicaciones), `resumen.csv` y las figuras (`curvas_aprendizaje.png`, `comparacion_modelos.png` y, si hay ablaciones, `ablacion.png`). Sus opciones `--deploy-variants` (por defecto `cap_lat`) y `--deploy-models` (por defecto `residual_mlp,cnn1d`) fijan los requisitos de despliegue de la regla de elección (ver abajo). Resultados: ver `resultados.md` generado por `nids.results`. <!-- cifras: coordinador -->
+
+Para ver qué medidas usa cada modelo para decidir, está `nids.explain`, que calcula *gradientes integrados* (para cada flujo, cuánto empuja cada medida la salida del modelo hacia una clase, comparando el flujo con un flujo "neutro"). Por ejemplo, para comparar el modelo sin y con retraso simulado:
+
+```bash
+uv run python -m nids.explain --model artifacts/best_cap.pt --compare artifacts/best_cap_lat.pt \
+  --split val --per-class 1000 --seed 0 --steps 128 --out explicacion
+```
+
+Usa la validación por defecto (`--split val`), para no gastar el test. Escribe en `explicacion/` las tablas de atribuciones, las gráficas por clase y `explicacion.md`. Es una explicación aproximada de lo que hace el modelo, no una prueba de causa.
+
+### Cómo elegir la variante y el modelo
+
+La regla anterior elegía la variante con la mejor macro-F1 en "Test sin super-paquetes". Se cambió porque un test que sirve para elegir deja de ser una estimación honesta: el resultado elegido queda inflado por haber sido el mejor justo en ese test. Ahora:
+
+1. **Primero se fijan los requisitos de despliegue, sin mirar el test.** Salen de la validación en vivo y del diseño del detector:
+   - tope de tamaño de paquete (`--cap-packet-size`), porque en vivo no hay super-paquetes;
+   - robustez al retraso de la víctima (`--augment-latency`), porque un móvil por Wi-Fi tarda de 100 a 240 ms y la validación de CIC-IDS2017 no tiene retraso;
+   - coste de inferencia compatible con tiempo real en CPU (por eso el FT-Transformer no se despliega).
+2. **Entre los modelos que cumplen los requisitos, se elige por "Validación sin super-paquetes"** (`val_sin_superpaquetes`), con la media de varias semillas. Si la diferencia entre dos candidatos es menor que la desviación entre semillas, es un **empate** y no hay ganador.
+3. **El test se mira una sola vez, al final**, para informar el resultado del modelo ya elegido. No se usa para elegir época, modelo ni variante.
+
+`nids.results` aplica esta regla y escribe la elección en `resultados.md`. Como siempre, mira también que en "Recall por herramienta de ataque" ninguna herramienta quede cerca de 0.
 
 ## Cómo se separan entrenamiento y prueba
 
