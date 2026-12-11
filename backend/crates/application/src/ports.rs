@@ -2,7 +2,9 @@
 
 use async_trait::async_trait;
 use chrono::{DateTime, Utc};
+use nids_domain::contract::Alert;
 use nids_domain::health::IngestProgress;
+use nids_domain::ingest::{Batch, ContractFile, Cursor, InvalidLine};
 
 use crate::PortError;
 
@@ -35,4 +37,60 @@ impl Clock for SystemClock {
     fn now(&self) -> DateTime<Utc> {
         Utc::now()
     }
+}
+
+/// Lo que devuelve una lectura de un fichero del contrato.
+#[derive(Debug, Clone, PartialEq)]
+pub enum ReadOutcome {
+    /// El fichero aún no existe (por ejemplo, `nids.collect` no está en marcha).
+    Missing,
+    Chunk(Chunk),
+}
+
+/// Un trozo de un fichero: solo líneas completas (terminadas en `\n`).
+#[derive(Debug, Clone, PartialEq)]
+pub struct Chunk {
+    /// `true` si el fichero se ha truncado o sustituido y se lee desde el principio.
+    pub restarted: bool,
+    /// Posición tras la última línea completa leída. Es la que se guarda.
+    pub next: Cursor,
+    /// Líneas completas leídas (válidas e inválidas).
+    pub lines: usize,
+    pub batch: Batch,
+    pub invalid: Vec<InvalidLine>,
+    /// `false` si quedan más líneas completas por leer ya mismo.
+    pub at_end: bool,
+}
+
+/// Lee líneas nuevas de los ficheros del contrato (adaptador de ficheros).
+#[async_trait]
+pub trait ContractSource: Send + Sync {
+    async fn read(&self, file: ContractFile, from: &Cursor) -> Result<ReadOutcome, PortError>;
+}
+
+/// Resultado de guardar un lote.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct CommitOutcome {
+    /// Filas nuevas (las repetidas no cuentan).
+    pub inserted: u64,
+    /// Alertas agregadas que no estaban guardadas antes de este lote.
+    pub new_alerts: Vec<Alert>,
+}
+
+/// Guarda lo leído y la posición, en una sola transacción.
+#[async_trait]
+pub trait IngestStore: Send + Sync {
+    /// Posición guardada del fichero; `Cursor::start()` si nunca se ha leído.
+    async fn cursor(&self, file: ContractFile) -> Result<Cursor, PortError>;
+
+    /// Inserta el lote sin duplicar (idempotente) y guarda `next` en la misma
+    /// transacción: o se guarda todo o nada. `line_seen_at` es la hora a la
+    /// que se leyó alguna línea, para `/health`; `None` si no hubo líneas.
+    async fn commit(
+        &self,
+        file: ContractFile,
+        next: &Cursor,
+        batch: Batch,
+        line_seen_at: Option<DateTime<Utc>>,
+    ) -> Result<CommitOutcome, PortError>;
 }

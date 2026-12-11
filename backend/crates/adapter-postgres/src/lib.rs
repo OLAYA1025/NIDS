@@ -5,6 +5,8 @@
 //! de datos o un caché `.sqlx/` durante `cargo build`. Se puede cambiar más
 //! adelante con `cargo sqlx prepare`.
 
+mod ingest;
+
 use std::time::Duration;
 
 use async_trait::async_trait;
@@ -35,7 +37,7 @@ pub async fn connect(database_url: &str) -> Result<PgPool, sqlx::Error> {
 /// clonarlo solo copia un puntero.
 #[derive(Debug, Clone)]
 pub struct PgStore {
-    pool: PgPool,
+    pub(crate) pool: PgPool,
 }
 
 impl PgStore {

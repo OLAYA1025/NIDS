@@ -10,3 +10,4 @@ workspace = true
 
 [dependencies]
 chrono = "0.4.46"
+uuid = "1.29.3"

@@ -9,14 +9,18 @@
 //!     cargo run --manifest-path backend/Cargo.toml -p nids-backend
 
 mod config;
+mod workers;
 
 use std::sync::Arc;
 
 use anyhow::Context;
+use nids_adapter_files::JsonlDirectory;
 use nids_adapter_http::{AppState, router};
 use nids_adapter_postgres::{MIGRATOR, PgStore, connect};
 use nids_application::health::CheckHealth;
+use nids_application::ingest::IngestFile;
 use nids_application::ports::SystemClock;
+use nids_domain::ingest::ContractFile;
 use tracing_subscriber::EnvFilter;
 
 use crate::config::Config;
@@ -51,10 +55,26 @@ async fn main() -> anyhow::Result<()> {
         .context("no se pudieron aplicar las migraciones")?;
     tracing::info!("base de datos lista y migraciones aplicadas");
 
-    // Adaptadores concretos -> casos de uso. `PgStore` implementa dos puertos,
-    // así que el mismo valor (dentro de un `Arc`) se pasa a los dos.
+    // Adaptadores concretos -> casos de uso. `PgStore` implementa varios
+    // puertos, así que el mismo valor (dentro de un `Arc`) se pasa a todos.
     let store = Arc::new(PgStore::new(pool));
-    let health = CheckHealth::new(store.clone(), store, Arc::new(SystemClock));
+    let clock = Arc::new(SystemClock);
+
+    // Ingesta: una tarea por fichero del contrato.
+    report_data_dir(&config.data_dir);
+    let source = Arc::new(
+        JsonlDirectory::new(&config.data_dir).context("no se pudieron cargar los esquemas")?,
+    );
+    for file in ContractFile::ALL {
+        workers::spawn_ingest(IngestFile::new(
+            *file,
+            source.clone(),
+            store.clone(),
+            clock.clone(),
+        ));
+    }
+
+    let health = CheckHealth::new(store.clone(), store, clock);
     let app = router(AppState {
         health: Arc::new(health),
     });
@@ -70,6 +90,21 @@ async fn main() -> anyhow::Result<()> {
         .context("el servidor HTTP terminó con un error")?;
     tracing::info!("servidor parado");
     Ok(())
+}
+
+/// Avisa si el directorio de datos no existe. La guía lo advierte: con una
+/// ruta relativa y el backend arrancado desde otra carpeta, el panel quedaría
+/// vacío sin dar ningún error.
+fn report_data_dir(dir: &std::path::Path) {
+    let shown = std::path::absolute(dir).unwrap_or_else(|_| dir.to_path_buf());
+    if dir.is_dir() {
+        tracing::info!(dir = %shown.display(), "directorio de datos");
+    } else {
+        tracing::warn!(
+            dir = %shown.display(),
+            "el directorio de datos no existe: arranca el backend desde la raíz del              repositorio o pon una ruta absoluta en NIDS_DATA_DIR"
+        );
+    }
 }
 
 /// Espera a Ctrl-C para parar el servidor de forma ordenada: deja terminar

@@ -9,6 +9,7 @@
 
 pub mod error;
 pub mod health;
+pub mod ingest;
 pub mod ports;
 
 pub use error::PortError;

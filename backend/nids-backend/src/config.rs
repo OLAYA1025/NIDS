@@ -1,12 +1,16 @@
 //! Configuración desde variables de entorno (ver `.env.example`).
 
 use std::net::SocketAddr;
+use std::path::PathBuf;
 
 /// Dirección por defecto: solo este PC (diseño de la Fase 2, "Seguridad").
 pub const DEFAULT_BIND: &str = "127.0.0.1:8080";
 
-/// Configuración del backend. Se irán añadiendo campos con cada tarea
-/// (`NIDS_DATA_DIR` para la ingesta, rutas de GeoIP...).
+/// Directorio de datos por defecto: los datos de prueba de `nids.fakedata`,
+/// relativo a la raíz del repositorio.
+pub const DEFAULT_DATA_DIR: &str = "data/sample";
+
+/// Configuración del backend.
 ///
 /// `Debug` se implementa a mano para no imprimir nunca la contraseña que va
 /// dentro de `DATABASE_URL`.
@@ -14,6 +18,8 @@ pub const DEFAULT_BIND: &str = "127.0.0.1:8080";
 pub struct Config {
     pub database_url: String,
     pub bind: SocketAddr,
+    /// `NIDS_DATA_DIR`: directorio con los ficheros del contrato. Solo se lee.
+    pub data_dir: PathBuf,
 }
 
 impl std::fmt::Debug for Config {
@@ -21,6 +27,7 @@ impl std::fmt::Debug for Config {
         f.debug_struct("Config")
             .field("database_url", &"<oculta>")
             .field("bind", &self.bind)
+            .field("data_dir", &self.data_dir)
             .finish()
     }
 }
@@ -71,7 +78,14 @@ impl Config {
             .trim()
             .parse::<SocketAddr>()
             .map_err(|_| ConfigError::InvalidBind(bind_text.clone()))?;
-        Ok(Self { database_url, bind })
+        let data_dir = get("NIDS_DATA_DIR")
+            .filter(|v| !v.trim().is_empty())
+            .unwrap_or_else(|| DEFAULT_DATA_DIR.to_owned());
+        Ok(Self {
+            database_url,
+            bind,
+            data_dir: PathBuf::from(data_dir.trim()),
+        })
     }
 }
 
@@ -123,6 +137,12 @@ mod tests {
             ("NIDS_BIND", "localhost"),
         ]));
         assert_eq!(cfg, Err(ConfigError::InvalidBind("localhost".into())));
+    }
+
+    #[test]
+    fn data_dir_defaults_to_sample_data() {
+        let cfg = Config::from_lookup(lookup(&[("DATABASE_URL", "postgres://x")]));
+        assert_eq!(cfg.map(|c| c.data_dir), Ok(PathBuf::from("data/sample")));
     }
 
     #[test]

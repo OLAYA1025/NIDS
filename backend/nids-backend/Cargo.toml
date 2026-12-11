@@ -12,9 +12,11 @@ workspace = true
 anyhow = "1.0.105"
 axum = "0.8.9"
 dotenvy = "0.15.7"
+nids-adapter-files = { version = "0.1.0", path = "../crates/adapter-files" }
 nids-adapter-http = { version = "0.1.0", path = "../crates/adapter-http" }
 nids-adapter-postgres = { version = "0.1.0", path = "../crates/adapter-postgres" }
 nids-application = { version = "0.1.0", path = "../crates/application" }
-tokio = { version = "1.54.1", features = ["macros", "rt-multi-thread", "signal", "net"] }
+nids-domain = { version = "0.1.0", path = "../crates/domain" }
+tokio = { version = "1.54.1", features = ["macros", "rt-multi-thread", "signal", "net", "time"] }
 tracing = "0.1.44"
 tracing-subscriber = { version = "0.3.23", features = ["env-filter"] }
