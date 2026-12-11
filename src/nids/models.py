@@ -324,6 +324,9 @@ class FTTransformer(nn.Module):
     comparación sea de arquitectura y no de tamaño.
     """
 
+    # Lote de predicción (ver `_predict_logits`): la atención de un lote grande no cabe en memoria.
+    predict_batch = 2048
+
     def __init__(
         self,
         n_features: int,
@@ -428,10 +431,13 @@ def _predict_logits(model: nn.Module, Z: np.ndarray, device: str = "cpu") -> tor
     y el resultado queda en `device` (por defecto CPU: es lo que usa el detector
     en vivo)."""
     model.eval()
+    # Algunas redes (FT-Transformer) fijan un lote menor: su matriz de atención
+    # crece con el cuadrado de la secuencia y no cabe con 65536 ejemplos.
+    batch = getattr(model, "predict_batch", PREDICT_BATCH)
     outs = []
     with torch.no_grad():
-        for i in range(0, len(Z), PREDICT_BATCH):
-            outs.append(model(torch.from_numpy(Z[i : i + PREDICT_BATCH]).to(device)))
+        for i in range(0, len(Z), batch):
+            outs.append(model(torch.from_numpy(Z[i : i + batch]).to(device)))
     if not outs:
         return torch.empty(0, model.n_classes, device=device)
     return torch.cat(outs)

@@ -717,3 +717,18 @@ def test_cli_ft_transformer_only_when_requested(tmp_path):
     out2 = tmp_path / "a2"
     assert main([*common, "--out", str(out2), "--models", "ft_transformer"]) == 0
     assert (out2 / "report_ft_transformer.json").exists()
+
+
+def test_predict_batch_small_for_ft_transformer_default_for_others():
+    from nids.models import PREDICT_BATCH, _predict_logits
+
+    assert PREDICT_BATCH == 65536
+    assert FTTransformer.predict_batch == 2048
+    assert not hasattr(ResidualMLP, "predict_batch")
+    sizes = {}
+    for name, model in {"ft": _small_ft(6), "mlp": ResidualMLP(6, N_CLASSES, width=8, n_blocks=1)}.items():
+        sizes[name] = []
+        model.register_forward_hook(lambda m, i, o, k=name: sizes[k].append(len(i[0])))
+        _predict_logits(model, np.zeros((5000, 6), dtype=np.float32))
+    assert sizes["ft"] == [2048, 2048, 904]
+    assert sizes["mlp"] == [5000]
