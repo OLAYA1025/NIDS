@@ -386,3 +386,89 @@ def test_learning_curves_different_lengths_and_old_reports(tmp_path: Path) -> No
         assert results.plot_learning_curves(df, tmp_path / "c.png")
     assert (tmp_path / "c.png").stat().st_size > 0
     assert "parada temprana" in results.CURVES_FOOT
+
+
+# --- Ronda 3 ------------------------------------------------------------------------------
+
+
+def test_choose_second_margin_tied_ignore_test_columns() -> None:
+    summary = _rows(("cap", "rf", 0.8720, 0.0003), ("base", "rf", 0.8718, 0.0002), ("cap_lat", "rf", 0.80, 0.001))
+    ref = results.choose(summary)
+    for changed in (summary.assign(test_ssp_macro_f1_mean=np.nan),
+                    summary.assign(test_ssp_macro_f1_mean=1.0 - summary["test_ssp_macro_f1_mean"]),
+                    summary.assign(test_ssp_macro_f1_mean=[0.1, 0.9, 0.5]),
+                    summary.drop(columns=["test_ssp_macro_f1_mean"])):
+        c = results.choose(changed)
+        assert c.best["variant"] == ref.best["variant"] and c.second["variant"] == ref.second["variant"]
+        assert c.margin == ref.margin and c.noise == ref.noise and c.tied == ref.tied
+
+
+def test_unknown_std_is_not_zero() -> None:
+    summary = _rows(("cap_lat", "ft_transformer", 0.871, np.nan), ("cap_lat", "residual_mlp", 0.861, 0.004))
+    c = results.choose(summary)
+    assert c.unknown and not c.tied and c.noise == pytest.approx(0.004)
+    summary2 = _rows(("a", "rf", 0.9, np.nan), ("b", "rf", 0.8, np.nan))
+    assert results.choose(summary2).unknown
+
+
+def _deploy_runs(tmp_path: Path) -> Path:
+    for seed in range(3):
+        make_report(tmp_path / f"r{seed}", "residual_mlp", seed, 0.86 + 0.002 * seed, 0.86, name="report_r.json")
+        make_report(tmp_path / f"c{seed}", "cnn1d", seed, 0.78 + 0.002 * seed, 0.78, name="report_c.json")
+        make_report(tmp_path / f"f{seed}", "rf", seed, 0.87 + 0.002 * seed, 0.87, name="report_f.json")
+    make_report(tmp_path / "ft", "ft_transformer", 0, 0.90, 0.88, name="report_ft.json")  # 1 semilla, mejor en val
+    return tmp_path
+
+
+def test_deploy_models_excludes_ft_but_architecture_block_has_it(tmp_path: Path) -> None:
+    runs = _deploy_runs(tmp_path)
+    out = runs / "out"
+    assert results.main(["--runs", str(runs), "--out", str(out)]) == 0
+    md = (out / "resultados.md").read_text(encoding="utf-8")
+    deploy = md.split("### La mejor red desplegable")[1].split("### Comparación")[0]
+    assert "**residual_mlp (variante cap_lat)**" in deploy and "ft_transformer" not in deploy.split("Elegido")[1]
+    arch = md.split("### Comparación de arquitecturas (cap_lat)")[1].split("##")[0]
+    assert "**ft_transformer (variante cap_lat)**" in arch
+    assert "no es desplegable" in arch and "0,34 ms" in arch and "93" in arch and "T3-revision.md" in arch
+    assert "Comparación provisional, no se puede decidir" in arch
+    # Opción CLI: con ft en deploy-models sí compite.
+    out2 = runs / "out2"
+    assert results.main(["--runs", str(runs), "--out", str(out2), "--deploy-models", "residual_mlp,ft_transformer"]) == 0
+    md2 = (out2 / "resultados.md").read_text(encoding="utf-8")
+    assert "**ft_transformer (variante cap_lat)**" in md2.split("### La mejor red desplegable")[1].split("### Comparación")[0]
+
+
+def test_figures_state_seed_counts(tmp_path: Path) -> None:
+    runs = _deploy_runs(tmp_path)
+    df = results.load_reports(runs)
+    assert results._curve_title("ft_transformer", 1, "pérdida") == "ft_transformer (1 semilla): pérdida"
+    assert results._curve_title("cnn1d", 3, "x").startswith("cnn1d (3 semillas)")
+    out = runs / "out"
+    results.write_report(df, out)
+    for name in ("curvas_aprendizaje.png", "comparacion_modelos.png"):
+        assert (out / name).stat().st_size > 0
+
+
+def test_notes_for_unseeded_and_mixed_hyperparameters(tmp_path: Path) -> None:
+    make_report(tmp_path / "a", "rf", None, 0.8, 0.8, name="report_rf.json")
+    make_report(tmp_path / "b", "rf", None, 0.9, 0.9, name="report_rf.json")
+    notes = results.dedupe_reports(results.load_reports(tmp_path))[1]
+    assert any("2 informes sin semilla" in n and "se usa solo" in n for n in notes)
+    for seed, lr in ((0, 1e-3), (1, 1e-4)):
+        path = make_report(tmp_path / f"h{seed}", "cnn1d", seed, 0.8, 0.8, name="report_h.json")
+        rep = json.loads(path.read_text())
+        rep["lr"] = lr
+        path.write_text(json.dumps(rep))
+    notes = results.dedupe_reports(results.load_reports(tmp_path))[1]
+    assert any("`lr`" in n for n in notes)
+
+
+def test_ablation_header_names_real_metric(tmp_path: Path) -> None:
+    for seed in range(2):
+        make_report(tmp_path / f"r{seed}", "residual_mlp", seed, None, None, name="report_r.json")
+        make_report(tmp_path / f"a{seed}", "residual_mlp", seed, None, None, ablation="sin_dropout",
+                    name="report_a.json")
+    out = tmp_path / "out"
+    results.write_report(results.load_reports(tmp_path), out)
+    md = (out / "resultados.md").read_text(encoding="utf-8")
+    assert "Val macro-F1 (ablación)" in md and "Val macro-F1 ssp (ablación)" not in md

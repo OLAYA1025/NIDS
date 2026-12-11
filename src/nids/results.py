@@ -35,9 +35,9 @@ from nids.config import CLASSES
 TEXT, TEXT_MUTED, GRID = "#191919", "#666666", "#e6e6e6"
 MODEL_COLORS = {
     "rf": "#666666",
-    "residual_mlp": "#257de0",
-    "cnn1d": "#f47230",
-    "ft_transformer": "#00b894",
+    "residual_mlp": "#6a4c93",
+    "cnn1d": "#8d6e63",
+    "ft_transformer": "#2b6777",
 }
 # Colores de variantes y curvas: neutros, para no confundirlos con los colores de clase.
 VARIANT_COLORS = {"base": "#9aa0a6", "cap": "#5f6b7a", "cap_lat": "#1f2d3d"}
@@ -45,6 +45,13 @@ _EXTRA_COLORS = ["#8e6bbf", "#b08968", "#4d908e", "#777777"]
 CURVE_TRAIN, CURVE_VAL = "#455a64", "#7e57c2"
 # Variantes que cumplen los requisitos de despliegue (R7 del ledger).
 DEPLOY_VARIANTS = ["cap_lat"]
+# Redes desplegables (R8): el FT-Transformer es ~93 veces más lento en CPU y no cabe en el presupuesto de vivo.
+DEPLOY_MODELS = ["residual_mlp", "cnn1d"]
+COST_TEXT = (
+    "El FT-Transformer no es desplegable: en CPU tarda 0,34 ms por flujo frente a 0,004 ms de residual_mlp "
+    "(unas 93 veces más lento, medido en CPU, ver `T3-revision.md`), y el detector en vivo, que va en CPU y con cola "
+    "acotada, descartaría flujos durante un escaneo. Por eso solo se compara como arquitectura."
+)
 # Modelos que el detector en vivo puede cargar (son redes .pt).
 NETWORKS = ["residual_mlp", "cnn1d", "ft_transformer"]
 NO_ABLATION = "ninguna"
@@ -54,7 +61,7 @@ BASE_METRICS = [
 ]
 RECALL_COLS = [f"recall_{s}_{c}" for s in ("test", "val") for c in CLASSES]
 METRICS = BASE_METRICS + RECALL_COLS
-ID_COLS = ["model", "variant", "ablation", "seed", "path"]
+ID_COLS = ["model", "variant", "ablation", "seed", "path", "lr", "weight_decay"]
 
 
 # --- Carga --------------------------------------------------------------------------
@@ -85,6 +92,8 @@ def _row(rep: dict, path: Path) -> dict:
         "ablation": rep.get("ablation") or NO_ABLATION,
         "seed": _num(rep.get("seed")),
         "path": str(path),
+        "lr": _num(rep.get("lr")),
+        "weight_decay": _num(rep.get("weight_decay")),
         "val_macro_f1": _num(val_f1),
         "val_ssp_macro_f1": _num(val_ssp.get("macro_f1")),
         "test_macro_f1": _num(rep.get("macro_f1")),
@@ -155,12 +164,24 @@ def dedupe_reports(df: pd.DataFrame) -> tuple[pd.DataFrame, list[str]]:
                     f"({', '.join(_short(p) for p in gs['path'])}); se usa solo `{_short(gs['path'].iloc[-1])}`."
                 )
         if len(unseeded):
+            unseeded = unseeded.sort_values("path")
+            listed = ", ".join(f"`{_short(x)}`" for x in unseeded["path"])
             if len(seeded):
-                notes.append(f"{name}: se ignoran {len(unseeded)} informe(s) sin semilla porque hay informes con semilla.")
+                notes.append(f"{name}: hay {len(unseeded)} informe(s) sin semilla ({listed}); se ignoran porque "
+                             "hay informes con semilla.")
             else:
-                keep.append(unseeded.sort_values("path").index[-1])
-                notes.append(f"{name}: informe sin semilla; no cuenta como semilla y se muestra sin desviación.")
-    return df.loc[sorted(keep)], notes
+                keep.append(unseeded.index[-1])
+                extra = f"hay {len(unseeded)} informes sin semilla ({listed}); se usa solo `{_short(unseeded['path'].iloc[-1])}`" \
+                    if len(unseeded) > 1 else f"informe sin semilla (`{_short(unseeded['path'].iloc[-1])}`)"
+                notes.append(f"{name}: {extra}; no cuenta como semilla y se muestra sin desviación.")
+    kept = df.loc[sorted(keep)]
+    for key, g in kept.groupby(_KEYS, sort=True):
+        for col in ("lr", "weight_decay"):
+            if g[col].dropna().nunique() > 1:
+                notes.append(f"{key[2]} / {key[0]} / {key[1]}: los informes mezclan valores distintos de `{col}` "
+                             f"({', '.join(str(v) for v in sorted(g[col].dropna().unique()))}); "
+                             "no son comparables como semillas de un mismo experimento.")
+    return kept, notes
 
 
 def summary_table(df: pd.DataFrame) -> pd.DataFrame:
@@ -193,6 +214,7 @@ class Choice:
     margin: float  # media de la mejor menos media de la segunda (NaN si no hay segunda)
     noise: float  # la mayor de las dos desviaciones entre semillas
     tied: bool  # margen menor que el ruido entre semillas
+    unknown: bool = False  # alguna desviación es desconocida (NaN: 1 semilla o ninguna): no se puede decidir
 
 
 def choose(summary: pd.DataFrame, models: list[str] | None = None, variants: list[str] | None = None) -> Choice | None:
@@ -217,10 +239,16 @@ def choose(summary: pd.DataFrame, models: list[str] | None = None, variants: lis
         return Choice(summary.loc[ranked.index[0]], None, key, float("nan"), float("nan"), False)
     second = ranked.iloc[1]
     std_col = key[: -len("_mean")] + "_std"
-    stds = [float(r[std_col]) for r in (best, second) if std_col in ranked and pd.notna(r[std_col])]
-    noise = max(stds) if stds else 0.0
     margin = float(best[key] - second[key])
-    return Choice(summary.loc[ranked.index[0]], summary.loc[ranked.index[1]], key, margin, noise, margin < noise)
+    if std_col not in ranked:
+        noise, unknown = 0.0, False  # sin columnas de desviación: no hay información de ruido
+    else:
+        stds = [float(r[std_col]) for r in (best, second)]
+        unknown = any(np.isnan(x) for x in stds)  # NaN = desconocida, no 0
+        known = [x for x in stds if not np.isnan(x)]
+        noise = max(known) if known else float("nan")
+    tied = (not unknown) and margin < noise
+    return Choice(summary.loc[ranked.index[0]], summary.loc[ranked.index[1]], key, margin, noise, tied, unknown)
 
 
 def select_by_validation(
@@ -252,7 +280,7 @@ def ablation_table(df: pd.DataFrame) -> pd.DataFrame:
     referencia y la de la ablación; si no, "sin diferencia clara".
     """
     cols = ["model", "variant", "ablation", "n_comunes", "val_abl", "val_abl_std", "val_ref", "val_ref_std",
-            "delta_val", "delta_test", "veredicto"]
+            "delta_val", "delta_test", "veredicto", "val_col", "test_col"]
     if df.empty:
         return pd.DataFrame(columns=cols)
     df, _ = dedupe_reports(df)
@@ -267,7 +295,7 @@ def ablation_table(df: pd.DataFrame) -> pd.DataFrame:
         use_t = len(common) and a["test_ssp_macro_f1"].notna().all() and ref["test_ssp_macro_f1"].notna().all()
         tcol = "test_ssp_macro_f1" if use_t else "test_macro_f1"
         n = len(common)
-        row = {"model": model, "variant": variant, "ablation": abl, "n_comunes": n}
+        row = {"model": model, "variant": variant, "ablation": abl, "n_comunes": n, "val_col": vcol, "test_col": tcol}
         if n:
             va, vr = a[vcol].astype(float), ref[vcol].astype(float)
             row.update(val_abl=va.mean(), val_abl_std=va.std(), val_ref=vr.mean(), val_ref_std=vr.std(),
@@ -322,8 +350,7 @@ def _seeds_text(summary: pd.DataFrame) -> str:
     lo, hi = int(summary["n_seeds"].min()), int(summary["n_seeds"].max())
     if hi == 0:
         return "sin semillas (informes sin campo seed)"
-    n = f"{lo}" if lo == hi else f"{lo} a {hi}"
-    return f"{n} semilla" + ("" if hi == 1 else "s") + " por punto"
+    return f"{lo}" if lo == hi else f"{lo} a {hi}"
 
 
 # --- Figuras ---------------------------------------------------------------------------
@@ -374,8 +401,18 @@ def common_mean(histories: list[list[dict]], key: str) -> tuple[np.ndarray, np.n
 
 CURVES_FOOT = (
     "Línea fina: cada semilla. Línea gruesa: media, solo hasta la época de la semilla más corta. "
-    "Cada semilla para en una época distinta por la parada temprana. Punto: época elegida de cada semilla."
+    "Cada semilla para en una época distinta por la parada temprana. Punto: época elegida de cada semilla "
+    "(hueco si la red tiene una sola semilla)."
 )
+
+
+def _seeds_word(n: int) -> str:
+    return "sin semilla" if n == 0 else f"{n} semilla" + ("" if n == 1 else "s")
+
+
+def _curve_title(model: str, n: int, what: str) -> str:
+    """Título de cada columna de las curvas, con el número de semillas de esa red."""
+    return f"{model} ({_seeds_word(n)}): {what}"
 
 
 def plot_learning_curves(df: pd.DataFrame, path: str | Path) -> bool:
@@ -386,7 +423,8 @@ def plot_learning_curves(df: pd.DataFrame, path: str | Path) -> bool:
     media (línea gruesa) solo llega hasta la historia más corta, porque cada
     semilla se detiene en una época distinta (parada temprana). El punto marca
     la época elegida de cada semilla (`best_epoch`, decidida con validación).
-    Devuelve False si no hay datos.
+    El título de cada columna dice cuántas semillas tiene; con una sola no se
+    habla de "media" y el punto es hueco. Devuelve False si no hay datos.
     """
     base = df[(df["ablation"] == NO_ABLATION) & (df["history"].map(len) > 0)]
     if base.empty:
@@ -400,6 +438,7 @@ def plot_learning_curves(df: pd.DataFrame, path: str | Path) -> bool:
     for j, model in enumerate(models):
         sub = base[base["model"] == model]
         hist = list(sub["history"])
+        n = len(hist)
         bests = sub["best_epoch"].to_numpy(float)
         panels = [
             (axes[0, j], [("train_loss", "Entrenamiento", CURVE_TRAIN, False), ("val_loss", "Validación", CURVE_VAL, True)],
@@ -412,20 +451,25 @@ def plot_learning_curves(df: pd.DataFrame, path: str | Path) -> bool:
                 m = common_mean(hist, key)
                 if m is None:
                     continue  # informes antiguos sin esta serie: no se dibuja ni sale en la leyenda
-                for h, b in zip(hist, bests):
-                    ys = np.array([_num(r.get(key)) for r in h])
-                    ax.plot(np.arange(1, len(ys) + 1), ys, color=color, lw=1, alpha=0.35)
-                    if mark and not np.isnan(b) and 1 <= b <= len(ys) and not np.isnan(ys[int(b) - 1]):
-                        ax.plot([b], [ys[int(b) - 1]], "o", color=color, ms=6, mec="white", mew=0.8,
-                                label=None if marked else "Época elegida (cada semilla)")
-                        marked = True
-                ax.plot(m[0], m[1], color=color, lw=2.4, label=f"{label} (media)")
+                if n > 1:
+                    for h in hist:
+                        ys = np.array([_num(r.get(key)) for r in h])
+                        ax.plot(np.arange(1, len(ys) + 1), ys, color=color, lw=1, alpha=0.35)
+                ax.plot(m[0], m[1], color=color, lw=2.4, label=f"{label} (media)" if n > 1 else label)
+                if mark:
+                    for h, b in zip(hist, bests):
+                        ys = np.array([_num(r.get(key)) for r in h])
+                        if not np.isnan(b) and 1 <= b <= len(ys) and not np.isnan(ys[int(b) - 1]):
+                            ax.plot([b], [ys[int(b) - 1]], "o", color=color, ms=7, mew=1.5,
+                                    mfc="white" if n == 1 else color, mec=color if n == 1 else "white",
+                                    label=None if marked else "Época elegida" + (" (cada semilla)" if n > 1 else ""))
+                            marked = True
             ax.set_xlabel("Época")
             ax.set_ylabel(ylabel)
             if ax.get_legend_handles_labels()[0]:
                 ax.legend(frameon=False, fontsize=8)
-        axes[0, j].set_title(f"{model}: pérdida por época", color=TEXT, fontsize=11)
-        axes[1, j].set_title(f"{model}: macro-F1 de validación por época", color=TEXT, fontsize=11)
+        axes[0, j].set_title(_curve_title(model, n, "pérdida por época"), color=TEXT, fontsize=11)
+        axes[1, j].set_title(_curve_title(model, n, "macro-F1 de validación por época"), color=TEXT, fontsize=11)
     fig.suptitle(f"Curvas de aprendizaje de cada red (variante {variant}, sin ablación)", color=TEXT, fontsize=13,
                  x=0.01, ha="left")
     fig.text(0.5, 0.005, CURVES_FOOT, ha="center", fontsize=8.5, color=TEXT_MUTED, wrap=True)
@@ -445,28 +489,39 @@ def _pick(summary: pd.DataFrame, split: str) -> tuple[str, str]:
 
 def _dotplot(summary: pd.DataFrame, xcol: str, seriescol: str, path: str | Path, title: str, xlabel: str,
              styles: dict) -> bool:
-    """Dos paneles con el mismo eje Y (validación y test): punto = media, barra = ± desviación."""
+    """Dos paneles con el mismo eje Y (validación y test).
+
+    Punto relleno con barra = media ± desviación (2 o más semillas). Punto hueco
+    sin barra = una sola semilla (o ninguna): su variación no se puede medir, y
+    no debe leerse como "muy estable". Cada punto lleva su `n=` de semillas.
+    Los puntos de un mismo valor de X se centran entre las series que lo tienen.
+    """
     if summary.empty:
         return False
     plt = _pyplot()
     xs = sorted(summary[xcol].unique(), key=lambda v: (v != NO_ABLATION, str(v)))
     series = sorted(summary[seriescol].unique())
-    fig, axes = plt.subplots(1, 2, figsize=(6.5 * 2, 4.8), squeeze=False, sharey=True)
+    fig, axes = plt.subplots(1, 2, figsize=(6.5 * 2, 5.0), squeeze=False, sharey=True)
     width = 0.7 / max(1, len(series))
     for ax, (split, name) in zip(axes[0], (("val", "Validación"), ("test", "Test"))):
         col, metric_name = _pick(summary, split)
-        for k, s in enumerate(series):
-            sub = summary[summary[seriescol] == s]
-            pos, mean, std = [], [], []
-            for i, xv in enumerate(xs):
-                r = sub[sub[xcol] == xv]
-                if len(r):
-                    pos.append(i + (k - (len(series) - 1) / 2) * width)
-                    mean.append(r[f"{col}_mean"].iloc[0])
-                    std.append(r[f"{col}_std"].iloc[0])
-            std = np.nan_to_num(np.array(std, dtype=float))
+        for s in series:
             color, marker = styles[s]
-            ax.errorbar(pos, mean, yerr=std, fmt=marker, color=color, capsize=3, lw=1.6, label=str(s))
+            ax.plot([], [], marker, color=color, label=str(s))  # entrada de leyenda
+        for i, xv in enumerate(xs):
+            here = [s for s in series if len(summary[(summary[seriescol] == s) & (summary[xcol] == xv)])]
+            for k, s in enumerate(here):
+                r = summary[(summary[seriescol] == s) & (summary[xcol] == xv)].iloc[0]
+                pos = i + (k - (len(here) - 1) / 2) * width
+                color, marker = styles[s]
+                n = int(r["n_seeds"])
+                mean = r[f"{col}_mean"]
+                if n >= 2 and pd.notna(r[f"{col}_std"]):
+                    ax.errorbar([pos], [mean], yerr=[r[f"{col}_std"]], fmt=marker, color=color, capsize=3, lw=1.6)
+                else:
+                    ax.plot([pos], [mean], marker, color=color, mfc="white", mew=1.6)
+                ax.annotate(f"n={n}", (pos, mean), textcoords="offset points", xytext=(0, 9), ha="center",
+                            fontsize=7, color=TEXT_MUTED)
         ax.set_xticks(range(len(xs)))
         ax.set_xticklabels(xs, rotation=20, ha="right")
         ax.set_xlabel(xlabel)
@@ -474,9 +529,10 @@ def _dotplot(summary: pd.DataFrame, xcol: str, seriescol: str, path: str | Path,
         ax.set_title(f"{name}: {metric_name}", color=TEXT, fontsize=11)
         ax.legend(frameon=False, fontsize=8)
     fig.suptitle(title, color=TEXT, fontsize=13, x=0.01, ha="left")
-    fig.text(0.5, 0.005, f"Punto: media. Barra: ± desviación entre semillas ({_seeds_text(summary)}). "
-             "Los dos paneles comparten el eje vertical.", ha="center", fontsize=9, color=TEXT_MUTED)
-    fig.tight_layout(rect=(0, 0.03, 1, 0.95))
+    fig.text(0.5, 0.005, "Punto relleno con barra: media ± desviación entre semillas (n = semillas, mínimo 2). "
+             "Punto hueco: una sola semilla, su variación no se puede medir. Mismo eje vertical en los dos paneles.",
+             ha="center", fontsize=8.5, color=TEXT_MUTED, wrap=True)
+    fig.tight_layout(rect=(0, 0.04, 1, 0.95))
     fig.savefig(path, dpi=130, bbox_inches="tight")
     plt.close(fig)
     return True
@@ -511,7 +567,7 @@ def plot_ablation(summary: pd.DataFrame, path: str | Path) -> bool:
 # --- Informe ----------------------------------------------------------------------------
 
 VARIANT_TEXT = [
-    ("base", "sin cambios: se entrena con los datos tal como vienen."),
+    ("base", "se entrena con los datos tal como vienen."),
     ("cap", "tope del tamaño de paquete a 1514 bytes, el máximo de una trama Ethernet. En el dataset CIC hay "
             "\"superpaquetes\" (paquetes mayores que eso, por la forma de capturar) que en vivo no existen."),
     ("cap_lat", "el tope anterior más un retraso de red simulado de 0,1 a 300 ms durante el entrenamiento, para que "
@@ -556,6 +612,7 @@ def _label(row: pd.Series) -> str:
 
 
 def _choice_block(title: str, ch: Choice | None, note: str) -> str:
+    """Bloque de una elección: elegido, segundo con margen y empate, y su test aparte."""
     if ch is None:
         return f"### {title}\n\n{note}\n\nNo hay candidatas.\n"
     row = ch.best
@@ -575,12 +632,18 @@ def _choice_block(title: str, ch: Choice | None, note: str) -> str:
                 f"es menor que la mayor desviación entre semillas ({_fmt(ch.noise, digits=5)}). "
                 "No hay un ganador claro; se toma el primero solo por orden de validación."
             )
+        elif ch.unknown:
+            std_col = ch.key[:-5] + "_std"
+            parts = []
+            for r in (row, sec):
+                sd = r.get(std_col)
+                parts.append(f"{r['model']}: " + ("no se puede medir (" + _seeds_word(int(r["n_seeds"])) + ")"
+                                                  if pd.isna(sd) else _fmt(sd, digits=4)))
+            lines.append(f"- Segundo: {sec_text}. Ventaja: {_fmt(ch.margin, digits=4)}. Desviación entre semillas, "
+                         f"{'; '.join(parts)}. **Comparación provisional, no se puede decidir**: hacen falta más semillas.")
         else:
             lines.append(f"- Segundo: {sec_text}. Ventaja del elegido: {_fmt(ch.margin, digits=4)} "
-                         f"(mayor que la desviación entre semillas, {_fmt(ch.noise, digits=4)}).")
-    if ch.second is not None and min(n, int(ch.second["n_seeds"])) < 2:
-        lines.append("- Comparación provisional: alguno de los dos tiene una sola semilla, así que no se puede medir "
-                     "su variación entre semillas; hacen falta más semillas para decidir.")
+                         f"(mayor que la mayor desviación de los dos, {_fmt(ch.noise, digits=4)}).")
     lines.append(
         f"- Su test, **estimación final, usada una sola vez**: macro-F1 {_cell(row, 'test_macro_f1')}; "
         f"macro-F1 sin superpaquetes {_cell(row, 'test_ssp_macro_f1')}."
@@ -599,7 +662,10 @@ def _ablation_block(df: pd.DataFrame, have_fig: bool) -> str:
          _fmt(r["val_ref"], r["val_ref_std"]), _delta(r["delta_val"]), _delta(r["delta_test"]), r["veredicto"]]
         for _, r in tab.iterrows()
     ]
-    head = ["Modelo", "Variante", "Ablación", "Semillas comunes", "Val macro-F1 ssp (ablación)", "Val (ninguna)",
+    cols = set(tab["val_col"])
+    vname = ("Val macro-F1 ssp" if cols == {"val_ssp_macro_f1"} else
+             "Val macro-F1" if cols == {"val_macro_f1"} else "Val macro-F1 (ssp si hay)")
+    head = ["Modelo", "Variante", "Ablación", "Semillas comunes", f"{vname} (ablación)", "Val (ninguna)",
             "Dif. val", "Dif. test", "Conclusión (con validación)"]
     text = (
         "## Ablación\n\nUna ablación quita un componente de la red para ver cuánto aportaba:\n\n" + explained + "\n\n"
@@ -623,15 +689,18 @@ def _recall_block(row: pd.Series | None, title: str) -> str:
 
 
 def build_markdown(df: pd.DataFrame, summary: pd.DataFrame, figs: dict[str, bool],
-                   deploy_variants: list[str] | None = None) -> str:
+                   deploy_variants: list[str] | None = None, deploy_models: list[str] | None = None) -> str:
     deploy = DEPLOY_VARIANTS if deploy_variants is None else deploy_variants
+    models = DEPLOY_MODELS if deploy_models is None else deploy_models
     best = choose(summary)
-    best_net = choose(summary, models=NETWORKS, variants=deploy)
+    best_net = choose(summary, models=models, variants=deploy)
+    arch = choose(summary, models=NETWORKS, variants=deploy)
     _, notes = dedupe_reports(df) if len(df) else (df, [])
     dep = ", ".join(f"`{v}`" for v in deploy)
+    dep_models = ", ".join(f"`{m}`" for m in models)
     parts = [
         "# Resultados del detector NIDS\n",
-        f"Corridas leídas: {len(df)}. Semillas: {_seeds_text(summary)}.\n",
+        f"Corridas leídas: {len(df)}. Semillas por punto: {_seeds_text(summary)}.\n",
         _intro(),
         "## Resultados por modelo (media ± desviación entre semillas)\n\n" + _main_table(summary) + "\n",
         "## Elección por validación\n",
@@ -640,12 +709,16 @@ def build_markdown(df: pd.DataFrame, summary: pd.DataFrame, figs: dict[str, bool
                       "Se elige con la media de validación; no se mira ninguna cifra de test."),
         _choice_block(
             "La mejor red desplegable", best_net,
-            "El detector en vivo (`nids.live`) solo carga redes (`.pt`), no el RF, y debe cumplir dos requisitos "
+            "El detector en vivo (`nids.live`) solo carga redes (`.pt`), no el RF, y debe cumplir tres requisitos "
             "que se fijan antes de mirar el test: (1) tope de paquete, porque en vivo no hay superpaquetes; "
-            "(2) robustez al retraso, porque la víctima puede tardar de 100 a 240 ms en responder. La validación de "
-            "CIC no tiene retraso, así que no puede comprobar el segundo requisito: por eso entre las variantes "
-            f"solo compiten las desplegables ({dep}, opción `--deploy-variants`), y entre `residual_mlp`, `cnn1d` "
-            "y `ft_transformer`, también solo con validación."),
+            "(2) robustez al retraso, porque la víctima puede tardar de 100 a 240 ms en responder (la validación de "
+            "CIC no tiene retraso, así que no puede comprobarlo); (3) coste de inferencia en CPU dentro del "
+            f"presupuesto de vivo. Por eso solo compiten las variantes {dep} (opción `--deploy-variants`) y las "
+            f"redes {dep_models} (opción `--deploy-models`). Entre ellas se elige también solo con validación."),
+        _choice_block(
+            "Comparación de arquitecturas (" + ", ".join(deploy) + ")", arch,
+            "Todas las redes, incluido `ft_transformer`, elegidas también solo por validación y con sus empates. "
+            "Sirve para comparar arquitecturas, no para decidir qué se despliega. " + COST_TEXT),
         _ablation_block(df, figs.get("ablacion.png", False)),
         "## Recall por clase de los modelos elegidos\n",
         _recall_block(best.best if best else None, "Mejor en general"),
@@ -667,18 +740,20 @@ def build_markdown(df: pd.DataFrame, summary: pd.DataFrame, figs: dict[str, bool
     return "\n".join(p if p.endswith("\n") else p + "\n" for p in parts)
 
 
-def write_report(df: pd.DataFrame, out: str | Path, deploy_variants: list[str] | None = None) -> dict[str, Path]:
+def write_report(df: pd.DataFrame, out: str | Path, deploy_variants: list[str] | None = None,
+                 deploy_models: list[str] | None = None) -> dict[str, Path]:
     """Escribe `resultados.md`, `resumen.csv` y las figuras en `out`. Devuelve lo escrito."""
     out = Path(out)
     out.mkdir(parents=True, exist_ok=True)
     summary = summary_table(df)
+    clean = dedupe_reports(df)[0] if len(df) else df  # las curvas usan los mismos informes que las tablas
     figs = {
-        "curvas_aprendizaje.png": plot_learning_curves(df, out / "curvas_aprendizaje.png"),
+        "curvas_aprendizaje.png": plot_learning_curves(clean, out / "curvas_aprendizaje.png"),
         "comparacion_modelos.png": plot_model_comparison(summary, out / "comparacion_modelos.png"),
         "ablacion.png": plot_ablation(summary, out / "ablacion.png"),
     }
     summary.to_csv(out / "resumen.csv", index=False)
-    (out / "resultados.md").write_text(build_markdown(df, summary, figs, deploy_variants), encoding="utf-8")
+    (out / "resultados.md").write_text(build_markdown(df, summary, figs, deploy_variants, deploy_models), encoding="utf-8")
     written = {"resultados.md": out / "resultados.md", "resumen.csv": out / "resumen.csv"}
     written.update({n: out / n for n, ok in figs.items() if ok})
     return written
@@ -690,6 +765,8 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--out", required=True, help="carpeta de salida")
     ap.add_argument("--deploy-variants", default=",".join(DEPLOY_VARIANTS),
                     help="variantes que cumplen los requisitos de despliegue (R7), separadas por comas")
+    ap.add_argument("--deploy-models", default=",".join(DEPLOY_MODELS),
+                    help="redes desplegables en vivo (R8: coste de inferencia), separadas por comas")
     args = ap.parse_args(argv)
     df = load_reports(args.runs)
     if df.empty:
@@ -698,7 +775,8 @@ def main(argv: list[str] | None = None) -> int:
     deploy = [v.strip() for v in args.deploy_variants.split(",") if v.strip()]
     for note in dedupe_reports(df)[1]:
         print(f"AVISO: {note}", file=sys.stderr)
-    for name, path in write_report(df, args.out, deploy).items():
+    deploy_models = [m.strip() for m in args.deploy_models.split(",") if m.strip()]
+    for name, path in write_report(df, args.out, deploy, deploy_models).items():
         print(f"{name}: {path}")
     return 0
 
