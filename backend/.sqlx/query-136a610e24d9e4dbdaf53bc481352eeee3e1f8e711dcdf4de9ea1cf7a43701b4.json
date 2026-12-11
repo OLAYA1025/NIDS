@@ -1,0 +1,52 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT position, file_id, head FROM ingest_offset WHERE file = $1",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "position",
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "ingest_offset",
+            "name": "position"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "file_id",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "ingest_offset",
+            "name": "file_id"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "head",
+        "type_info": "Bytea",
+        "origin": {
+          "Table": {
+            "table": "ingest_offset",
+            "name": "head"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Text"
+      ]
+    },
+    "nullable": [
+      false,
+      true,
+      true
+    ]
+  },
+  "hash": "136a610e24d9e4dbdaf53bc481352eeee3e1f8e711dcdf4de9ea1cf7a43701b4"
+}
