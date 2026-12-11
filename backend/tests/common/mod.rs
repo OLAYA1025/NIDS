@@ -5,6 +5,7 @@ use axum::Router;
 use axum::body::{Body, to_bytes};
 use axum::http::{HeaderMap, Request, StatusCode, header};
 use nids_backend::api;
+use nids_backend::events::AlertEvents;
 use serde_json::Value;
 use sqlx::PgPool;
 use tower::ServiceExt;
@@ -50,12 +51,21 @@ pub async fn send(
 
 /// Pide `path` sin sesión.
 pub async fn get_anonymous(pool: &PgPool, path: &str) -> (StatusCode, Value) {
-    let reply = send(&api::router(pool.clone()), "GET", path, None, None).await;
+    let reply = send(
+        &api::router(pool.clone(), AlertEvents::default()),
+        "GET",
+        path,
+        None,
+        None,
+    )
+    .await;
     (reply.status, reply.body)
 }
 
-/// Pide `path` con una sesión puesta a mano en la base, sin pasar por el login.
-pub async fn get(pool: &PgPool, path: &str) -> (StatusCode, Value) {
+pub const COOKIE: &str = "nids_session=prueba";
+
+/// Abre a mano la sesión de `COOKIE`, sin pasar por el login.
+pub async fn sign_in(pool: &PgPool) {
     sqlx::raw_sql(
         "INSERT INTO app_user (username, password_hash) VALUES ('ana', '-')
          ON CONFLICT DO NOTHING;
@@ -65,7 +75,19 @@ pub async fn get(pool: &PgPool, path: &str) -> (StatusCode, Value) {
     .execute(pool)
     .await
     .unwrap();
-    let cookie = Some("nids_session=prueba");
-    let reply = send(&api::router(pool.clone()), "GET", path, cookie, None).await;
+}
+
+/// Pide `path` con sesión.
+pub async fn get(pool: &PgPool, path: &str) -> (StatusCode, Value) {
+    sign_in(pool).await;
+    let cookie = Some(COOKIE);
+    let reply = send(
+        &api::router(pool.clone(), AlertEvents::default()),
+        "GET",
+        path,
+        cookie,
+        None,
+    )
+    .await;
     (reply.status, reply.body)
 }

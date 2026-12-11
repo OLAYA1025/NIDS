@@ -5,6 +5,7 @@ use axum::http::{StatusCode, header};
 use common::{Reply, send};
 use nids_backend::api;
 use nids_backend::auth::{self, AccountError};
+use nids_backend::events::AlertEvents;
 use serde_json::json;
 use sqlx::PgPool;
 
@@ -14,7 +15,7 @@ async fn app_with_account(pool: &PgPool) -> Router {
     auth::create_user(pool, "ana", PASSWORD, false)
         .await
         .unwrap();
-    api::router(pool.clone())
+    api::router(pool.clone(), AlertEvents::default())
 }
 
 async fn login(app: &Router, username: &str, password: &str) -> Reply {
@@ -44,6 +45,10 @@ async fn everything_but_login_health_and_docs_needs_a_session(pool: PgPool) {
         ("GET", format!("/alerts/{id}/flows")),
         // Ni siquiera dice si los parámetros están bien.
         ("GET", "/alerts?page=0".into()),
+        ("GET", format!("/alerts/{id}/events")),
+        ("PATCH", format!("/alerts/{id}")),
+        ("POST", format!("/alerts/{id}/notes")),
+        ("GET", "/stream".into()),
         ("GET", "/auth/me".into()),
         ("POST", "/auth/logout".into()),
     ] {
@@ -110,7 +115,7 @@ async fn wrong_credentials_all_look_the_same(pool: PgPool) {
 
 #[sqlx::test]
 async fn nobody_gets_in_before_the_account_exists(pool: PgPool) {
-    let reply = login(&api::router(pool), "", "").await;
+    let reply = login(&api::router(pool, AlertEvents::default()), "", "").await;
     assert_eq!(reply.status, StatusCode::UNAUTHORIZED);
 }
 

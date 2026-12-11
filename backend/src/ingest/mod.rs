@@ -19,7 +19,9 @@ use serde::de::DeserializeOwned;
 use serde_json::Value;
 use sqlx::{PgConnection, PgPool};
 use tokio::time::MissedTickBehavior;
+use uuid::Uuid;
 
+use crate::events::{AlertChange, AlertEvents};
 pub use alerts::{Alerts, FlowAlerts};
 use reader::{Batch, Cursor};
 
@@ -35,17 +37,25 @@ pub trait ContractFile: Send + Sync + 'static {
     /// La hora del dato.
     fn ts(line: &Self::Line) -> DateTime<Utc>;
 
-    /// Guarda las líneas. Repetir una ya guardada no hace nada.
+    /// Guarda las líneas. Repetir una ya guardada no hace nada. Devuelve las alertas
+    /// que no estaban, para anunciarlas; los demás ficheros no traen ninguna.
     fn insert(
         connection: &mut PgConnection,
         lines: &[Self::Line],
-    ) -> impl Future<Output = sqlx::Result<()>> + Send;
+    ) -> impl Future<Output = sqlx::Result<Vec<Uuid>>> + Send;
 }
 
 /// Arranca una tarea por fichero. Duran lo que dure el programa.
-pub fn spawn_all(pool: &PgPool, data_dir: &Path) {
-    tokio::spawn(Ingestor::<Alerts>::new(pool.clone(), data_dir).run());
-    tokio::spawn(Ingestor::<FlowAlerts>::new(pool.clone(), data_dir).run());
+pub fn spawn_all(pool: &PgPool, data_dir: &Path, events: &AlertEvents) {
+    tokio::spawn(Ingestor::<Alerts>::new(pool.clone(), data_dir).run(events.clone()));
+    tokio::spawn(Ingestor::<FlowAlerts>::new(pool.clone(), data_dir).run(events.clone()));
+}
+
+#[derive(Default)]
+pub struct Ingested {
+    /// Líneas válidas, también las que ya estaban guardadas.
+    pub lines: usize,
+    pub new_alerts: Vec<Uuid>,
 }
 
 pub struct Ingestor<F> {
@@ -72,17 +82,24 @@ impl<F: ContractFile> Ingestor<F> {
     }
 
     /// Lee lo nuevo cada segundo, sin terminar nunca: un fallo se reintenta.
-    async fn run(self) {
+    async fn run(self, events: AlertEvents) {
         let mut ticks = tokio::time::interval(POLL_INTERVAL);
         ticks.set_missed_tick_behavior(MissedTickBehavior::Delay);
         let mut last_error = None;
+        // Lo que hubiera en el fichero al arrancar es historia: no se anuncia.
+        let mut caught_up = false;
         loop {
             ticks.tick().await;
             match self.ingest_new().await {
-                Ok(0) => last_error = None,
-                Ok(lines) => {
+                Ok(Ingested { lines, new_alerts }) => {
                     last_error = None;
-                    tracing::info!(file = F::NAME, lines, "líneas leídas");
+                    if lines > 0 {
+                        tracing::info!(file = F::NAME, lines, "líneas leídas");
+                    }
+                    if caught_up && !new_alerts.is_empty() {
+                        tokio::spawn(announce(self.pool.clone(), events.clone(), new_alerts));
+                    }
+                    caught_up = true;
                 }
                 // El mismo fallo se repetiría cada segundo: se avisa una vez.
                 Err(error) => {
@@ -96,17 +113,18 @@ impl<F: ContractFile> Ingestor<F> {
         }
     }
 
-    /// Guarda todas las líneas nuevas y devuelve cuántas eran válidas.
-    pub async fn ingest_new(&self) -> Result<usize, IngestError> {
-        let mut total = 0;
-        while let Some(valid) = self.ingest_batch().await? {
-            total += valid;
+    /// Guarda todas las líneas nuevas.
+    pub async fn ingest_new(&self) -> Result<Ingested, IngestError> {
+        let mut total = Ingested::default();
+        while let Some(batch) = self.ingest_batch().await? {
+            total.lines += batch.lines;
+            total.new_alerts.extend(batch.new_alerts);
         }
         Ok(total)
     }
 
     /// `None` si no había nada nuevo.
-    async fn ingest_batch(&self) -> Result<Option<usize>, IngestError> {
+    async fn ingest_batch(&self) -> Result<Option<Ingested>, IngestError> {
         let cursor = self.load_cursor().await?;
         let path = self.path.clone();
         let validator = self.validator.clone();
@@ -129,13 +147,18 @@ impl<F: ContractFile> Ingestor<F> {
         }
 
         let mut transaction = self.pool.begin().await?;
-        if !lines.is_empty() {
-            F::insert(&mut transaction, &lines).await?;
-        }
+        let new_alerts = if lines.is_empty() {
+            Vec::new()
+        } else {
+            F::insert(&mut transaction, &lines).await?
+        };
         let newest = lines.iter().map(F::ts).max();
         save_cursor(&mut transaction, F::NAME, &batch, newest).await?;
         transaction.commit().await?;
-        Ok(Some(lines.len()))
+        Ok(Some(Ingested {
+            lines: lines.len(),
+            new_alerts,
+        }))
     }
 
     async fn load_cursor(&self) -> sqlx::Result<Cursor> {
@@ -150,6 +173,32 @@ impl<F: ContractFile> Ingestor<F> {
             file_id: row.file_id,
             head: row.head.unwrap_or_default(),
         }))
+    }
+}
+
+/// Anuncia las alertas en cuanto están sus flujos, que se leen de otro fichero y
+/// dicen quién ataca. Si tardan demasiado, se anuncian igual.
+async fn announce(pool: PgPool, events: AlertEvents, alerts: Vec<Uuid>) {
+    const STEP: Duration = Duration::from_millis(250);
+    const MAX_STEPS: u32 = 12;
+    for _ in 0..MAX_STEPS {
+        let complete = sqlx::query_scalar!(
+            r#"SELECT NOT EXISTS (
+                   SELECT 1 FROM alert a CROSS JOIN LATERAL unnest(a.flow_ids) AS listed(flow_id)
+                   LEFT JOIN flow_alert f USING (flow_id)
+                   WHERE a.alert_id = ANY($1) AND f.flow_id IS NULL
+               ) AS "complete!""#,
+            &alerts
+        )
+        .fetch_one(&pool)
+        .await;
+        if !matches!(complete, Ok(false)) {
+            break;
+        }
+        tokio::time::sleep(STEP).await;
+    }
+    for id in alerts {
+        events.send(AlertChange::Created(id));
     }
 }
 

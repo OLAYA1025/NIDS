@@ -1,0 +1,92 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "INSERT INTO alert_event (alert_id, username, from_status, to_status, note)\n           VALUES ($1, $2, $3, $4, $5)\n           RETURNING event_id, ts, username, from_status AS \"from_status: AlertStatus\",\n                     to_status AS \"to_status: AlertStatus\", note",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "event_id",
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "alert_event",
+            "name": "event_id"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "ts",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "alert_event",
+            "name": "ts"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "username",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "alert_event",
+            "name": "username"
+          }
+        }
+      },
+      {
+        "ordinal": 3,
+        "name": "from_status: AlertStatus",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "alert_event",
+            "name": "from_status"
+          }
+        }
+      },
+      {
+        "ordinal": 4,
+        "name": "to_status: AlertStatus",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "alert_event",
+            "name": "to_status"
+          }
+        }
+      },
+      {
+        "ordinal": 5,
+        "name": "note",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "alert_event",
+            "name": "note"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Text",
+        "Text",
+        "Text",
+        "Text"
+      ]
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      true,
+      true,
+      true
+    ]
+  },
+  "hash": "ab70b03298e90a1c2253a1cfeca5cc9f42a7c2318f32cd3874acab58846fc682"
+}

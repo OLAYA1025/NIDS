@@ -43,6 +43,16 @@ pub struct CurrentUser {
     username: String,
 }
 
+impl Session {
+    pub fn username(&self) -> &str {
+        &self.username
+    }
+
+    pub fn token(&self) -> &str {
+        &self.token
+    }
+}
+
 /// Entrar
 ///
 /// La sesión va en una cookie que el navegador guarda y envía solo.

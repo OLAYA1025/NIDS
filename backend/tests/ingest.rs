@@ -50,8 +50,8 @@ async fn ingests_the_contract_examples(pool: PgPool) {
     let alerts = Ingestor::<Alerts>::new(pool.clone(), &examples());
     let flows = Ingestor::<FlowAlerts>::new(pool.clone(), &examples());
 
-    assert_eq!(alerts.ingest_new().await.unwrap(), 4);
-    assert_eq!(flows.ingest_new().await.unwrap(), 84);
+    assert_eq!(alerts.ingest_new().await.unwrap().lines, 4);
+    assert_eq!(flows.ingest_new().await.unwrap().lines, 84);
 
     assert_eq!(count(&pool, "alert").await, 4);
     assert_eq!(count(&pool, "flow_alert").await, 84);
@@ -127,8 +127,8 @@ async fn rereading_from_the_start_duplicates_nothing(pool: PgPool) {
         .await
         .unwrap();
 
-    assert_eq!(alerts.ingest_new().await.unwrap(), 4);
-    assert_eq!(flows.ingest_new().await.unwrap(), 84);
+    assert_eq!(alerts.ingest_new().await.unwrap().lines, 4);
+    assert_eq!(flows.ingest_new().await.unwrap().lines, 84);
 
     assert_eq!(count(&pool, "alert").await, 4);
     assert_eq!(count(&pool, "flow_alert").await, 84);
@@ -143,10 +143,10 @@ async fn reads_only_what_is_new(pool: PgPool) {
     let alerts = Ingestor::<Alerts>::new(pool.clone(), dir.path());
 
     write(&dir, ALERTS, &lines[0]);
-    assert_eq!(alerts.ingest_new().await.unwrap(), 1);
-    assert_eq!(alerts.ingest_new().await.unwrap(), 0);
+    assert_eq!(alerts.ingest_new().await.unwrap().lines, 1);
+    assert_eq!(alerts.ingest_new().await.unwrap().lines, 0);
     append(&dir, ALERTS, &lines[1]);
-    assert_eq!(alerts.ingest_new().await.unwrap(), 1);
+    assert_eq!(alerts.ingest_new().await.unwrap().lines, 1);
     assert_eq!(count(&pool, "alert").await, 2);
 }
 
@@ -158,15 +158,15 @@ async fn an_unfinished_last_line_waits(pool: PgPool) {
     let alerts = Ingestor::<Alerts>::new(pool.clone(), dir.path());
 
     write(&dir, ALERTS, &format!("{}{start}", lines[0]));
-    assert_eq!(alerts.ingest_new().await.unwrap(), 1);
+    assert_eq!(alerts.ingest_new().await.unwrap().lines, 1);
     assert_eq!(position(&pool, ALERTS).await, Some(lines[0].len() as i64));
 
     // Completa, pero todavía sin el salto de línea.
     append(&dir, ALERTS, rest.trim_end());
-    assert_eq!(alerts.ingest_new().await.unwrap(), 0);
+    assert_eq!(alerts.ingest_new().await.unwrap().lines, 0);
 
     append(&dir, ALERTS, "\n");
-    assert_eq!(alerts.ingest_new().await.unwrap(), 1);
+    assert_eq!(alerts.ingest_new().await.unwrap().lines, 1);
     assert_eq!(count(&pool, "alert").await, 2);
 }
 
@@ -180,7 +180,7 @@ async fn a_shorter_file_is_read_from_the_start(pool: PgPool) {
 
     write(&dir, ALERTS, &lines[3]);
 
-    assert_eq!(alerts.ingest_new().await.unwrap(), 1);
+    assert_eq!(alerts.ingest_new().await.unwrap().lines, 1);
     assert_eq!(count(&pool, "alert").await, 4);
     assert_eq!(position(&pool, ALERTS).await, Some(lines[3].len() as i64));
 }
@@ -195,10 +195,10 @@ async fn an_emptied_file_starts_over(pool: PgPool) {
 
     write(&dir, ALERTS, "");
 
-    assert_eq!(alerts.ingest_new().await.unwrap(), 0);
+    assert_eq!(alerts.ingest_new().await.unwrap().lines, 0);
     assert_eq!(position(&pool, ALERTS).await, Some(0));
     append(&dir, ALERTS, &lines[1]);
-    assert_eq!(alerts.ingest_new().await.unwrap(), 1);
+    assert_eq!(alerts.ingest_new().await.unwrap().lines, 1);
     assert_eq!(count(&pool, "alert").await, 2);
 }
 
@@ -214,7 +214,7 @@ async fn a_longer_rewrite_is_read_from_the_start(pool: PgPool) {
 
     write(&dir, ALERTS, &lines[1..].concat());
 
-    assert_eq!(alerts.ingest_new().await.unwrap(), 3);
+    assert_eq!(alerts.ingest_new().await.unwrap().lines, 3);
     assert_eq!(count(&pool, "alert").await, 4);
 }
 
@@ -237,7 +237,7 @@ async fn a_swapped_file_is_read_from_the_start(pool: PgPool) {
     fs::rename(dir.path().join(ALERTS), dir.path().join("sesion-1.jsonl")).unwrap();
     fs::rename(dir.path().join("nuevo"), dir.path().join(ALERTS)).unwrap();
 
-    assert_eq!(alerts.ingest_new().await.unwrap(), 3);
+    assert_eq!(alerts.ingest_new().await.unwrap().lines, 3);
     assert_eq!(count(&pool, "alert").await, 4);
 }
 
@@ -261,7 +261,7 @@ async fn invalid_lines_are_skipped(pool: PgPool) {
     write(&dir, ALERTS, &content);
     let alerts = Ingestor::<Alerts>::new(pool.clone(), dir.path());
 
-    assert_eq!(alerts.ingest_new().await.unwrap(), 2);
+    assert_eq!(alerts.ingest_new().await.unwrap().lines, 2);
 
     assert_eq!(count(&pool, "alert").await, 2);
     assert_eq!(position(&pool, ALERTS).await, Some(content.len() as i64));
@@ -275,7 +275,7 @@ async fn bytes_that_are_not_utf8_are_skipped(pool: PgPool) {
     fs::write(dir.path().join(ALERTS), content).unwrap();
 
     let alerts = Ingestor::<Alerts>::new(pool.clone(), dir.path());
-    assert_eq!(alerts.ingest_new().await.unwrap(), 1);
+    assert_eq!(alerts.ingest_new().await.unwrap().lines, 1);
 }
 
 #[sqlx::test]
@@ -287,7 +287,7 @@ async fn unknown_fields_and_windows_line_endings_are_fine(pool: PgPool) {
     write(&dir, ALERTS, &line);
 
     let alerts = Ingestor::<Alerts>::new(pool.clone(), dir.path());
-    assert_eq!(alerts.ingest_new().await.unwrap(), 1);
+    assert_eq!(alerts.ingest_new().await.unwrap().lines, 1);
     assert_eq!(position(&pool, ALERTS).await, Some(line.len() as i64));
 }
 
@@ -296,11 +296,11 @@ async fn a_missing_file_is_waited_for(pool: PgPool) {
     let dir = TempDir::new().unwrap();
     let alerts = Ingestor::<Alerts>::new(pool.clone(), dir.path());
 
-    assert_eq!(alerts.ingest_new().await.unwrap(), 0);
+    assert_eq!(alerts.ingest_new().await.unwrap().lines, 0);
     assert_eq!(position(&pool, ALERTS).await, None);
 
     write(&dir, ALERTS, &example_lines(ALERTS)[0]);
-    assert_eq!(alerts.ingest_new().await.unwrap(), 1);
+    assert_eq!(alerts.ingest_new().await.unwrap().lines, 1);
 }
 
 /// Si fallan las filas, la posición no avanza: no se pierde ninguna línea.
@@ -319,7 +319,7 @@ async fn the_position_moves_only_with_the_rows(pool: PgPool) {
         .execute(&pool)
         .await
         .unwrap();
-    assert_eq!(alerts.ingest_new().await.unwrap(), 4);
+    assert_eq!(alerts.ingest_new().await.unwrap().lines, 4);
 }
 
 /// Un fichero que no cabe en un solo lote se lee entero.
@@ -334,7 +334,7 @@ async fn large_files_are_read_in_batches(pool: PgPool) {
     write(&dir, FLOWS, &content);
 
     let flows = Ingestor::<FlowAlerts>::new(pool.clone(), dir.path());
-    assert_eq!(flows.ingest_new().await.unwrap(), 10_000);
+    assert_eq!(flows.ingest_new().await.unwrap().lines, 10_000);
     assert_eq!(count(&pool, "flow_alert").await, 10_000);
 }
 

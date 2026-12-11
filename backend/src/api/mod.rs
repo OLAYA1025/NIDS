@@ -5,7 +5,9 @@ mod auth;
 mod error;
 mod health;
 mod params;
+mod stream;
 mod time;
+mod triage;
 
 use std::sync::Arc;
 
@@ -21,6 +23,7 @@ use utoipa_axum::routes;
 use utoipa_swagger_ui::SwaggerUi;
 
 use crate::auth::LoginThrottle;
+use crate::events::AlertEvents;
 use error::{ApiError, ErrorBody};
 
 #[derive(OpenApi)]
@@ -33,12 +36,14 @@ struct ApiDoc;
 #[derive(Clone, FromRef)]
 struct AppState {
     pool: PgPool,
+    events: AlertEvents,
     throttle: Arc<Mutex<LoginThrottle>>,
 }
 
-pub fn router(pool: PgPool) -> Router {
+pub fn router(pool: PgPool, events: AlertEvents) -> Router {
     let state = AppState {
         pool,
+        events,
         throttle: Arc::default(),
     };
     // `routes!` registra la ruta y la documenta a la vez: no pueden desajustarse.
@@ -52,6 +57,10 @@ pub fn router(pool: PgPool) -> Router {
         .routes(routes!(alerts::list))
         .routes(routes!(alerts::detail))
         .routes(routes!(alerts::flows))
+        .routes(routes!(triage::change_status))
+        .routes(routes!(triage::add_note))
+        .routes(routes!(triage::history))
+        .routes(routes!(stream::stream))
         .route_layer(middleware::from_fn_with_state(
             state.clone(),
             auth::require_session,

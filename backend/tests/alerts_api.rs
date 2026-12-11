@@ -16,13 +16,13 @@ const PORT_SCAN: &str = "d8ae93fb-d978-473a-9563-d56dc887417c";
 async fn load_alerts(pool: &PgPool) {
     let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../contract/v1/examples");
     let ingestor = Ingestor::<Alerts>::new(pool.clone(), &dir);
-    assert_eq!(ingestor.ingest_new().await.unwrap(), 4);
+    assert_eq!(ingestor.ingest_new().await.unwrap().lines, 4);
 }
 
 async fn load_flows(pool: &PgPool) {
     let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../contract/v1/examples");
     let ingestor = Ingestor::<FlowAlerts>::new(pool.clone(), &dir);
-    assert_eq!(ingestor.ingest_new().await.unwrap(), 84);
+    assert_eq!(ingestor.ingest_new().await.unwrap().lines, 84);
 }
 
 async fn get_ok(pool: &PgPool, path: &str) -> Value {
@@ -287,11 +287,14 @@ async fn the_openapi_document_describes_every_endpoint(pool: PgPool) {
         [
             "/api/v1/alerts",
             "/api/v1/alerts/{id}",
+            "/api/v1/alerts/{id}/events",
             "/api/v1/alerts/{id}/flows",
+            "/api/v1/alerts/{id}/notes",
             "/api/v1/auth/login",
             "/api/v1/auth/logout",
             "/api/v1/auth/me",
-            "/api/v1/health"
+            "/api/v1/health",
+            "/api/v1/stream"
         ]
     );
     // El frontend nombra sus tipos con esto: si cambia, su código deja de compilar.

@@ -3,6 +3,7 @@ use std::process::ExitCode;
 
 use clap::{Parser, Subcommand};
 use nids_backend::config::Config;
+use nids_backend::events::AlertEvents;
 use nids_backend::{api, auth, db, ingest};
 use sqlx::PgPool;
 use tokio::net::TcpListener;
@@ -79,11 +80,12 @@ async fn serve(config: Config, pool: PgPool) -> Result<(), Box<dyn Error>> {
         .await
         .map_err(|error| format!("no se pudo escuchar en {}: {error}", config.bind))?;
     tracing::info!("API en http://{}/api/v1", listener.local_addr()?);
-    ingest::spawn_all(&pool, &config.data_dir);
-    axum::serve(listener, api::router(pool))
-        .with_graceful_shutdown(async {
-            tokio::signal::ctrl_c().await.ok();
-        })
-        .await?;
-    Ok(())
+    let events = AlertEvents::default();
+    ingest::spawn_all(&pool, &config.data_dir, &events);
+    // Al parar no se espera a que acaben las conexiones: los canales de avisos no
+    // terminan nunca. Cortar es seguro, porque todo se guarda en transacciones.
+    tokio::select! {
+        result = axum::serve(listener, api::router(pool, events)) => Ok(result?),
+        _ = tokio::signal::ctrl_c() => Ok(()),
+    }
 }

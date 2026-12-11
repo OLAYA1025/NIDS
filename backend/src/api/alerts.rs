@@ -11,7 +11,7 @@ use utoipa::{IntoParams, ToSchema};
 use uuid::Uuid;
 
 use super::error::{ApiError, ErrorBody};
-use super::params::{Page, PageRequest, Path, Query, check_range};
+use super::params::{Page, PageRequest, Path, Query, RangeFilter, check_range};
 
 #[derive(Clone, Copy, Debug, Serialize, Deserialize, sqlx::Type, ToSchema)]
 #[sqlx(type_name = "text")]
@@ -30,7 +30,7 @@ pub enum Role {
     Destino,
 }
 
-#[derive(Clone, Copy, Debug, Serialize, Deserialize, sqlx::Type, ToSchema)]
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize, sqlx::Type, ToSchema)]
 #[serde(rename_all = "snake_case")]
 #[sqlx(type_name = "text", rename_all = "snake_case")]
 pub enum AlertStatus {
@@ -96,7 +96,7 @@ impl Hosts {
 #[derive(Serialize, ToSchema)]
 pub struct AlertDetail {
     #[serde(flatten)]
-    alert: Alert,
+    pub alert: Alert,
     /// Los flujos de la ventana que disparó la alerta.
     flow_ids: Vec<Uuid>,
 }
@@ -130,20 +130,6 @@ pub struct AlertFilter {
     #[param(value_type = Option<String>)]
     ip: Option<IpAddr>,
     /// Desde esta hora, incluida (ISO 8601). Sin ella, desde el principio.
-    from: Option<DateTime<Utc>>,
-    /// Hasta esta hora, sin incluirla (ISO 8601).
-    to: Option<DateTime<Utc>>,
-    /// Empieza en 1.
-    #[param(minimum = 1, default = 1)]
-    page: Option<u32>,
-    #[param(minimum = 1, maximum = 500, default = 50)]
-    page_size: Option<u32>,
-}
-
-#[derive(Deserialize, IntoParams)]
-#[into_params(parameter_in = Query)]
-pub struct FlowFilter {
-    /// Desde esta hora, incluida (ISO 8601).
     from: Option<DateTime<Utc>>,
     /// Hasta esta hora, sin incluirla (ISO 8601).
     to: Option<DateTime<Utc>>,
@@ -192,8 +178,8 @@ pub async fn detail(
     State(pool): State<PgPool>,
     Path(id): Path<Uuid>,
 ) -> Result<Json<AlertDetail>, ApiError> {
-    let found = fetch(&pool, Some(id), &AlertFilter::default(), 1, 0).await?;
-    found.into_iter().next().map(Json).ok_or(ApiError::NotFound)
+    let alert = find(&pool, id).await?;
+    alert.map(Json).ok_or(ApiError::NotFound)
 }
 
 /// Todos los flujos de una alerta, por orden de hora
@@ -204,7 +190,7 @@ pub async fn detail(
     path = "/alerts/{id}/flows",
     operation_id = "list_alert_flows",
     tag = "alertas",
-    params(("id" = Uuid, Path, description = "`alert_id` de la alerta"), FlowFilter),
+    params(("id" = Uuid, Path, description = "`alert_id` de la alerta"), RangeFilter),
     responses(
         (status = 200, body = Page<Flow>),
         (status = 400, body = ErrorBody),
@@ -214,18 +200,12 @@ pub async fn detail(
 pub async fn flows(
     State(pool): State<PgPool>,
     Path(id): Path<Uuid>,
-    Query(filter): Query<FlowFilter>,
+    Query(filter): Query<RangeFilter>,
 ) -> Result<Json<Page<Flow>>, ApiError> {
     let page = PageRequest::new(filter.page, filter.page_size)?;
     check_range(filter.from, filter.to)?;
 
-    let exists = sqlx::query_scalar!(
-        r#"SELECT EXISTS (SELECT 1 FROM alert WHERE alert_id = $1) AS "exists!""#,
-        id
-    )
-    .fetch_one(&pool)
-    .await?;
-    if !exists {
+    if !exists(&pool, id).await? {
         return Err(ApiError::NotFound);
     }
 
@@ -261,6 +241,20 @@ pub async fn flows(
     .fetch_all(&pool)
     .await?;
     Ok(Json(page.of(items, total)))
+}
+
+pub async fn find(pool: &PgPool, id: Uuid) -> sqlx::Result<Option<AlertDetail>> {
+    let found = fetch(pool, Some(id), &AlertFilter::default(), 1, 0).await?;
+    Ok(found.into_iter().next())
+}
+
+pub async fn exists(pool: &PgPool, id: Uuid) -> sqlx::Result<bool> {
+    sqlx::query_scalar!(
+        r#"SELECT EXISTS (SELECT 1 FROM alert WHERE alert_id = $1) AS "exists!""#,
+        id
+    )
+    .fetch_one(pool)
+    .await
 }
 
 /// Cuántas alertas cumplen el filtro. Las condiciones son las mismas que en `fetch`.

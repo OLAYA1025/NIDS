@@ -2,8 +2,8 @@
 
 use axum::extract::{FromRequest, FromRequestParts};
 use chrono::{DateTime, Utc};
-use serde::Serialize;
-use utoipa::ToSchema;
+use serde::{Deserialize, Serialize};
+use utoipa::{IntoParams, ToSchema};
 
 use super::error::ApiError;
 
@@ -60,6 +60,20 @@ impl PageRequest {
             total,
         }
     }
+}
+
+#[derive(Deserialize, IntoParams)]
+#[into_params(parameter_in = Query)]
+pub struct RangeFilter {
+    /// Desde esta hora, incluida (ISO 8601).
+    pub from: Option<DateTime<Utc>>,
+    /// Hasta esta hora, sin incluirla (ISO 8601).
+    pub to: Option<DateTime<Utc>>,
+    /// Empieza en 1.
+    #[param(minimum = 1, default = 1)]
+    pub page: Option<u32>,
+    #[param(minimum = 1, maximum = 500, default = 50)]
+    pub page_size: Option<u32>,
 }
 
 #[derive(Serialize, ToSchema)]

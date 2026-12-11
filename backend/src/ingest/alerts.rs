@@ -37,14 +37,16 @@ impl ContractFile for Alerts {
         line.ts
     }
 
-    async fn insert(connection: &mut PgConnection, lines: &[AlertLine]) -> sqlx::Result<()> {
+    async fn insert(connection: &mut PgConnection, lines: &[AlertLine]) -> sqlx::Result<Vec<Uuid>> {
+        let mut new = Vec::new();
         // Una a una: son pocas, y `unnest` no admite una lista dentro de cada fila.
         for line in lines {
-            sqlx::query!(
+            let inserted = sqlx::query_scalar!(
                 "INSERT INTO alert (alert_id, ts, label, role, ip, target, flows, confidence,
                                     first_ts, last_ts, dst_ports, peers, flow_ids)
                  VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)
-                 ON CONFLICT DO NOTHING",
+                 ON CONFLICT DO NOTHING
+                 RETURNING alert_id",
                 line.alert_id,
                 line.ts,
                 line.label,
@@ -59,10 +61,11 @@ impl ContractFile for Alerts {
                 line.peers,
                 &line.flow_ids,
             )
-            .execute(&mut *connection)
+            .fetch_optional(&mut *connection)
             .await?;
+            new.extend(inserted);
         }
-        Ok(())
+        Ok(new)
     }
 }
 
@@ -91,7 +94,10 @@ impl ContractFile for FlowAlerts {
         line.ts
     }
 
-    async fn insert(connection: &mut PgConnection, lines: &[FlowAlertLine]) -> sqlx::Result<()> {
+    async fn insert(
+        connection: &mut PgConnection,
+        lines: &[FlowAlertLine],
+    ) -> sqlx::Result<Vec<Uuid>> {
         // Un ataque trae miles de flujos: van todos en una sola consulta.
         fn column<T>(lines: &[FlowAlertLine], get: impl Fn(&FlowAlertLine) -> T) -> Vec<T> {
             lines.iter().map(get).collect()
@@ -116,6 +122,6 @@ impl ContractFile for FlowAlerts {
         )
         .execute(connection)
         .await?;
-        Ok(())
+        Ok(Vec::new())
     }
 }

@@ -187,6 +187,18 @@ pub async fn session_user(pool: &PgPool, token: &str) -> sqlx::Result<Option<Str
     Ok(Some(session.username))
 }
 
+/// Como `session_user`, pero mirar no cuenta como uso: no la renueva.
+pub async fn session_is_open(pool: &PgPool, token: &str) -> sqlx::Result<bool> {
+    sqlx::query_scalar!(
+        r#"SELECT EXISTS (
+               SELECT 1 FROM session WHERE token_hash = $1 AND expires_at > now()
+           ) AS "open!""#,
+        token_hash(token)
+    )
+    .fetch_one(pool)
+    .await
+}
+
 pub async fn close_session(pool: &PgPool, token: &str) -> sqlx::Result<()> {
     sqlx::query!(
         "DELETE FROM session WHERE token_hash = $1",

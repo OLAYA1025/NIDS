@@ -1,0 +1,40 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "INSERT INTO alert (alert_id, ts, label, role, ip, target, flows, confidence,\n                                    first_ts, last_ts, dst_ports, peers, flow_ids)\n                 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)\n                 ON CONFLICT DO NOTHING\n                 RETURNING alert_id",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "alert_id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "alert",
+            "name": "alert_id"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Timestamptz",
+        "Text",
+        "Text",
+        "Inet",
+        "Inet",
+        "Int8",
+        "Float8",
+        "Timestamptz",
+        "Timestamptz",
+        "Int4Array",
+        "Int8",
+        "UuidArray"
+      ]
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "57a12ab0b5b75e89493a802ba003bdf11bea3012e8d3689422e428f96d4c18cc"
+}

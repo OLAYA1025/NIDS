@@ -1,0 +1,28 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT status AS \"status: AlertStatus\" FROM alert WHERE alert_id = $1 FOR UPDATE",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "status: AlertStatus",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "alert",
+            "name": "status"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "143dc1c41b36645589f045c1fbafca31d03a62db75d96b2ff344ba1cb41be36e"
+}
