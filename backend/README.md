@@ -20,6 +20,18 @@ cargo run --manifest-path backend/Cargo.toml
 
 El backend aplica solo las migraciones pendientes (los scripts SQL que crean las tablas). Para comprobarlo: <http://127.0.0.1:8080/api/v1/health>. La documentación de la API está en <http://127.0.0.1:8080/api/docs/>.
 
+### La cuenta
+
+Todas las rutas piden haber entrado, salvo el login, `/health` y `/api/docs`. Solo hay una cuenta, que se crea una vez (la contraseña se pide por teclado y no se ve al escribirla):
+
+```bash
+cargo run --manifest-path backend/Cargo.toml -- create-user --username ana
+```
+
+Para cambiar la contraseña, el mismo comando con `--reset`. También cierra las sesiones abiertas.
+
+### Problemas conocidos
+
 En Windows, si Docker dice que el puerto 5432 no está disponible, mira si el sistema lo tiene reservado con `netsh interface ipv4 show excludedportrange protocol=tcp`.
 
 ## Desarrollo

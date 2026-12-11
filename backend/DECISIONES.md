@@ -43,9 +43,21 @@ Pendiente de que la revise frontend.
 | `/api/docs` | Abierto sin sesión. El documento está en `/api/docs/openapi.json`. | El frontend genera sus tipos desde ahí, y no muestra datos. |
 | Crates añadidos | `utoipa-axum` y `utoipa-swagger-ui`. | Documentan las rutas al registrarlas y sirven la página. |
 
+## Tarea 4: autenticación (2026-12-11)
+
+| Tema | Decisión | Motivo |
+|---|---|---|
+| Sesión | Caduca tras 12 horas sin uso. En la base solo se guarda su huella SHA-256. | Leer la tabla no permite entrar. |
+| Cookie | `nids_session`, con `HttpOnly`, `SameSite=Strict` y `Path=/`. Sin `Secure` ni `Max-Age`. | El panel va por HTTP en el propio equipo, y la caducidad la lleva el servidor. El navegador puede olvidarla al cerrarse. |
+| Intentos fallidos | Tras 5 seguidos, 15 minutos de espera (429 con `Retry-After`), también para la contraseña buena. La cuenta va en memoria. | Solo hay una cuenta. Quien ya había entrado no se ve afectado. |
+| Cuenta | Una sola, garantizada por la base de datos. Contraseña de 12 caracteres como mínimo. | Es lo que pide el diseño. |
+| `create-user --reset` | Solo con el nombre de la cuenta existente. Cambia la contraseña y cierra las sesiones. | Evita cambiar de cuenta por una errata. |
+| Dos clases de 401 | `unauthenticated` (falta la sesión) e `invalid_credentials` (login incorrecto). | El frontend debe ir al login solo con la primera. |
+| Crates añadidos | `sha2` y `getrandom`. | Huella y secreto de la sesión. |
+
 ## Pendiente de decidir
 
 Se pregunta al empezar cada tarea:
 
-- **Tareas 4 y 5:** sesión, `create-user`, avisos SSE de datos antiguos.
+- **Tarea 5:** avisos SSE de datos antiguos.
 - **Tareas 6 y 7:** duplicados en DNS y concesiones, datos más viejos que la retención, totales por dispositivo, tráfico interno, IPv6, picos, dominios, router, historial de IPs, exportación, bases GeoIP y de fabricantes.
