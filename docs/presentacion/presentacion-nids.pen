@@ -4427,7 +4427,7 @@
               "fill": "$ink",
               "textGrowth": "fixed-width",
               "width": "fill_container",
-              "content": "Un panel para quien vigila la red: quién, a quién, cuándo y qué equipo",
+              "content": "El modelo corre en el detector; el panel solo lee",
               "lineHeight": 1.08,
               "fontFamily": "Space Grotesk",
               "fontSize": 56,
@@ -4464,12 +4464,35 @@
                   "name": "nids.live",
                   "width": "fill_container",
                   "fill": "$bg",
-                  "stroke": "$ink",
-                  "strokeWidth": 2,
+                  "stroke": "$blue",
+                  "strokeWidth": 3,
                   "layout": "vertical",
                   "gap": 14,
                   "padding": 28,
                   "children": [
+                    {
+                      "type": "frame",
+                      "id": "BYgtf",
+                      "name": "Status",
+                      "fill": "$blue",
+                      "padding": [
+                        8,
+                        12
+                      ],
+                      "children": [
+                        {
+                          "type": "text",
+                          "id": "YU9ah",
+                          "name": "Status Text",
+                          "fill": "#FFFFFF",
+                          "content": "AQUÍ CORRE EL MODELO · CPU",
+                          "fontFamily": "Geist Mono",
+                          "fontSize": 16,
+                          "fontWeight": "600",
+                          "letterSpacing": 0.5
+                        }
+                      ]
+                    },
                     {
                       "type": "text",
                       "id": "IK7aq",
@@ -4653,6 +4676,29 @@
               "padding": 28,
               "children": [
                 {
+                  "type": "frame",
+                  "id": "ny5LC",
+                  "name": "Status",
+                  "fill": "$panel",
+                  "padding": [
+                    8,
+                    12
+                  ],
+                  "children": [
+                    {
+                      "type": "text",
+                      "id": "C4FBr",
+                      "name": "Status Text",
+                      "fill": "$muted",
+                      "content": "EN DESARROLLO",
+                      "fontFamily": "Geist Mono",
+                      "fontSize": 16,
+                      "fontWeight": "600",
+                      "letterSpacing": 0.5
+                    }
+                  ]
+                },
+                {
                   "type": "text",
                   "id": "Ckzor",
                   "name": "Box Title",
@@ -4708,6 +4754,29 @@
               "gap": 14,
               "padding": 28,
               "children": [
+                {
+                  "type": "frame",
+                  "id": "QwRez",
+                  "name": "Status",
+                  "fill": "$panel",
+                  "padding": [
+                    8,
+                    12
+                  ],
+                  "children": [
+                    {
+                      "type": "text",
+                      "id": "VzNH9",
+                      "name": "Status Text",
+                      "fill": "$muted",
+                      "content": "DATOS DE DEMOSTRACIÓN",
+                      "fontFamily": "Geist Mono",
+                      "fontSize": 16,
+                      "fontWeight": "600",
+                      "letterSpacing": 0.5
+                    }
+                  ]
+                },
                 {
                   "type": "text",
                   "id": "a3zvJ",
@@ -4807,7 +4876,7 @@
               "fill": "$ink",
               "textGrowth": "fixed-width",
               "width": "fill_container",
-              "content": "DHCP y DNS ponen nombre a las IPs: la alerta dice qué equipo atacó y a quién, no solo un número.",
+              "content": "El detector escribe JSONL; el backend los lee, los guarda en PostgreSQL y avisa al navegador en tiempo real (SSE). DHCP y DNS ponen nombre a cada IP.",
               "lineHeight": 1.3,
               "fontFamily": "Inter",
               "fontSize": 26,
@@ -8907,7 +8976,7 @@
               "fill": "$ink",
               "textGrowth": "fixed-width",
               "width": "fill_container",
-              "content": "En el dataset empatan.\nCon víctima lenta, el Random Forest se cae.",
+              "content": "En el dataset empatan. En la vida real, no.",
               "lineHeight": 1.08,
               "fontFamily": "Space Grotesk",
               "fontSize": 56,
@@ -8921,64 +8990,93 @@
           "name": "Body",
           "width": "fill_container",
           "height": "fill_container",
-          "gap": 96,
-          "alignItems": "center",
+          "gap": 40,
           "children": [
             {
               "type": "frame",
-              "id": "Bg7DW",
-              "name": "Chart Dataset",
+              "id": "e5X9C1",
+              "name": "Dataset",
               "width": "fill_container",
+              "height": "fill_container",
+              "fill": "$panel",
               "layout": "vertical",
               "gap": 26,
+              "padding": [
+                40,
+                44
+              ],
               "children": [
                 {
                   "type": "text",
-                  "id": "K3ePH",
-                  "name": "Chart Title",
+                  "id": "Z6u1P",
+                  "name": "Panel Label",
                   "fill": "$muted",
-                  "content": "NOTA REALISTA EN VALIDACIÓN (MACRO-F1)",
+                  "content": "EN EL DATASET · NOTA REALISTA (MACRO-F1)",
                   "fontFamily": "Geist Mono",
                   "fontSize": 18,
                   "fontWeight": "normal",
                   "letterSpacing": 0.5
                 },
                 {
-                  "type": "frame",
-                  "id": "NgLSH",
-                  "name": "Bar Random Forest",
+                  "type": "text",
+                  "id": "a7sb1W",
+                  "name": "Insight",
+                  "fill": "$ink",
+                  "textGrowth": "fixed-width",
                   "width": "fill_container",
+                  "content": "Empate: menos de 0,01 de diferencia",
+                  "lineHeight": 1.1,
+                  "fontFamily": "Space Grotesk",
+                  "fontSize": 40,
+                  "fontWeight": "700"
+                },
+                {
+                  "type": "frame",
+                  "id": "C1xM4n",
+                  "name": "Chart",
+                  "width": "fill_container",
+                  "height": "fill_container",
                   "layout": "vertical",
-                  "gap": 8,
+                  "gap": 40,
+                  "padding": [
+                    12,
+                    0,
+                    0,
+                    0
+                  ],
+                  "justifyContent": "center",
                   "children": [
                     {
-                      "type": "text",
-                      "id": "s5r4u",
-                      "name": "Bar Label",
-                      "fill": "$muted",
-                      "content": "Random Forest",
-                      "fontFamily": "Inter",
-                      "fontSize": 26
-                    },
-                    {
                       "type": "frame",
-                      "id": "xCBCg",
-                      "name": "Bar Row",
-                      "gap": 16,
+                      "id": "VoM09",
+                      "name": "Row Random Forest",
+                      "width": "fill_container",
+                      "gap": 18,
                       "alignItems": "center",
                       "children": [
                         {
+                          "type": "text",
+                          "id": "k4RdR4",
+                          "name": "Row Label",
+                          "fill": "$muted",
+                          "textGrowth": "fixed-width",
+                          "width": 230,
+                          "content": "Random Forest",
+                          "fontFamily": "Inter",
+                          "fontSize": 28
+                        },
+                        {
                           "type": "rectangle",
-                          "id": "wFuLH",
+                          "id": "lWvBt",
                           "name": "Bar",
                           "fill": "#C4CBD5",
-                          "width": 488,
+                          "width": 296,
                           "height": 48
                         },
                         {
                           "type": "text",
-                          "id": "IsfXO",
-                          "name": "Bar Value",
+                          "id": "cI5XW",
+                          "name": "Row Value",
                           "fill": "$muted",
                           "content": "0,871",
                           "fontFamily": "Geist Mono",
@@ -8987,45 +9085,38 @@
                           "letterSpacing": 0.5
                         }
                       ]
-                    }
-                  ]
-                },
-                {
-                  "type": "frame",
-                  "id": "d2iD6W",
-                  "name": "Bar Transformer",
-                  "width": "fill_container",
-                  "layout": "vertical",
-                  "gap": 8,
-                  "children": [
-                    {
-                      "type": "text",
-                      "id": "AIvMN",
-                      "name": "Bar Label",
-                      "fill": "$muted",
-                      "content": "Transformer",
-                      "fontFamily": "Inter",
-                      "fontSize": 26
                     },
                     {
                       "type": "frame",
-                      "id": "qJDq3",
-                      "name": "Bar Row",
-                      "gap": 16,
+                      "id": "G8gu0Z",
+                      "name": "Row Transformer",
+                      "width": "fill_container",
+                      "gap": 18,
                       "alignItems": "center",
                       "children": [
                         {
+                          "type": "text",
+                          "id": "CC66C",
+                          "name": "Row Label",
+                          "fill": "$muted",
+                          "textGrowth": "fixed-width",
+                          "width": 230,
+                          "content": "Transformer",
+                          "fontFamily": "Inter",
+                          "fontSize": 28
+                        },
+                        {
                           "type": "rectangle",
-                          "id": "W1SL7",
+                          "id": "mtHxL",
                           "name": "Bar",
                           "fill": "#C4CBD5",
-                          "width": 487,
+                          "width": 295,
                           "height": 48
                         },
                         {
                           "type": "text",
-                          "id": "JRWno",
-                          "name": "Bar Value",
+                          "id": "LvT2O",
+                          "name": "Row Value",
                           "fill": "$muted",
                           "content": "0,870",
                           "fontFamily": "Geist Mono",
@@ -9034,46 +9125,39 @@
                           "letterSpacing": 0.5
                         }
                       ]
-                    }
-                  ]
-                },
-                {
-                  "type": "frame",
-                  "id": "eeDHg",
-                  "name": "Bar Red residual",
-                  "width": "fill_container",
-                  "layout": "vertical",
-                  "gap": 8,
-                  "children": [
-                    {
-                      "type": "text",
-                      "id": "bBEFT",
-                      "name": "Bar Label",
-                      "fill": "$ink",
-                      "content": "Red residual",
-                      "fontFamily": "Inter",
-                      "fontSize": 26,
-                      "fontWeight": "700"
                     },
                     {
                       "type": "frame",
-                      "id": "IPJrX",
-                      "name": "Bar Row",
-                      "gap": 16,
+                      "id": "Vq6gV",
+                      "name": "Row Red residual",
+                      "width": "fill_container",
+                      "gap": 18,
                       "alignItems": "center",
                       "children": [
                         {
+                          "type": "text",
+                          "id": "ZwS6P",
+                          "name": "Row Label",
+                          "fill": "$ink",
+                          "textGrowth": "fixed-width",
+                          "width": 230,
+                          "content": "Red residual",
+                          "fontFamily": "Inter",
+                          "fontSize": 28,
+                          "fontWeight": "700"
+                        },
+                        {
                           "type": "rectangle",
-                          "id": "CUfza",
+                          "id": "ZSDjS",
                           "name": "Bar",
                           "fill": "$blue",
-                          "width": 482,
+                          "width": 293,
                           "height": 48
                         },
                         {
                           "type": "text",
-                          "id": "QVoSD",
-                          "name": "Bar Value",
+                          "id": "YjS4T",
+                          "name": "Row Value",
                           "fill": "$blue",
                           "content": "0,861",
                           "fontFamily": "Geist Mono",
@@ -9082,45 +9166,38 @@
                           "letterSpacing": 0.5
                         }
                       ]
-                    }
-                  ]
-                },
-                {
-                  "type": "frame",
-                  "id": "LjCmi",
-                  "name": "Bar CNN 1D",
-                  "width": "fill_container",
-                  "layout": "vertical",
-                  "gap": 8,
-                  "children": [
-                    {
-                      "type": "text",
-                      "id": "k1DrH",
-                      "name": "Bar Label",
-                      "fill": "$muted",
-                      "content": "CNN 1D",
-                      "fontFamily": "Inter",
-                      "fontSize": 26
                     },
                     {
                       "type": "frame",
-                      "id": "fcOGV",
-                      "name": "Bar Row",
-                      "gap": 16,
+                      "id": "Le2Ry",
+                      "name": "Row CNN 1D",
+                      "width": "fill_container",
+                      "gap": 18,
                       "alignItems": "center",
                       "children": [
                         {
+                          "type": "text",
+                          "id": "C4o5sm",
+                          "name": "Row Label",
+                          "fill": "$muted",
+                          "textGrowth": "fixed-width",
+                          "width": 230,
+                          "content": "CNN 1D",
+                          "fontFamily": "Inter",
+                          "fontSize": 28
+                        },
+                        {
                           "type": "rectangle",
-                          "id": "Agqli",
+                          "id": "qt5GD",
                           "name": "Bar",
                           "fill": "#C4CBD5",
-                          "width": 442,
+                          "width": 268,
                           "height": 48
                         },
                         {
                           "type": "text",
-                          "id": "dlhP8",
-                          "name": "Bar Value",
+                          "id": "RqUir",
+                          "name": "Row Value",
                           "fill": "$muted",
                           "content": "0,789",
                           "fontFamily": "Geist Mono",
@@ -9131,64 +9208,105 @@
                       ]
                     }
                   ]
+                },
+                {
+                  "type": "text",
+                  "id": "rypxl",
+                  "name": "Foot",
+                  "fill": "$muted",
+                  "content": "validación sin superpaquetes",
+                  "fontFamily": "Geist Mono",
+                  "fontSize": 16,
+                  "fontWeight": "normal",
+                  "letterSpacing": 0.5
                 }
               ]
             },
             {
               "type": "frame",
-              "id": "IvSH3",
-              "name": "Chart Slow Victim",
+              "id": "gZLGU",
+              "name": "Slow victim",
               "width": "fill_container",
+              "height": "fill_container",
+              "fill": "$panel",
               "layout": "vertical",
               "gap": 26,
+              "padding": [
+                40,
+                44
+              ],
               "children": [
                 {
                   "type": "text",
-                  "id": "cwtV5",
-                  "name": "Chart Title",
+                  "id": "HDf4y",
+                  "name": "Panel Label",
                   "fill": "$muted",
-                  "content": "ESCANEO DETECTADO CON VÍCTIMA LENTA (100-240 MS)",
+                  "content": "VIDA REAL · VÍCTIMA QUE TARDA 100-240 MS",
                   "fontFamily": "Geist Mono",
                   "fontSize": 18,
                   "fontWeight": "normal",
                   "letterSpacing": 0.5
                 },
                 {
-                  "type": "frame",
-                  "id": "eDQOn",
-                  "name": "Bar Transformer",
+                  "type": "text",
+                  "id": "DYFVg",
+                  "name": "Insight",
+                  "fill": "$ink",
+                  "textGrowth": "fixed-width",
                   "width": "fill_container",
+                  "content": "El Random Forest cae al 42 %",
+                  "lineHeight": 1.1,
+                  "fontFamily": "Space Grotesk",
+                  "fontSize": 40,
+                  "fontWeight": "700"
+                },
+                {
+                  "type": "frame",
+                  "id": "yotRE",
+                  "name": "Chart",
+                  "width": "fill_container",
+                  "height": "fill_container",
                   "layout": "vertical",
-                  "gap": 8,
+                  "gap": 40,
+                  "padding": [
+                    12,
+                    0,
+                    0,
+                    0
+                  ],
+                  "justifyContent": "center",
                   "children": [
                     {
-                      "type": "text",
-                      "id": "xoO7f",
-                      "name": "Bar Label",
-                      "fill": "$muted",
-                      "content": "Transformer",
-                      "fontFamily": "Inter",
-                      "fontSize": 26
-                    },
-                    {
                       "type": "frame",
-                      "id": "Ty7E1",
-                      "name": "Bar Row",
-                      "gap": 16,
+                      "id": "Xhn75",
+                      "name": "Row Transformer",
+                      "width": "fill_container",
+                      "gap": 18,
                       "alignItems": "center",
                       "children": [
                         {
+                          "type": "text",
+                          "id": "N9C47",
+                          "name": "Row Label",
+                          "fill": "$muted",
+                          "textGrowth": "fixed-width",
+                          "width": 230,
+                          "content": "Transformer",
+                          "fontFamily": "Inter",
+                          "fontSize": 28
+                        },
+                        {
                           "type": "rectangle",
-                          "id": "hmQjv",
+                          "id": "p5M8t",
                           "name": "Bar",
                           "fill": "#C4CBD5",
-                          "width": 559,
+                          "width": 339,
                           "height": 48
                         },
                         {
                           "type": "text",
-                          "id": "TRLbv",
-                          "name": "Bar Value",
+                          "id": "C1V9r",
+                          "name": "Row Value",
                           "fill": "$muted",
                           "content": "99,8 %",
                           "fontFamily": "Geist Mono",
@@ -9197,46 +9315,39 @@
                           "letterSpacing": 0.5
                         }
                       ]
-                    }
-                  ]
-                },
-                {
-                  "type": "frame",
-                  "id": "Eqrcy",
-                  "name": "Bar Red residual",
-                  "width": "fill_container",
-                  "layout": "vertical",
-                  "gap": 8,
-                  "children": [
-                    {
-                      "type": "text",
-                      "id": "FdvSe",
-                      "name": "Bar Label",
-                      "fill": "$ink",
-                      "content": "Red residual",
-                      "fontFamily": "Inter",
-                      "fontSize": 26,
-                      "fontWeight": "700"
                     },
                     {
                       "type": "frame",
-                      "id": "j25eB",
-                      "name": "Bar Row",
-                      "gap": 16,
+                      "id": "kwmwt",
+                      "name": "Row Red residual",
+                      "width": "fill_container",
+                      "gap": 18,
                       "alignItems": "center",
                       "children": [
                         {
+                          "type": "text",
+                          "id": "R5uKK",
+                          "name": "Row Label",
+                          "fill": "$ink",
+                          "textGrowth": "fixed-width",
+                          "width": 230,
+                          "content": "Red residual",
+                          "fontFamily": "Inter",
+                          "fontSize": 28,
+                          "fontWeight": "700"
+                        },
+                        {
                           "type": "rectangle",
-                          "id": "P0uRPz",
+                          "id": "s9pxrd",
                           "name": "Bar",
                           "fill": "$blue",
-                          "width": 554,
+                          "width": 337,
                           "height": 48
                         },
                         {
                           "type": "text",
-                          "id": "nd2sS",
-                          "name": "Bar Value",
+                          "id": "BJ48B",
+                          "name": "Row Value",
                           "fill": "$blue",
                           "content": "99 %",
                           "fontFamily": "Geist Mono",
@@ -9245,46 +9356,40 @@
                           "letterSpacing": 0.5
                         }
                       ]
-                    }
-                  ]
-                },
-                {
-                  "type": "frame",
-                  "id": "SxZcE",
-                  "name": "Bar Random Forest",
-                  "width": "fill_container",
-                  "layout": "vertical",
-                  "gap": 8,
-                  "children": [
-                    {
-                      "type": "text",
-                      "id": "O9DHX9",
-                      "name": "Bar Label",
-                      "fill": "$muted",
-                      "content": "Random Forest",
-                      "fontFamily": "Inter",
-                      "fontSize": 26
                     },
                     {
                       "type": "frame",
-                      "id": "UHnzg",
-                      "name": "Bar Row",
-                      "gap": 16,
+                      "id": "GyPy3",
+                      "name": "Row Random Forest",
+                      "width": "fill_container",
+                      "gap": 18,
                       "alignItems": "center",
                       "children": [
                         {
+                          "type": "text",
+                          "id": "iaCOq",
+                          "name": "Row Label",
+                          "fill": "$ink",
+                          "textGrowth": "fixed-width",
+                          "width": 230,
+                          "content": "Random Forest",
+                          "fontFamily": "Inter",
+                          "fontSize": 28,
+                          "fontWeight": "700"
+                        },
+                        {
                           "type": "rectangle",
-                          "id": "BwUlG",
+                          "id": "mEuOO",
                           "name": "Bar",
-                          "fill": "#C4CBD5",
-                          "width": 235,
+                          "fill": "$alert",
+                          "width": 142,
                           "height": 48
                         },
                         {
                           "type": "text",
-                          "id": "lnlfk",
-                          "name": "Bar Value",
-                          "fill": "$muted",
+                          "id": "X09cG",
+                          "name": "Row Value",
+                          "fill": "$alert",
                           "content": "42 %",
                           "fontFamily": "Geist Mono",
                           "fontSize": 28,
@@ -9294,6 +9399,17 @@
                       ]
                     }
                   ]
+                },
+                {
+                  "type": "text",
+                  "id": "moyiB",
+                  "name": "Foot",
+                  "fill": "$muted",
+                  "content": "escaneo detectado con confianza ≥ 0,8",
+                  "fontFamily": "Geist Mono",
+                  "fontSize": 16,
+                  "fontWeight": "normal",
+                  "letterSpacing": 0.5
                 }
               ]
             }
@@ -9401,64 +9517,97 @@
           "name": "Body",
           "width": "fill_container",
           "height": "fill_container",
-          "gap": 72,
-          "alignItems": "center",
+          "gap": 56,
           "children": [
             {
               "type": "frame",
-              "id": "BFMhg",
-              "name": "Chart",
+              "id": "LpG8N",
+              "name": "Pieces",
               "width": "fill_container",
+              "height": "fill_container",
+              "stroke": "$ink",
+              "strokeWidth": {
+                "top": 2
+              },
               "layout": "vertical",
-              "gap": 28,
               "children": [
                 {
                   "type": "text",
-                  "id": "tEoST",
-                  "name": "Chart Title",
+                  "id": "x5OPxX",
+                  "name": "Pieces Label",
                   "fill": "$muted",
-                  "content": "CUÁNTO BAJA LA NOTA REALISTA AL QUITAR CADA PIEZA",
+                  "content": "ABLACIÓN: QUITAR UNA PIEZA, VOLVER A ENTRENAR Y MEDIR CUÁNTO BAJA LA NOTA",
                   "fontFamily": "Geist Mono",
-                  "fontSize": 18,
+                  "fontSize": 17,
                   "fontWeight": "normal",
                   "letterSpacing": 0.5
                 },
                 {
                   "type": "frame",
-                  "id": "gaohc",
-                  "name": "Bar Pesos de clase",
+                  "id": "QiOUR",
+                  "name": "Piece Pesos de clase",
                   "width": "fill_container",
-                  "gap": 20,
+                  "height": "fill_container",
+                  "stroke": "$line",
+                  "strokeWidth": {
+                    "bottom": 1
+                  },
+                  "gap": 28,
+                  "padding": [
+                    26,
+                    0
+                  ],
                   "alignItems": "center",
                   "children": [
                     {
-                      "type": "text",
-                      "id": "t6bwc2",
-                      "name": "Bar Label",
-                      "fill": "$ink",
-                      "textGrowth": "fixed-width",
-                      "width": 330,
-                      "content": "Sin pesos de clase",
-                      "fontFamily": "Inter",
-                      "fontSize": 28,
-                      "fontWeight": "700"
+                      "type": "frame",
+                      "id": "zlDbU",
+                      "name": "Piece Text",
+                      "width": 420,
+                      "layout": "vertical",
+                      "gap": 4,
+                      "children": [
+                        {
+                          "type": "text",
+                          "id": "oJqQg",
+                          "name": "Piece Name",
+                          "fill": "$ink",
+                          "content": "Sin pesos de clase",
+                          "fontFamily": "Space Grotesk",
+                          "fontSize": 32,
+                          "fontWeight": "700"
+                        },
+                        {
+                          "type": "text",
+                          "id": "TV3wC",
+                          "name": "Piece Desc",
+                          "fill": "$muted",
+                          "textGrowth": "fixed-width",
+                          "width": "fill_container",
+                          "content": "las clases raras cuentan más en el error",
+                          "lineHeight": 1.3,
+                          "fontFamily": "Inter",
+                          "fontSize": 21,
+                          "fontWeight": "normal"
+                        }
+                      ]
                     },
                     {
                       "type": "rectangle",
-                      "id": "EpQtG",
+                      "id": "f8HWA",
                       "name": "Bar",
                       "fill": "$alert",
-                      "width": 560,
-                      "height": 64
+                      "width": 420,
+                      "height": 30
                     },
                     {
                       "type": "text",
-                      "id": "G70bc",
-                      "name": "Bar Value",
+                      "id": "x6YIT",
+                      "name": "Piece Value",
                       "fill": "$alert",
                       "content": "−0,083",
                       "fontFamily": "Geist Mono",
-                      "fontSize": 30,
+                      "fontSize": 28,
                       "fontWeight": "700",
                       "letterSpacing": 0.5
                     }
@@ -9466,39 +9615,70 @@
                 },
                 {
                   "type": "frame",
-                  "id": "VHi8j",
-                  "name": "Bar Atajos residuales",
+                  "id": "KsVa4",
+                  "name": "Piece Atajos residuales",
                   "width": "fill_container",
-                  "gap": 20,
+                  "height": "fill_container",
+                  "stroke": "$line",
+                  "strokeWidth": {
+                    "bottom": 1
+                  },
+                  "gap": 28,
+                  "padding": [
+                    26,
+                    0
+                  ],
                   "alignItems": "center",
                   "children": [
                     {
-                      "type": "text",
-                      "id": "fWNld",
-                      "name": "Bar Label",
-                      "fill": "$muted",
-                      "textGrowth": "fixed-width",
-                      "width": 330,
-                      "content": "Sin atajos residuales",
-                      "fontFamily": "Inter",
-                      "fontSize": 28
+                      "type": "frame",
+                      "id": "kiii3",
+                      "name": "Piece Text",
+                      "width": 420,
+                      "layout": "vertical",
+                      "gap": 4,
+                      "children": [
+                        {
+                          "type": "text",
+                          "id": "W3Lc4B",
+                          "name": "Piece Name",
+                          "fill": "$ink",
+                          "content": "Sin atajos residuales",
+                          "fontFamily": "Space Grotesk",
+                          "fontSize": 32,
+                          "fontWeight": "700"
+                        },
+                        {
+                          "type": "text",
+                          "id": "tHQcU",
+                          "name": "Piece Desc",
+                          "fill": "$muted",
+                          "textGrowth": "fixed-width",
+                          "width": "fill_container",
+                          "content": "salida = x + bloque(x)",
+                          "lineHeight": 1.3,
+                          "fontFamily": "Inter",
+                          "fontSize": 21,
+                          "fontWeight": "normal"
+                        }
+                      ]
                     },
                     {
                       "type": "rectangle",
-                      "id": "P5I3i",
+                      "id": "S4wl2",
                       "name": "Bar",
                       "fill": "#C4CBD5",
-                      "width": 216,
-                      "height": 64
+                      "width": 162,
+                      "height": 30
                     },
                     {
                       "type": "text",
-                      "id": "W0X2gs",
-                      "name": "Bar Value",
+                      "id": "Ywnrg",
+                      "name": "Piece Value",
                       "fill": "$muted",
                       "content": "−0,032",
                       "fontFamily": "Geist Mono",
-                      "fontSize": 30,
+                      "fontSize": 28,
                       "fontWeight": "700",
                       "letterSpacing": 0.5
                     }
@@ -9506,39 +9686,70 @@
                 },
                 {
                   "type": "frame",
-                  "id": "xY4HZ",
-                  "name": "Bar Dropout",
+                  "id": "XMxf8",
+                  "name": "Piece Dropout",
                   "width": "fill_container",
-                  "gap": 20,
+                  "height": "fill_container",
+                  "stroke": "$line",
+                  "strokeWidth": {
+                    "bottom": 1
+                  },
+                  "gap": 28,
+                  "padding": [
+                    26,
+                    0
+                  ],
                   "alignItems": "center",
                   "children": [
                     {
-                      "type": "text",
-                      "id": "k1WYck",
-                      "name": "Bar Label",
-                      "fill": "$muted",
-                      "textGrowth": "fixed-width",
-                      "width": 330,
-                      "content": "Sin dropout",
-                      "fontFamily": "Inter",
-                      "fontSize": 28
+                      "type": "frame",
+                      "id": "RAn3l",
+                      "name": "Piece Text",
+                      "width": 420,
+                      "layout": "vertical",
+                      "gap": 4,
+                      "children": [
+                        {
+                          "type": "text",
+                          "id": "CM5eD",
+                          "name": "Piece Name",
+                          "fill": "$ink",
+                          "content": "Sin dropout",
+                          "fontFamily": "Space Grotesk",
+                          "fontSize": 32,
+                          "fontWeight": "700"
+                        },
+                        {
+                          "type": "text",
+                          "id": "i22iP",
+                          "name": "Piece Desc",
+                          "fill": "$muted",
+                          "textGrowth": "fixed-width",
+                          "width": "fill_container",
+                          "content": "apaga el 20 % de las neuronas al entrenar",
+                          "lineHeight": 1.3,
+                          "fontFamily": "Inter",
+                          "fontSize": 21,
+                          "fontWeight": "normal"
+                        }
+                      ]
                     },
                     {
                       "type": "rectangle",
-                      "id": "QcFSQ",
+                      "id": "HUAzU",
                       "name": "Bar",
                       "fill": "#C4CBD5",
-                      "width": 81,
-                      "height": 64
+                      "width": 61,
+                      "height": 30
                     },
                     {
                       "type": "text",
-                      "id": "zc8tB",
-                      "name": "Bar Value",
+                      "id": "qT7PY",
+                      "name": "Piece Value",
                       "fill": "$muted",
                       "content": "−0,012",
                       "fontFamily": "Geist Mono",
-                      "fontSize": 30,
+                      "fontSize": 28,
                       "fontWeight": "700",
                       "letterSpacing": 0.5
                     }
@@ -9546,39 +9757,70 @@
                 },
                 {
                   "type": "frame",
-                  "id": "l9ZiXU",
-                  "name": "Bar BatchNorm",
+                  "id": "Ewvut",
+                  "name": "Piece BatchNorm",
                   "width": "fill_container",
-                  "gap": 20,
+                  "height": "fill_container",
+                  "stroke": "$line",
+                  "strokeWidth": {
+                    "bottom": 1
+                  },
+                  "gap": 28,
+                  "padding": [
+                    26,
+                    0
+                  ],
                   "alignItems": "center",
                   "children": [
                     {
-                      "type": "text",
-                      "id": "w6HQVf",
-                      "name": "Bar Label",
-                      "fill": "$muted",
-                      "textGrowth": "fixed-width",
-                      "width": 330,
-                      "content": "Sin batchnorm",
-                      "fontFamily": "Inter",
-                      "fontSize": 28
+                      "type": "frame",
+                      "id": "o8LSqm",
+                      "name": "Piece Text",
+                      "width": 420,
+                      "layout": "vertical",
+                      "gap": 4,
+                      "children": [
+                        {
+                          "type": "text",
+                          "id": "AbD7h",
+                          "name": "Piece Name",
+                          "fill": "$ink",
+                          "content": "Sin batchnorm",
+                          "fontFamily": "Space Grotesk",
+                          "fontSize": 32,
+                          "fontWeight": "700"
+                        },
+                        {
+                          "type": "text",
+                          "id": "NsItJ",
+                          "name": "Piece Desc",
+                          "fill": "$muted",
+                          "textGrowth": "fixed-width",
+                          "width": "fill_container",
+                          "content": "re-centra los números entre capas",
+                          "lineHeight": 1.3,
+                          "fontFamily": "Inter",
+                          "fontSize": 21,
+                          "fontWeight": "normal"
+                        }
+                      ]
                     },
                     {
                       "type": "rectangle",
-                      "id": "r08D3W",
+                      "id": "loksy",
                       "name": "Bar",
                       "fill": "#C4CBD5",
-                      "width": 8,
-                      "height": 64
+                      "width": 6,
+                      "height": 30
                     },
                     {
                       "type": "text",
-                      "id": "R7hp3v",
-                      "name": "Bar Value",
+                      "id": "KPKLV",
+                      "name": "Piece Value",
                       "fill": "$muted",
                       "content": "−0,001",
                       "fontFamily": "Geist Mono",
-                      "fontSize": 30,
+                      "fontSize": 28,
                       "fontWeight": "700",
                       "letterSpacing": 0.5
                     }
@@ -9588,20 +9830,25 @@
             },
             {
               "type": "frame",
-              "id": "Keq9b",
+              "id": "SNLnl",
               "name": "Lesson",
-              "width": 560,
+              "width": 520,
+              "height": "fill_container",
               "fill": "$dark",
               "layout": "vertical",
               "gap": 18,
-              "padding": 40,
+              "padding": [
+                44,
+                40
+              ],
+              "justifyContent": "center",
               "children": [
                 {
                   "type": "text",
-                  "id": "TpHKE",
+                  "id": "TXikr",
                   "name": "Lesson Label",
                   "fill": "#FF8A94",
-                  "content": "LA TRAMPA DE LA ACCURACY",
+                  "content": "LA TRAMPA DE LA NOTA GLOBAL",
                   "fontFamily": "Geist Mono",
                   "fontSize": 18,
                   "fontWeight": "normal",
@@ -9609,22 +9856,96 @@
                 },
                 {
                   "type": "text",
-                  "id": "Fgj6y",
-                  "name": "Lesson Number",
-                  "fill": "#FFFFFF",
-                  "content": "0,995",
-                  "fontFamily": "Space Grotesk",
-                  "fontSize": 96,
-                  "fontWeight": "700"
+                  "id": "Zkjnl",
+                  "name": "Lesson Lead",
+                  "fill": "$darkText",
+                  "textGrowth": "fixed-width",
+                  "width": "fill_container",
+                  "content": "Sin pesos de clase:",
+                  "lineHeight": 1.3,
+                  "fontFamily": "Inter",
+                  "fontSize": 24,
+                  "fontWeight": "normal"
+                },
+                {
+                  "type": "frame",
+                  "id": "oWLr2",
+                  "name": "Lesson KPIs",
+                  "width": "fill_container",
+                  "gap": 24,
+                  "children": [
+                    {
+                      "type": "frame",
+                      "id": "Z0qiex",
+                      "name": "KPI nota global",
+                      "width": "fill_container",
+                      "layout": "vertical",
+                      "gap": 4,
+                      "children": [
+                        {
+                          "type": "text",
+                          "id": "wtIIU",
+                          "name": "KPI Number",
+                          "fill": "#FFFFFF",
+                          "content": "0,995",
+                          "lineHeight": 1,
+                          "fontFamily": "Space Grotesk",
+                          "fontSize": 72,
+                          "fontWeight": "700"
+                        },
+                        {
+                          "type": "text",
+                          "id": "OORGO",
+                          "name": "KPI Label",
+                          "fill": "$darkMuted",
+                          "content": "nota global",
+                          "fontFamily": "Inter",
+                          "fontSize": 20,
+                          "fontWeight": "normal"
+                        }
+                      ]
+                    },
+                    {
+                      "type": "frame",
+                      "id": "VBjei",
+                      "name": "KPI del DDoS realista",
+                      "width": "fill_container",
+                      "layout": "vertical",
+                      "gap": 4,
+                      "children": [
+                        {
+                          "type": "text",
+                          "id": "UtNqS",
+                          "name": "KPI Number",
+                          "fill": "#FF8A94",
+                          "content": "0 %",
+                          "lineHeight": 1,
+                          "fontFamily": "Space Grotesk",
+                          "fontSize": 72,
+                          "fontWeight": "700"
+                        },
+                        {
+                          "type": "text",
+                          "id": "IeiNO",
+                          "name": "KPI Label",
+                          "fill": "$darkMuted",
+                          "content": "del DDoS realista",
+                          "fontFamily": "Inter",
+                          "fontSize": 20,
+                          "fontWeight": "normal"
+                        }
+                      ]
+                    }
+                  ]
                 },
                 {
                   "type": "text",
-                  "id": "T0FBd",
+                  "id": "J9wjtR",
                   "name": "Lesson Text",
                   "fill": "$darkText",
                   "textGrowth": "fixed-width",
                   "width": "fill_container",
-                  "content": "de nota global sin pesos de clase... y 0 % del DDoS realista en las 3 semillas. Por eso medimos macro-F1 y recall por clase.",
+                  "content": "La nota global sube y el ataque que importa desaparece. Por eso medimos macro-F1 y recall por clase.",
                   "lineHeight": 1.3,
                   "fontFamily": "Inter",
                   "fontSize": 24,
@@ -9722,7 +10043,7 @@
               "fill": "$ink",
               "textGrowth": "fixed-width",
               "width": "fill_container",
-              "content": "Con retrasos simulados dejó de fiarse del tiempo; aún quedan dos atajos",
+              "content": "Qué mira la red para decir «PortScan»",
               "lineHeight": 1.08,
               "fontFamily": "Space Grotesk",
               "fontSize": 56,
@@ -9735,7 +10056,7 @@
               "fill": "$muted",
               "textGrowth": "fixed-width",
               "width": "fill_container",
-              "content": "Gradientes integrados: se va del flujo promedio al flujo real en 128 pasos y se suma cuánto empuja cada medida hacia «PortScan».",
+              "content": "Gradientes integrados: se va del flujo promedio al real en 128 pasos y se suma cuánto empuja cada medida.",
               "lineHeight": 1.3,
               "fontFamily": "Inter",
               "fontSize": 26,
@@ -9749,51 +10070,70 @@
           "name": "Body",
           "width": "fill_container",
           "height": "fill_container",
-          "gap": 64,
+          "gap": 56,
           "children": [
             {
               "type": "frame",
-              "id": "NQkbI",
-              "name": "Paired Bars",
+              "id": "DTQI5",
+              "name": "Attribution",
               "width": "fill_container",
+              "height": "fill_container",
+              "fill": "$panel",
               "layout": "vertical",
-              "gap": 26,
+              "gap": 24,
+              "padding": [
+                36,
+                40
+              ],
               "children": [
                 {
                   "type": "text",
-                  "id": "EqmKb",
-                  "name": "Chart Title",
+                  "id": "JZpVt",
+                  "name": "Attr Label",
                   "fill": "$muted",
-                  "content": "PESO DE CADA MEDIDA CUANDO DICE “PORTSCAN”",
+                  "content": "LO QUE CAMBIÓ CON LOS RETRASOS SIMULADOS",
                   "fontFamily": "Geist Mono",
                   "fontSize": 18,
                   "fontWeight": "normal",
                   "letterSpacing": 0.5
                 },
                 {
+                  "type": "text",
+                  "id": "lJIfC",
+                  "name": "Insight",
+                  "fill": "$ink",
+                  "textGrowth": "fixed-width",
+                  "width": "fill_container",
+                  "content": "Dejó de fiarse del tiempo y del RST de la víctima",
+                  "lineHeight": 1.1,
+                  "fontFamily": "Space Grotesk",
+                  "fontSize": 38,
+                  "fontWeight": "700"
+                },
+                {
                   "type": "frame",
-                  "id": "T3kXK",
+                  "id": "Cr3yb",
                   "name": "Legend",
                   "gap": 28,
                   "children": [
                     {
                       "type": "frame",
-                      "id": "xFSBJ",
+                      "id": "hJUr4",
                       "name": "Legend sin retrasos al entrenar",
                       "gap": 10,
                       "alignItems": "center",
                       "children": [
                         {
                           "type": "rectangle",
-                          "id": "vIsbp",
+                          "id": "L929k4",
                           "name": "Swatch",
                           "fill": "#C4CBD5",
-                          "width": 22,
-                          "height": 22
+                          "width": 20,
+                          "height": 20
                         },
                         {
                           "type": "text",
-                          "id": "M5N3v",
+                          "id": "CeE3v",
                           "name": "Legend Label",
                           "fill": "$muted",
                           "content": "sin retrasos al entrenar",
@@ -9805,22 +10145,22 @@
                     },
                     {
                       "type": "frame",
-                      "id": "Jt45o",
+                      "id": "n4SSRb",
                       "name": "Legend con retrasos",
                       "gap": 10,
                       "alignItems": "center",
                       "children": [
                         {
                           "type": "rectangle",
-                          "id": "PBMOZ",
+                          "id": "QRzWp",
                           "name": "Swatch",
                           "fill": "$blue",
-                          "width": 22,
-                          "height": 22
+                          "width": 20,
+                          "height": 20
                         },
                         {
                           "type": "text",
-                          "id": "bSUW8",
+                          "id": "LI0XI",
                           "name": "Legend Label",
                           "fill": "$muted",
                           "content": "con retrasos",
@@ -9834,7 +10174,7 @@
                 },
                 {
                   "type": "frame",
-                  "id": "JpK4g",
+                  "id": "IpxLX",
                   "name": "Pair Tiempo entre paquetes",
                   "width": "fill_container",
                   "layout": "vertical",
@@ -9842,7 +10182,7 @@
                   "children": [
                     {
                       "type": "text",
-                      "id": "GBGRM",
+                      "id": "vxzFM",
                       "name": "Pair Label",
                       "fill": "$ink",
                       "content": "Tiempo entre paquetes",
@@ -9852,27 +10192,27 @@
                     },
                     {
                       "type": "frame",
-                      "id": "k3PA9",
+                      "id": "VlTHt",
                       "name": "Bar Row",
                       "gap": 14,
                       "alignItems": "center",
                       "children": [
                         {
                           "type": "rectangle",
-                          "id": "oGlYw",
+                          "id": "yWIyS",
                           "name": "Bar",
                           "fill": "#C4CBD5",
                           "width": 560,
-                          "height": 36
+                          "height": 24
                         },
                         {
                           "type": "text",
-                          "id": "aYjYc",
+                          "id": "LN3FO",
                           "name": "Bar Value",
                           "fill": "$muted",
                           "content": "1,24",
                           "fontFamily": "Geist Mono",
-                          "fontSize": 24,
+                          "fontSize": 22,
                           "fontWeight": "700",
                           "letterSpacing": 0.5
                         }
@@ -9880,27 +10220,27 @@
                     },
                     {
                       "type": "frame",
-                      "id": "aZqDh",
+                      "id": "uyCFI",
                       "name": "Bar Row",
                       "gap": 14,
                       "alignItems": "center",
                       "children": [
                         {
                           "type": "rectangle",
-                          "id": "lDSkY",
+                          "id": "Eto9O",
                           "name": "Bar",
                           "fill": "$blue",
                           "width": 176,
-                          "height": 36
+                          "height": 24
                         },
                         {
                           "type": "text",
-                          "id": "dfcjU",
+                          "id": "PF7ov",
                           "name": "Bar Value",
                           "fill": "$blue",
                           "content": "0,39",
                           "fontFamily": "Geist Mono",
-                          "fontSize": 24,
+                          "fontSize": 22,
                           "fontWeight": "700",
                           "letterSpacing": 0.5
                         }
@@ -9910,7 +10250,7 @@
                 },
                 {
                   "type": "frame",
-                  "id": "G8aHp",
+                  "id": "DcDDp",
                   "name": "Pair RST de la víctima",
                   "width": "fill_container",
                   "layout": "vertical",
@@ -9918,7 +10258,7 @@
                   "children": [
                     {
                       "type": "text",
-                      "id": "TrVJW",
+                      "id": "V8hWq",
                       "name": "Pair Label",
                       "fill": "$ink",
                       "content": "RST de la víctima",
@@ -9928,27 +10268,27 @@
                     },
                     {
                       "type": "frame",
-                      "id": "drJJd",
+                      "id": "yFymU",
                       "name": "Bar Row",
                       "gap": 14,
                       "alignItems": "center",
                       "children": [
                         {
                           "type": "rectangle",
-                          "id": "J5qFfh",
+                          "id": "xbXVi",
                           "name": "Bar",
                           "fill": "#C4CBD5",
                           "width": 415,
-                          "height": 36
+                          "height": 24
                         },
                         {
                           "type": "text",
-                          "id": "ShtBB",
+                          "id": "twFWt",
                           "name": "Bar Value",
                           "fill": "$muted",
                           "content": "0,92",
                           "fontFamily": "Geist Mono",
-                          "fontSize": 24,
+                          "fontSize": 22,
                           "fontWeight": "700",
                           "letterSpacing": 0.5
                         }
@@ -9956,27 +10296,27 @@
                     },
                     {
                       "type": "frame",
-                      "id": "ZTVme",
+                      "id": "Abdix",
                       "name": "Bar Row",
                       "gap": 14,
                       "alignItems": "center",
                       "children": [
                         {
                           "type": "rectangle",
-                          "id": "JJclB",
+                          "id": "LVbqz",
                           "name": "Bar",
                           "fill": "$blue",
                           "width": 18,
-                          "height": 36
+                          "height": 24
                         },
                         {
                           "type": "text",
-                          "id": "zNv3e",
+                          "id": "dElKa",
                           "name": "Bar Value",
                           "fill": "$blue",
                           "content": "0,04",
                           "fontFamily": "Geist Mono",
-                          "fontSize": 24,
+                          "fontSize": 22,
                           "fontWeight": "700",
                           "letterSpacing": 0.5
                         }
@@ -9986,7 +10326,7 @@
                 },
                 {
                   "type": "frame",
-                  "id": "Mnm42",
+                  "id": "ueyhQ",
                   "name": "Pair Duración del flujo",
                   "width": "fill_container",
                   "layout": "vertical",
@@ -9994,7 +10334,7 @@
                   "children": [
                     {
                       "type": "text",
-                      "id": "s7GBxI",
+                      "id": "QSoG2",
                       "name": "Pair Label",
                       "fill": "$ink",
                       "content": "Duración del flujo",
@@ -10004,27 +10344,27 @@
                     },
                     {
                       "type": "frame",
-                      "id": "njIYF",
+                      "id": "bRDsE",
                       "name": "Bar Row",
                       "gap": 14,
                       "alignItems": "center",
                       "children": [
                         {
                           "type": "rectangle",
-                          "id": "YD219",
+                          "id": "E6S2t",
                           "name": "Bar",
                           "fill": "#C4CBD5",
                           "width": 388,
-                          "height": 36
+                          "height": 24
                         },
                         {
                           "type": "text",
-                          "id": "Xojir",
+                          "id": "NhvL3",
                           "name": "Bar Value",
                           "fill": "$muted",
                           "content": "0,86",
                           "fontFamily": "Geist Mono",
-                          "fontSize": 24,
+                          "fontSize": 22,
                           "fontWeight": "700",
                           "letterSpacing": 0.5
                         }
@@ -10032,27 +10372,27 @@
                     },
                     {
                       "type": "frame",
-                      "id": "DEqvY",
+                      "id": "X6oJ0R",
                       "name": "Bar Row",
                       "gap": 14,
                       "alignItems": "center",
                       "children": [
                         {
                           "type": "rectangle",
-                          "id": "HqB0X",
+                          "id": "PQEgq",
                           "name": "Bar",
                           "fill": "$blue",
                           "width": 312,
-                          "height": 36
+                          "height": 24
                         },
                         {
                           "type": "text",
-                          "id": "xTeJE",
+                          "id": "Mn53n",
                           "name": "Bar Value",
                           "fill": "$blue",
                           "content": "0,69",
                           "fontFamily": "Geist Mono",
-                          "fontSize": 24,
+                          "fontSize": 22,
                           "fontWeight": "700",
                           "letterSpacing": 0.5
                         }
@@ -10064,18 +10404,19 @@
             },
             {
               "type": "frame",
-              "id": "FmpJT",
+              "id": "LsfAu",
               "name": "Shortcuts",
-              "width": 640,
+              "width": 600,
+              "height": "fill_container",
               "layout": "vertical",
-              "gap": 24,
+              "gap": 20,
               "children": [
                 {
                   "type": "text",
-                  "id": "rh1I2",
-                  "name": "Shortcuts Title",
+                  "id": "fMVkv",
+                  "name": "Shortcuts Label",
                   "fill": "$alert",
-                  "content": "ATAJOS QUE QUEDAN",
+                  "content": "PERO AÚN QUEDAN DOS ATAJOS DEL DATASET",
                   "fontFamily": "Geist Mono",
                   "fontSize": 18,
                   "fontWeight": "normal",
@@ -10083,47 +10424,68 @@
                 },
                 {
                   "type": "frame",
-                  "id": "zH7jM",
-                  "name": "“UDP = normal”",
+                  "id": "MYn9P",
+                  "name": "«UDP = normal»",
                   "width": "fill_container",
+                  "height": "fill_container",
                   "stroke": "$alert",
                   "strokeWidth": 2,
                   "layout": "vertical",
-                  "gap": 8,
+                  "gap": 10,
                   "padding": [
                     28,
-                    30
+                    32
                   ],
+                  "justifyContent": "center",
                   "children": [
                     {
-                      "type": "text",
-                      "id": "eRXYe",
-                      "name": "Shortcut Title",
-                      "fill": "$ink",
-                      "content": "“UDP = normal”",
-                      "fontFamily": "Space Grotesk",
-                      "fontSize": 32,
-                      "fontWeight": "700"
+                      "type": "frame",
+                      "id": "Do5MF",
+                      "name": "Shortcut Head",
+                      "gap": 14,
+                      "alignItems": "center",
+                      "children": [
+                        {
+                          "type": "icon",
+                          "id": "WtGMv",
+                          "name": "Shortcut Icon",
+                          "width": 30,
+                          "height": 30,
+                          "icon": "radio",
+                          "library": "lucide",
+                          "fill": "$alert"
+                        },
+                        {
+                          "type": "text",
+                          "id": "lzfKK",
+                          "name": "Shortcut Title",
+                          "fill": "$ink",
+                          "content": "«UDP = normal»",
+                          "fontFamily": "Space Grotesk",
+                          "fontSize": 32,
+                          "fontWeight": "700"
+                        }
+                      ]
                     },
                     {
                       "type": "text",
-                      "id": "TUTEG",
+                      "id": "JZD2L",
                       "name": "Shortcut Number",
                       "fill": "$alert",
                       "content": "≥ 99,8 %",
                       "lineHeight": 1,
                       "fontFamily": "Space Grotesk",
-                      "fontSize": 64,
+                      "fontSize": 60,
                       "fontWeight": "700"
                     },
                     {
                       "type": "text",
-                      "id": "SvVnZ",
+                      "id": "UYBDY",
                       "name": "Shortcut Text",
                       "fill": "$muted",
                       "textGrowth": "fixed-width",
                       "width": "fill_container",
-                      "content": "de los ataques del dataset son TCP; el tráfico normal es 60 % UDP.",
+                      "content": "de los ataques son TCP; el tráfico normal es 60 % UDP. Un ataque por UDP pasaría por normal.",
                       "lineHeight": 1.3,
                       "fontFamily": "Inter",
                       "fontSize": 22,
@@ -10133,47 +10495,68 @@
                 },
                 {
                   "type": "frame",
-                  "id": "X7QMG",
-                  "name": "“60 bytes = DDoS”",
+                  "id": "pqbVY",
+                  "name": "«60 bytes = DDoS»",
                   "width": "fill_container",
+                  "height": "fill_container",
                   "stroke": "$alert",
                   "strokeWidth": 2,
                   "layout": "vertical",
-                  "gap": 8,
+                  "gap": 10,
                   "padding": [
                     28,
-                    30
+                    32
                   ],
+                  "justifyContent": "center",
                   "children": [
                     {
-                      "type": "text",
-                      "id": "gCM48",
-                      "name": "Shortcut Title",
-                      "fill": "$ink",
-                      "content": "“60 bytes = DDoS”",
-                      "fontFamily": "Space Grotesk",
-                      "fontSize": 32,
-                      "fontWeight": "700"
+                      "type": "frame",
+                      "id": "t322CX",
+                      "name": "Shortcut Head",
+                      "gap": 14,
+                      "alignItems": "center",
+                      "children": [
+                        {
+                          "type": "icon",
+                          "id": "myOsY",
+                          "name": "Shortcut Icon",
+                          "width": 30,
+                          "height": 30,
+                          "icon": "ruler",
+                          "library": "lucide",
+                          "fill": "$alert"
+                        },
+                        {
+                          "type": "text",
+                          "id": "JTc81",
+                          "name": "Shortcut Title",
+                          "fill": "$ink",
+                          "content": "«60 bytes = DDoS»",
+                          "fontFamily": "Space Grotesk",
+                          "fontSize": 32,
+                          "fontWeight": "700"
+                        }
+                      ]
                     },
                     {
                       "type": "text",
-                      "id": "BJQUL",
+                      "id": "HWTqp",
                       "name": "Shortcut Number",
                       "fill": "$alert",
                       "content": "100 %",
                       "lineHeight": 1,
                       "fontFamily": "Space Grotesk",
-                      "fontSize": 64,
+                      "fontSize": 60,
                       "fontWeight": "700"
                     },
                     {
                       "type": "text",
-                      "id": "Stdl0",
+                      "id": "TTHlx",
                       "name": "Shortcut Text",
                       "fill": "$muted",
                       "textGrowth": "fixed-width",
                       "width": "fill_container",
-                      "content": "de los flujos DDoS tienen un paquete mínimo de 60 B (el normal, 25 %).",
+                      "content": "de los flujos DDoS tienen un paquete mínimo de 60 B (el normal, 25 %): huella de los equipos del dataset.",
                       "lineHeight": 1.3,
                       "fontFamily": "Inter",
                       "fontSize": 22,
@@ -10260,7 +10643,7 @@
               "id": "qRNBk",
               "name": "Eyebrow",
               "fill": "$blue",
-              "content": "CON HONESTIDAD",
+              "content": "02 · DEEP LEARNING — LÍMITES Y SIGUIENTE PASO",
               "fontFamily": "Geist Mono",
               "fontSize": 20,
               "fontWeight": "normal",
@@ -10273,7 +10656,7 @@
               "fill": "$ink",
               "textGrowth": "fixed-width",
               "width": "fill_container",
-              "content": "Lo que falta, y por dónde seguiríamos",
+              "content": "Lo que falta, y cómo lo resolveríamos",
               "lineHeight": 1.08,
               "fontFamily": "Space Grotesk",
               "fontSize": 56,
@@ -10288,197 +10671,186 @@
           "width": "fill_container",
           "height": "fill_container",
           "stroke": "$ink",
-          "strokeWidth": 1,
+          "layout": "vertical",
           "children": [
             {
               "type": "frame",
-              "id": "MflNv",
-              "name": "LÍMITES",
+              "id": "zD5bP",
+              "name": "Columns",
               "width": "fill_container",
-              "height": "fill_container",
-              "fill": "$bg",
               "stroke": "$ink",
               "strokeWidth": {
-                "right": 1
+                "bottom": 2
               },
-              "layout": "vertical",
+              "gap": 32,
               "padding": [
-                36,
-                44
+                0,
+                0,
+                14,
+                0
               ],
               "children": [
                 {
                   "type": "text",
-                  "id": "CjuRV",
-                  "name": "Column Head",
+                  "id": "e5V0eL",
+                  "name": "Col Limit",
                   "fill": "$alert",
-                  "content": "LÍMITES",
+                  "textGrowth": "fixed-width",
+                  "width": "fill_container",
+                  "content": "LÍMITE",
                   "fontFamily": "Geist Mono",
-                  "fontSize": 20,
+                  "fontSize": 18,
                   "fontWeight": "normal",
                   "letterSpacing": 0.5
                 },
                 {
                   "type": "frame",
-                  "id": "RglqL",
-                  "name": "Solo 5 clases",
+                  "id": "d8idv3",
+                  "name": "Col Gap",
+                  "width": 40,
+                  "height": 1
+                },
+                {
+                  "type": "text",
+                  "id": "QaWub",
+                  "name": "Col Next",
+                  "fill": "$ok",
+                  "textGrowth": "fixed-width",
                   "width": "fill_container",
-                  "stroke": "$line",
-                  "strokeWidth": {
-                    "bottom": 1
-                  },
-                  "layout": "vertical",
-                  "gap": 4,
-                  "padding": [
-                    20,
-                    0
-                  ],
+                  "content": "SIGUIENTE PASO",
+                  "fontFamily": "Geist Mono",
+                  "fontSize": 18,
+                  "fontWeight": "normal",
+                  "letterSpacing": 0.5
+                }
+              ]
+            },
+            {
+              "type": "frame",
+              "id": "QoNgl",
+              "name": "Pair Solo conoce 5 clases",
+              "width": "fill_container",
+              "height": "fill_container",
+              "stroke": "$line",
+              "strokeWidth": {
+                "bottom": 1
+              },
+              "gap": 32,
+              "alignItems": "center",
+              "children": [
+                {
+                  "type": "frame",
+                  "id": "z3AO1",
+                  "name": "Solo conoce 5 clases",
+                  "width": "fill_container",
+                  "gap": 20,
+                  "alignItems": "center",
                   "children": [
                     {
-                      "type": "text",
-                      "id": "as0Jm",
-                      "name": "Item Title",
-                      "fill": "$ink",
-                      "content": "Solo 5 clases",
-                      "fontFamily": "Space Grotesk",
-                      "fontSize": 32,
-                      "fontWeight": "700"
+                      "type": "icon",
+                      "id": "jv0nC",
+                      "name": "Side Icon",
+                      "width": 32,
+                      "height": 32,
+                      "icon": "triangle-alert",
+                      "library": "lucide",
+                      "fill": "$alert"
                     },
                     {
-                      "type": "text",
-                      "id": "AfTZa",
-                      "name": "Item Desc",
-                      "fill": "$muted",
-                      "textGrowth": "fixed-width",
+                      "type": "frame",
+                      "id": "TxkoY",
+                      "name": "Side Text",
                       "width": "fill_container",
-                      "content": "un ataque nuevo pasa como normal",
-                      "lineHeight": 1.3,
-                      "fontFamily": "Inter",
-                      "fontSize": 24,
-                      "fontWeight": "normal"
+                      "layout": "vertical",
+                      "gap": 4,
+                      "children": [
+                        {
+                          "type": "text",
+                          "id": "WW0sb",
+                          "name": "Side Title",
+                          "fill": "$ink",
+                          "content": "Solo conoce 5 clases",
+                          "fontFamily": "Space Grotesk",
+                          "fontSize": 32,
+                          "fontWeight": "700"
+                        },
+                        {
+                          "type": "text",
+                          "id": "I4JUpy",
+                          "name": "Side Desc",
+                          "fill": "$muted",
+                          "textGrowth": "fixed-width",
+                          "width": "fill_container",
+                          "content": "un ataque nuevo pasa como normal",
+                          "lineHeight": 1.3,
+                          "fontFamily": "Inter",
+                          "fontSize": 23,
+                          "fontWeight": "normal"
+                        }
+                      ]
                     }
                   ]
                 },
                 {
-                  "type": "frame",
-                  "id": "ToD67",
-                  "name": "DoS lento",
-                  "width": "fill_container",
-                  "stroke": "$line",
-                  "strokeWidth": {
-                    "bottom": 1
-                  },
-                  "layout": "vertical",
-                  "gap": 4,
-                  "padding": [
-                    20,
-                    0
-                  ],
-                  "children": [
-                    {
-                      "type": "text",
-                      "id": "JRNFL",
-                      "name": "Item Title",
-                      "fill": "$ink",
-                      "content": "DoS lento",
-                      "fontFamily": "Space Grotesk",
-                      "fontSize": 32,
-                      "fontWeight": "700"
-                    },
-                    {
-                      "type": "text",
-                      "id": "T0y3RT",
-                      "name": "Item Desc",
-                      "fill": "$muted",
-                      "textGrowth": "fixed-width",
-                      "width": "fill_container",
-                      "content": "se confunde con fuerza bruta",
-                      "lineHeight": 1.3,
-                      "fontFamily": "Inter",
-                      "fontSize": 24,
-                      "fontWeight": "normal"
-                    }
-                  ]
+                  "type": "icon",
+                  "id": "ged6F",
+                  "name": "Arrow",
+                  "width": 40,
+                  "height": 40,
+                  "icon": "arrow-right",
+                  "library": "lucide",
+                  "fill": "$muted"
                 },
                 {
                   "type": "frame",
-                  "id": "nxQ4p",
-                  "name": "Reglas fijas de alerta",
+                  "id": "h1hW6",
+                  "name": "Autoencoder",
                   "width": "fill_container",
-                  "stroke": "$line",
-                  "strokeWidth": {
-                    "bottom": 1
-                  },
-                  "layout": "vertical",
-                  "gap": 4,
-                  "padding": [
-                    20,
-                    0
-                  ],
+                  "gap": 20,
+                  "alignItems": "center",
                   "children": [
                     {
-                      "type": "text",
-                      "id": "Zabv7",
-                      "name": "Item Title",
-                      "fill": "$ink",
-                      "content": "Reglas fijas de alerta",
-                      "fontFamily": "Space Grotesk",
-                      "fontSize": 32,
-                      "fontWeight": "700"
+                      "type": "icon",
+                      "id": "wcZcf",
+                      "name": "Side Icon",
+                      "width": 32,
+                      "height": 32,
+                      "icon": "circle-check",
+                      "library": "lucide",
+                      "fill": "$ok"
                     },
                     {
-                      "type": "text",
-                      "id": "cRF2J",
-                      "name": "Item Desc",
-                      "fill": "$muted",
-                      "textGrowth": "fixed-width",
+                      "type": "frame",
+                      "id": "HvUBD",
+                      "name": "Side Text",
                       "width": "fill_container",
-                      "content": "un escaneo muy lento las esquiva",
-                      "lineHeight": 1.3,
-                      "fontFamily": "Inter",
-                      "fontSize": 24,
-                      "fontWeight": "normal"
-                    }
-                  ]
-                },
-                {
-                  "type": "frame",
-                  "id": "nzecv",
-                  "name": "Dataset de 2017",
-                  "width": "fill_container",
-                  "stroke": "$line",
-                  "strokeWidth": {
-                    "bottom": 1
-                  },
-                  "layout": "vertical",
-                  "gap": 4,
-                  "padding": [
-                    20,
-                    0
-                  ],
-                  "children": [
-                    {
-                      "type": "text",
-                      "id": "uDYA3",
-                      "name": "Item Title",
-                      "fill": "$ink",
-                      "content": "Dataset de 2017",
-                      "fontFamily": "Space Grotesk",
-                      "fontSize": 32,
-                      "fontWeight": "700"
-                    },
-                    {
-                      "type": "text",
-                      "id": "H6iCCK",
-                      "name": "Item Desc",
-                      "fill": "$muted",
-                      "textGrowth": "fixed-width",
-                      "width": "fill_container",
-                      "content": "de otro laboratorio, con otros equipos",
-                      "lineHeight": 1.3,
-                      "fontFamily": "Inter",
-                      "fontSize": 24,
-                      "fontWeight": "normal"
+                      "layout": "vertical",
+                      "gap": 4,
+                      "children": [
+                        {
+                          "type": "text",
+                          "id": "dF7bf",
+                          "name": "Side Title",
+                          "fill": "$ink",
+                          "content": "Autoencoder",
+                          "fontFamily": "Space Grotesk",
+                          "fontSize": 32,
+                          "fontWeight": "700"
+                        },
+                        {
+                          "type": "text",
+                          "id": "svpWI",
+                          "name": "Side Desc",
+                          "fill": "$muted",
+                          "textGrowth": "fixed-width",
+                          "width": "fill_container",
+                          "content": "aprende lo normal y avisa de lo desconocido",
+                          "lineHeight": 1.3,
+                          "fontFamily": "Inter",
+                          "fontSize": 23,
+                          "fontWeight": "normal"
+                        }
+                      ]
                     }
                   ]
                 }
@@ -10486,190 +10858,392 @@
             },
             {
               "type": "frame",
-              "id": "Ac8e0",
-              "name": "SIGUIENTE PASO",
+              "id": "QOfJS",
+              "name": "Pair DoS lento ≈ fuerza bruta",
               "width": "fill_container",
               "height": "fill_container",
-              "fill": "$panel",
-              "stroke": "$ink",
-              "layout": "vertical",
-              "padding": [
-                36,
-                44
-              ],
+              "stroke": "$line",
+              "strokeWidth": {
+                "bottom": 1
+              },
+              "gap": 32,
+              "alignItems": "center",
               "children": [
                 {
-                  "type": "text",
-                  "id": "l9wS2",
-                  "name": "Column Head",
-                  "fill": "$ok",
-                  "content": "SIGUIENTE PASO",
-                  "fontFamily": "Geist Mono",
-                  "fontSize": 20,
-                  "fontWeight": "normal",
-                  "letterSpacing": 0.5
+                  "type": "frame",
+                  "id": "vjZni",
+                  "name": "DoS lento ≈ fuerza bruta",
+                  "width": "fill_container",
+                  "gap": 20,
+                  "alignItems": "center",
+                  "children": [
+                    {
+                      "type": "icon",
+                      "id": "KheSu",
+                      "name": "Side Icon",
+                      "width": 32,
+                      "height": 32,
+                      "icon": "triangle-alert",
+                      "library": "lucide",
+                      "fill": "$alert"
+                    },
+                    {
+                      "type": "frame",
+                      "id": "i2KeF",
+                      "name": "Side Text",
+                      "width": "fill_container",
+                      "layout": "vertical",
+                      "gap": 4,
+                      "children": [
+                        {
+                          "type": "text",
+                          "id": "V6Fse",
+                          "name": "Side Title",
+                          "fill": "$ink",
+                          "content": "DoS lento ≈ fuerza bruta",
+                          "fontFamily": "Space Grotesk",
+                          "fontSize": 32,
+                          "fontWeight": "700"
+                        },
+                        {
+                          "type": "text",
+                          "id": "BaS71",
+                          "name": "Side Desc",
+                          "fill": "$muted",
+                          "textGrowth": "fixed-width",
+                          "width": "fill_container",
+                          "content": "se detecta, pero con la clase equivocada",
+                          "lineHeight": 1.3,
+                          "fontFamily": "Inter",
+                          "fontSize": 23,
+                          "fontWeight": "normal"
+                        }
+                      ]
+                    }
+                  ]
+                },
+                {
+                  "type": "icon",
+                  "id": "COuzf",
+                  "name": "Arrow",
+                  "width": 40,
+                  "height": 40,
+                  "icon": "arrow-right",
+                  "library": "lucide",
+                  "fill": "$muted"
                 },
                 {
                   "type": "frame",
-                  "id": "mwzA6",
+                  "id": "Elog8",
                   "name": "Datos propios + fine-tuning",
                   "width": "fill_container",
-                  "stroke": "$line",
-                  "strokeWidth": {
-                    "bottom": 1
-                  },
-                  "layout": "vertical",
-                  "gap": 4,
-                  "padding": [
-                    20,
-                    0
-                  ],
+                  "gap": 20,
+                  "alignItems": "center",
                   "children": [
                     {
-                      "type": "text",
-                      "id": "Sb2yn",
-                      "name": "Item Title",
-                      "fill": "$ink",
-                      "content": "Datos propios + fine-tuning",
-                      "fontFamily": "Space Grotesk",
-                      "fontSize": 32,
-                      "fontWeight": "700"
+                      "type": "icon",
+                      "id": "uqpeW",
+                      "name": "Side Icon",
+                      "width": 32,
+                      "height": 32,
+                      "icon": "circle-check",
+                      "library": "lucide",
+                      "fill": "$ok"
                     },
                     {
-                      "type": "text",
-                      "id": "gzEti",
-                      "name": "Item Desc",
-                      "fill": "$muted",
-                      "textGrowth": "fixed-width",
+                      "type": "frame",
+                      "id": "FLNoR",
+                      "name": "Side Text",
                       "width": "fill_container",
-                      "content": "las etiquetas salen solas: atacamos nosotros",
-                      "lineHeight": 1.3,
-                      "fontFamily": "Inter",
-                      "fontSize": 24,
-                      "fontWeight": "normal"
+                      "layout": "vertical",
+                      "gap": 4,
+                      "children": [
+                        {
+                          "type": "text",
+                          "id": "e65TVD",
+                          "name": "Side Title",
+                          "fill": "$ink",
+                          "content": "Datos propios + fine-tuning",
+                          "fontFamily": "Space Grotesk",
+                          "fontSize": 32,
+                          "fontWeight": "700"
+                        },
+                        {
+                          "type": "text",
+                          "id": "zaVKF",
+                          "name": "Side Desc",
+                          "fill": "$muted",
+                          "textGrowth": "fixed-width",
+                          "width": "fill_container",
+                          "content": "las etiquetas salen solas: atacamos nosotros",
+                          "lineHeight": 1.3,
+                          "fontFamily": "Inter",
+                          "fontSize": 23,
+                          "fontWeight": "normal"
+                        }
+                      ]
+                    }
+                  ]
+                }
+              ]
+            },
+            {
+              "type": "frame",
+              "id": "u8Aws8",
+              "name": "Pair Reglas fijas de alerta",
+              "width": "fill_container",
+              "height": "fill_container",
+              "stroke": "$line",
+              "strokeWidth": {
+                "bottom": 1
+              },
+              "gap": 32,
+              "alignItems": "center",
+              "children": [
+                {
+                  "type": "frame",
+                  "id": "o8SPX",
+                  "name": "Reglas fijas de alerta",
+                  "width": "fill_container",
+                  "gap": 20,
+                  "alignItems": "center",
+                  "children": [
+                    {
+                      "type": "icon",
+                      "id": "Ql0H9",
+                      "name": "Side Icon",
+                      "width": 32,
+                      "height": 32,
+                      "icon": "triangle-alert",
+                      "library": "lucide",
+                      "fill": "$alert"
+                    },
+                    {
+                      "type": "frame",
+                      "id": "nljtL",
+                      "name": "Side Text",
+                      "width": "fill_container",
+                      "layout": "vertical",
+                      "gap": 4,
+                      "children": [
+                        {
+                          "type": "text",
+                          "id": "cEdds",
+                          "name": "Side Title",
+                          "fill": "$ink",
+                          "content": "Reglas fijas de alerta",
+                          "fontFamily": "Space Grotesk",
+                          "fontSize": 32,
+                          "fontWeight": "700"
+                        },
+                        {
+                          "type": "text",
+                          "id": "Yv2Jt",
+                          "name": "Side Desc",
+                          "fill": "$muted",
+                          "textGrowth": "fixed-width",
+                          "width": "fill_container",
+                          "content": "un escaneo muy lento las esquiva",
+                          "lineHeight": 1.3,
+                          "fontFamily": "Inter",
+                          "fontSize": 23,
+                          "fontWeight": "normal"
+                        }
+                      ]
                     }
                   ]
                 },
                 {
+                  "type": "icon",
+                  "id": "fUOSd",
+                  "name": "Arrow",
+                  "width": 40,
+                  "height": 40,
+                  "icon": "arrow-right",
+                  "library": "lucide",
+                  "fill": "$muted"
+                },
+                {
                   "type": "frame",
-                  "id": "YSH3b",
-                  "name": "Autoencoder",
+                  "id": "V2E29",
+                  "name": "Secuencias por equipo",
                   "width": "fill_container",
-                  "stroke": "$line",
-                  "strokeWidth": {
-                    "bottom": 1
-                  },
-                  "layout": "vertical",
-                  "gap": 4,
-                  "padding": [
-                    20,
-                    0
-                  ],
+                  "gap": 20,
+                  "alignItems": "center",
                   "children": [
                     {
-                      "type": "text",
-                      "id": "V1q4T",
-                      "name": "Item Title",
-                      "fill": "$ink",
-                      "content": "Autoencoder",
-                      "fontFamily": "Space Grotesk",
-                      "fontSize": 32,
-                      "fontWeight": "700"
+                      "type": "icon",
+                      "id": "v8D86",
+                      "name": "Side Icon",
+                      "width": 32,
+                      "height": 32,
+                      "icon": "circle-check",
+                      "library": "lucide",
+                      "fill": "$ok"
                     },
                     {
-                      "type": "text",
-                      "id": "trrhB",
-                      "name": "Item Desc",
-                      "fill": "$muted",
-                      "textGrowth": "fixed-width",
+                      "type": "frame",
+                      "id": "maR8J",
+                      "name": "Side Text",
                       "width": "fill_container",
-                      "content": "aprende lo normal y avisa de lo desconocido",
-                      "lineHeight": 1.3,
-                      "fontFamily": "Inter",
-                      "fontSize": 24,
-                      "fontWeight": "normal"
+                      "layout": "vertical",
+                      "gap": 4,
+                      "children": [
+                        {
+                          "type": "text",
+                          "id": "k8SJAi",
+                          "name": "Side Title",
+                          "fill": "$ink",
+                          "content": "Secuencias por equipo",
+                          "fontFamily": "Space Grotesk",
+                          "fontSize": 32,
+                          "fontWeight": "700"
+                        },
+                        {
+                          "type": "text",
+                          "id": "wbBhi",
+                          "name": "Side Desc",
+                          "fill": "$muted",
+                          "textGrowth": "fixed-width",
+                          "width": "fill_container",
+                          "content": "un Transformer o una GNN sobre la historia de flujos",
+                          "lineHeight": 1.3,
+                          "fontFamily": "Inter",
+                          "fontSize": 23,
+                          "fontWeight": "normal"
+                        }
+                      ]
+                    }
+                  ]
+                }
+              ]
+            },
+            {
+              "type": "frame",
+              "id": "nFCij",
+              "name": "Pair Dataset de 2017",
+              "width": "fill_container",
+              "height": "fill_container",
+              "stroke": "$line",
+              "strokeWidth": {
+                "bottom": 1
+              },
+              "gap": 32,
+              "alignItems": "center",
+              "children": [
+                {
+                  "type": "frame",
+                  "id": "B8GPtK",
+                  "name": "Dataset de 2017",
+                  "width": "fill_container",
+                  "gap": 20,
+                  "alignItems": "center",
+                  "children": [
+                    {
+                      "type": "icon",
+                      "id": "mFTcW",
+                      "name": "Side Icon",
+                      "width": 32,
+                      "height": 32,
+                      "icon": "triangle-alert",
+                      "library": "lucide",
+                      "fill": "$alert"
+                    },
+                    {
+                      "type": "frame",
+                      "id": "eEise",
+                      "name": "Side Text",
+                      "width": "fill_container",
+                      "layout": "vertical",
+                      "gap": 4,
+                      "children": [
+                        {
+                          "type": "text",
+                          "id": "y2ENFy",
+                          "name": "Side Title",
+                          "fill": "$ink",
+                          "content": "Dataset de 2017",
+                          "fontFamily": "Space Grotesk",
+                          "fontSize": 32,
+                          "fontWeight": "700"
+                        },
+                        {
+                          "type": "text",
+                          "id": "GlE7V",
+                          "name": "Side Desc",
+                          "fill": "$muted",
+                          "textGrowth": "fixed-width",
+                          "width": "fill_container",
+                          "content": "otro laboratorio, con atajos propios",
+                          "lineHeight": 1.3,
+                          "fontFamily": "Inter",
+                          "fontSize": 23,
+                          "fontWeight": "normal"
+                        }
+                      ]
                     }
                   ]
                 },
                 {
-                  "type": "frame",
-                  "id": "x8ZB9",
-                  "name": "Secuencias o grafos",
-                  "width": "fill_container",
-                  "stroke": "$line",
-                  "strokeWidth": {
-                    "bottom": 1
-                  },
-                  "layout": "vertical",
-                  "gap": 4,
-                  "padding": [
-                    20,
-                    0
-                  ],
-                  "children": [
-                    {
-                      "type": "text",
-                      "id": "Xd0g1",
-                      "name": "Item Title",
-                      "fill": "$ink",
-                      "content": "Secuencias o grafos",
-                      "fontFamily": "Space Grotesk",
-                      "fontSize": 32,
-                      "fontWeight": "700"
-                    },
-                    {
-                      "type": "text",
-                      "id": "TwDY6",
-                      "name": "Item Desc",
-                      "fill": "$muted",
-                      "textGrowth": "fixed-width",
-                      "width": "fill_container",
-                      "content": "en lugar de reglas fijas de agregación",
-                      "lineHeight": 1.3,
-                      "fontFamily": "Inter",
-                      "fontSize": 24,
-                      "fontWeight": "normal"
-                    }
-                  ]
+                  "type": "icon",
+                  "id": "xzw6L",
+                  "name": "Arrow",
+                  "width": 40,
+                  "height": 40,
+                  "icon": "arrow-right",
+                  "library": "lucide",
+                  "fill": "$muted"
                 },
                 {
                   "type": "frame",
-                  "id": "gWGag",
-                  "name": "Falsas alarmas por día",
+                  "id": "GDUus",
+                  "name": "Medir en la red real",
                   "width": "fill_container",
-                  "stroke": "$line",
-                  "strokeWidth": {
-                    "bottom": 1
-                  },
-                  "layout": "vertical",
-                  "gap": 4,
-                  "padding": [
-                    20,
-                    0
-                  ],
+                  "gap": 20,
+                  "alignItems": "center",
                   "children": [
                     {
-                      "type": "text",
-                      "id": "nOJF1",
-                      "name": "Item Title",
-                      "fill": "$ink",
-                      "content": "Falsas alarmas por día",
-                      "fontFamily": "Space Grotesk",
-                      "fontSize": 32,
-                      "fontWeight": "700"
+                      "type": "icon",
+                      "id": "wVoHU",
+                      "name": "Side Icon",
+                      "width": 32,
+                      "height": 32,
+                      "icon": "circle-check",
+                      "library": "lucide",
+                      "fill": "$ok"
                     },
                     {
-                      "type": "text",
-                      "id": "R9bbCu",
-                      "name": "Item Desc",
-                      "fill": "$muted",
-                      "textGrowth": "fixed-width",
+                      "type": "frame",
+                      "id": "T4Q91n",
+                      "name": "Side Text",
                       "width": "fill_container",
-                      "content": "la medida que importa a quien vigila",
-                      "lineHeight": 1.3,
-                      "fontFamily": "Inter",
-                      "fontSize": 24,
-                      "fontWeight": "normal"
+                      "layout": "vertical",
+                      "gap": 4,
+                      "children": [
+                        {
+                          "type": "text",
+                          "id": "BBVCH",
+                          "name": "Side Title",
+                          "fill": "$ink",
+                          "content": "Medir en la red real",
+                          "fontFamily": "Space Grotesk",
+                          "fontSize": 32,
+                          "fontWeight": "700"
+                        },
+                        {
+                          "type": "text",
+                          "id": "iLKZL",
+                          "name": "Side Desc",
+                          "fill": "$muted",
+                          "textGrowth": "fixed-width",
+                          "width": "fill_container",
+                          "content": "falsas alarmas por día y otro dataset de prueba",
+                          "lineHeight": 1.3,
+                          "fontFamily": "Inter",
+                          "fontSize": 23,
+                          "fontWeight": "normal"
+                        }
+                      ]
                     }
                   ]
                 }
@@ -10731,7 +11305,7 @@
       "height": 1080,
       "fill": "$dark",
       "layout": "vertical",
-      "gap": 32,
+      "gap": 28,
       "padding": [
         120,
         120,
@@ -10752,7 +11326,7 @@
           "fill": {
             "type": "image",
             "enabled": true,
-            "url": "images/generated-1.png",
+            "url": "images/generated-3.png",
             "mode": "cover"
           }
         },
@@ -10808,7 +11382,7 @@
           "content": "Los mejores modelos empataron.\nLos datos decidieron.",
           "lineHeight": 1.03,
           "fontFamily": "Space Grotesk",
-          "fontSize": 96,
+          "fontSize": 88,
           "fontWeight": "700"
         },
         {
@@ -10821,8 +11395,129 @@
           "content": "Del 1 % al 99 %: no hizo falta un modelo más grande, sino entender el tráfico.",
           "lineHeight": 1.3,
           "fontFamily": "Inter",
-          "fontSize": 32,
+          "fontSize": 30,
           "fontWeight": "normal"
+        },
+        {
+          "type": "frame",
+          "id": "Z0f3PY",
+          "name": "Takeaways",
+          "width": 1500,
+          "stroke": "#2A3445",
+          "strokeWidth": {
+            "top": 1
+          },
+          "gap": 40,
+          "padding": [
+            28,
+            0,
+            20,
+            0
+          ],
+          "children": [
+            {
+              "type": "frame",
+              "id": "I2aFUo",
+              "name": "Takeaway 01",
+              "width": "fill_container",
+              "layout": "vertical",
+              "gap": 8,
+              "children": [
+                {
+                  "type": "text",
+                  "id": "NxA06",
+                  "name": "Take Num",
+                  "fill": "#7FB2FF",
+                  "content": "01",
+                  "fontFamily": "Geist Mono",
+                  "fontSize": 18,
+                  "fontWeight": "normal",
+                  "letterSpacing": 0.5
+                },
+                {
+                  "type": "text",
+                  "id": "tIJiZ",
+                  "name": "Take Text",
+                  "fill": "$darkText",
+                  "textGrowth": "fixed-width",
+                  "width": "fill_container",
+                  "content": "Separar por tiempo, nunca al azar",
+                  "lineHeight": 1.3,
+                  "fontFamily": "Inter",
+                  "fontSize": 24,
+                  "fontWeight": "normal"
+                }
+              ]
+            },
+            {
+              "type": "frame",
+              "id": "K1dBj",
+              "name": "Takeaway 02",
+              "width": "fill_container",
+              "layout": "vertical",
+              "gap": 8,
+              "children": [
+                {
+                  "type": "text",
+                  "id": "j2adFg",
+                  "name": "Take Num",
+                  "fill": "#7FB2FF",
+                  "content": "02",
+                  "fontFamily": "Geist Mono",
+                  "fontSize": 18,
+                  "fontWeight": "normal",
+                  "letterSpacing": 0.5
+                },
+                {
+                  "type": "text",
+                  "id": "Z123A",
+                  "name": "Take Text",
+                  "fill": "$darkText",
+                  "textGrowth": "fixed-width",
+                  "width": "fill_container",
+                  "content": "Medir por clase y con varias semillas",
+                  "lineHeight": 1.3,
+                  "fontFamily": "Inter",
+                  "fontSize": 24,
+                  "fontWeight": "normal"
+                }
+              ]
+            },
+            {
+              "type": "frame",
+              "id": "YRfsI",
+              "name": "Takeaway 03",
+              "width": "fill_container",
+              "layout": "vertical",
+              "gap": 8,
+              "children": [
+                {
+                  "type": "text",
+                  "id": "K4VjQb",
+                  "name": "Take Num",
+                  "fill": "#7FB2FF",
+                  "content": "03",
+                  "fontFamily": "Geist Mono",
+                  "fontSize": 18,
+                  "fontWeight": "normal",
+                  "letterSpacing": 0.5
+                },
+                {
+                  "type": "text",
+                  "id": "qx9p6",
+                  "name": "Take Text",
+                  "fill": "$darkText",
+                  "textGrowth": "fixed-width",
+                  "width": "fill_container",
+                  "content": "Simular lo que cambia entre el laboratorio y la vida real",
+                  "lineHeight": 1.3,
+                  "fontFamily": "Inter",
+                  "fontSize": 24,
+                  "fontWeight": "normal"
+                }
+              ]
+            }
+          ]
         },
         {
           "type": "text",
@@ -10831,7 +11526,7 @@
           "fill": "#FFFFFF",
           "content": "GRACIAS · ¿PREGUNTAS?",
           "fontFamily": "Geist Mono",
-          "fontSize": 24,
+          "fontSize": 30,
           "fontWeight": "600",
           "letterSpacing": 0.5
         }

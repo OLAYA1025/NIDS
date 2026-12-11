@@ -1,0 +1,442 @@
+/* Informe técnico NIDS: hoja de estilos de impresión (A4).
+   Paleta y tipos de las diapositivas: Space Grotesk (títulos), Inter (texto), Geist Mono (código).
+   Las rutas de las fuentes las inyecta build_informe.py en un bloque @font-face aparte. */
+
+:root {
+  --ink: #111418;
+  --mute: #5D6673;
+  --rule: #D5DAE1;
+  --blue: #2563C9;
+  --red: #D92D3A;
+  --code-bg: #0F1724;
+  --acc: var(--ink);
+}
+
+/* ---------- Página ---------- */
+@page {
+  size: A4;
+  margin: 19mm 21mm 24mm 21mm;
+  @bottom-left {
+    content: "NIDS · Deep Learning 2026-2";
+    font-family: "Geist Mono", "Cascadia Mono", monospace;
+    font-size: 6.6pt;
+    letter-spacing: .12em;
+    text-transform: uppercase;
+    color: #5D6673;
+    vertical-align: top;
+    margin-top: 5mm;
+    padding-top: 2.6mm;
+    border-top: .5pt solid #D5DAE1;
+  }
+  @bottom-center {
+    content: "";
+    vertical-align: top;
+    margin-top: 5mm;
+    border-top: .5pt solid #D5DAE1;
+  }
+  @bottom-right {
+    content: counter(page, decimal-leading-zero);
+    font-family: "Geist Mono", "Cascadia Mono", monospace;
+    font-size: 6.6pt;
+    letter-spacing: .12em;
+    color: #5D6673;
+    text-align: right;
+    vertical-align: top;
+    margin-top: 5mm;
+    padding-top: 2.6mm;
+    border-top: .5pt solid #D5DAE1;
+  }
+}
+@page cover {
+  margin: 0;
+  @bottom-left { content: none; border: 0; }
+  @bottom-center { content: none; border: 0; }
+  @bottom-right { content: none; border: 0; }
+}
+
+* { box-sizing: border-box; }
+html {
+  font-family: "Inter", "Segoe UI", sans-serif;
+  font-size: 10.5pt;
+  line-height: 1.5;
+  color: var(--ink);
+  font-feature-settings: "cv11", "ss03";   /* Inter: a de un piso no; 1 y l más claros */
+  -webkit-print-color-adjust: exact;
+  print-color-adjust: exact;
+}
+body { margin: 0; }
+
+/* ---------- Portada ---------- */
+.cover {
+  page: cover;
+  position: relative;
+  width: 210mm;
+  height: 296.5mm;
+  padding: 34mm 24mm 22mm;
+  display: flex;
+  flex-direction: column;
+  break-after: page;
+  overflow: hidden;
+}
+.cover .top { margin-top: 22mm; }
+.cover .motif { width: 100%; margin: auto 0 7mm; }
+.cover .motif svg { display: block; width: 100%; height: auto; }
+.cover h1 {
+  font-family: "Space Grotesk", sans-serif;
+  font-weight: 700;
+  font-size: 38pt;
+  line-height: 1.04;
+  letter-spacing: -.02em;
+  margin: 0;
+  max-width: 162mm;
+  text-wrap: balance;
+}
+.cover .bar { display: flex; gap: 0; margin: 9mm 0 7mm; }
+.cover .bar span { display: block; width: 16mm; height: 2.4pt; }
+.cover .bar .r { background: var(--red); }
+.cover .bar .b { background: var(--blue); }
+.cover .kind {
+  font-family: "Space Grotesk", sans-serif;
+  font-weight: 500;
+  font-size: 17pt;
+  color: var(--mute);
+  margin: 0;
+}
+.cover .authors {
+  list-style: none;
+  margin: 13mm 0 0;
+  padding: 0;
+  font-size: 11.5pt;
+  line-height: 1.6;
+  font-weight: 500;
+}
+.cover .authors li { margin: 0; }
+.cover .authors li::marker { content: none; }
+.cover .foot { padding-top: 0; }
+.cover .foot p { margin: 0; }
+.cover .course { font-size: 11.5pt; font-weight: 500; }
+.cover .date {
+  font-family: "Geist Mono", monospace;
+  font-size: 8.6pt;
+  letter-spacing: .1em;
+  text-transform: uppercase;
+  color: var(--mute);
+  margin-top: 2.2mm !important;
+}
+
+/* ---------- Índice ---------- */
+.toc { break-after: page; }
+.toc .eyebrow {
+  font-family: "Geist Mono", monospace;
+  font-size: 7.4pt;
+  letter-spacing: .14em;
+  text-transform: uppercase;
+  color: var(--blue);
+  margin: 0 0 2mm;
+}
+.toc h1 {
+  font-family: "Space Grotesk", sans-serif;
+  font-weight: 700;
+  font-size: 24pt;
+  line-height: 1.1;
+  letter-spacing: -.015em;
+  margin: 0;
+}
+.toc h1::after {
+  content: "";
+  display: block;
+  width: 14mm;
+  height: 2pt;
+  background: var(--ink);
+  margin: 4mm 0 4.5mm;
+}
+.toc ol { list-style: none; margin: 0; padding: 0; }
+.toc > ol > li {
+  border-bottom: .5pt solid var(--rule);
+  padding: 1.45mm 0 1.5mm;
+  break-inside: avoid;
+}
+.toc a { color: inherit; text-decoration: none; }
+.toc .l2 {
+  display: flex;
+  align-items: baseline;
+  font-family: "Space Grotesk", sans-serif;
+  font-weight: 600;
+  font-size: 10.6pt;
+  line-height: 1.3;
+}
+.toc .n {
+  flex: 0 0 11mm;
+  font-family: "Geist Mono", monospace;
+  font-weight: 500;
+  font-size: 8pt;
+  color: var(--acc);
+}
+.toc ol ol { margin: .5mm 0 0 11mm; columns: 2; column-gap: 8mm; }
+.toc ol ol li { break-inside: avoid; }
+.toc .l3 {
+  display: flex;
+  align-items: baseline;
+  font-size: 8.6pt;
+  line-height: 1.45;
+  color: var(--mute);
+}
+.toc .l3 .n { flex: 0 0 8mm; font-size: 7.2pt; font-weight: 400; color: var(--mute); }
+.toc .colophon {
+  margin: 5mm 0 0;
+  font-size: 8.4pt;
+  color: var(--mute);
+}
+
+/* ---------- Secciones y títulos ---------- */
+section.sec { --acc: var(--ink); }
+section.sec.seg { --acc: var(--red); }
+section.sec.dl { --acc: var(--blue); }
+section.sec.newpage { break-before: page; }
+
+h2 {
+  font-family: "Space Grotesk", sans-serif;
+  font-weight: 700;
+  font-size: 18pt;
+  line-height: 1.15;
+  letter-spacing: -.012em;
+  margin: 17pt 0 9pt;
+  break-after: avoid;
+  break-inside: avoid;
+}
+section.sec:first-of-type h2, section.newpage h2 { margin-top: 0; }
+h2 .num { color: var(--acc); }
+h2::after {
+  content: "";
+  display: block;
+  width: 12mm;
+  height: 1.8pt;
+  background: var(--acc);
+  margin-top: 5.5pt;
+}
+h3 {
+  font-family: "Space Grotesk", sans-serif;
+  font-weight: 600;
+  font-size: 12.4pt;
+  line-height: 1.25;
+  margin: 14pt 0 5pt;
+  break-after: avoid;
+  break-inside: avoid;
+}
+h3 .num {
+  font-family: "Geist Mono", monospace;
+  font-weight: 500;
+  font-size: 9.2pt;
+  color: var(--acc);
+  margin-right: .3em;
+}
+h2 + h3 { margin-top: 6pt; }
+
+/* ---------- Texto ---------- */
+/* Chromium ignora widows/orphans si 3/3 no caben en un párrafo de 4 líneas; 2/2 sí lo respeta. */
+p { margin: 0 0 6.6pt; orphans: 2; widows: 2; }
+p.lead-in { break-after: avoid; }
+strong, b { font-weight: 600; }
+em { font-style: italic; }
+a { color: inherit; }
+ul, ol { margin: 0 0 7pt; padding-left: 14pt; }
+ol { padding-left: 19pt; }
+/* Elementos de lista y párrafos cortos (<= 3 líneas) no se parten entre páginas. */
+li { margin: 0 0 2.6pt; break-inside: avoid; }
+p.keep { break-inside: avoid; }
+main li:last-child:not(:first-child) { break-before: avoid; }
+li > p { margin: 0; }
+ul > li::marker { content: "■  "; font-size: .62em; color: var(--acc); }
+ol > li::marker {
+  font-family: "Geist Mono", monospace;
+  font-size: .82em;
+  font-weight: 500;
+  color: var(--acc);
+}
+/* Un párrafo que solo presenta una lista corta (p. ej. "Para operar:") va con ella. */
+p.lead-in + ul, p.lead-in + ol { margin-top: -2pt; }
+
+code {
+  font-family: "Geist Mono", "Cascadia Mono", monospace;
+  font-size: .86em;
+  background: #EDF0F4;
+  border-radius: 2pt;
+  padding: .3pt 1.5pt;
+  white-space: nowrap;
+  -webkit-box-decoration-break: clone;
+  box-decoration-break: clone;
+}
+
+/* ---------- Bloques de código ---------- */
+pre {
+  background: var(--code-bg);
+  color: #E3E8F0;
+  font-family: "Geist Mono", "Cascadia Mono", monospace;
+  font-size: 7.4pt;
+  line-height: 1.62;
+  padding: 9pt 12pt;
+  border-radius: 3pt;
+  margin: 8pt 0 12pt;
+  white-space: pre-wrap;
+  break-inside: avoid;
+}
+pre code { background: none; padding: 0; font-size: inherit; color: inherit; border-radius: 0; white-space: inherit; }
+pre .ln { display: block; padding-left: 2.6em; text-indent: -2.6em; }
+pre .c { color: #7F8CA3; white-space: nowrap; }
+pre .t { white-space: nowrap; }
+.nw { white-space: nowrap; }
+pre .k { color: #8FB3F2; }
+
+/* ---------- Tablas ---------- */
+.tw { display: flow-root; }
+table {
+  width: 100%;
+  border-collapse: collapse;
+  margin: 2pt 0 12pt;
+  font-size: 8.8pt;
+  line-height: 1.4;
+  font-variant-numeric: tabular-nums;
+  break-inside: avoid;
+}
+thead th {
+  text-align: left;
+  font-weight: 600;
+  vertical-align: bottom;
+  padding: 4.6pt 6pt 4pt;
+  background: #F3F5F8;
+  border-top: 1pt solid var(--ink);
+  border-bottom: .7pt solid var(--ink);
+}
+td {
+  vertical-align: top;
+  padding: 3.6pt 6pt 3.4pt;
+  border-bottom: .45pt solid var(--rule);
+}
+tbody tr:last-child td { border-bottom: 1pt solid var(--ink); }
+th.num, td.num { text-align: right; white-space: nowrap; }
+td.short { white-space: nowrap; }
+tr.hl td { background: #EAF1FC; }
+table code { font-size: .9em; }
+table.kv td:first-child { color: var(--mute); width: 46%; }
+table.kv td:last-child {
+  font-family: "Space Grotesk", sans-serif;
+  font-weight: 600;
+  font-size: 9.8pt;
+}
+table.terms td:first-child { font-weight: 600; width: 30%; }
+
+/* ---------- Figuras ---------- */
+figure {
+  margin: 9pt 0 13pt;
+  break-inside: avoid;
+}
+figure img {
+  display: block;
+  width: 100%;
+  height: auto;
+  margin: 0 auto;
+}
+figure.narrow {
+  display: grid;
+  grid-template-columns: 60% 1fr;
+  column-gap: 6mm;
+  align-items: end;
+}
+figure.narrow figcaption {
+  margin: 0 0 2mm;
+  padding: 0 0 0 4mm;
+  border-top: 0;
+  border-left: .5pt solid var(--rule);
+}
+figure.narrow figcaption .lbl { display: block; margin-bottom: 1.5mm; }
+figcaption {
+  font-size: 8.6pt;
+  line-height: 1.45;
+  color: var(--mute);
+  margin-top: 5pt;
+  padding-top: 4.5pt;
+  border-top: .5pt solid var(--rule);
+}
+figcaption .lbl {
+  font-family: "Geist Mono", monospace;
+  font-size: 7.4pt;
+  font-weight: 500;
+  letter-spacing: .08em;
+  text-transform: uppercase;
+  color: var(--acc);
+  margin-right: .45em;
+}
+figcaption em { font-style: normal; }
+figcaption i { font-style: italic; }
+
+/* ---------- Diagrama de flujo (bloque mermaid) ---------- */
+.flow {
+  display: grid;
+  margin: 10pt 0 14pt;
+  break-inside: avoid;
+}
+.flow .node {
+  border: .8pt solid #C3CAD4;
+  border-radius: 3pt;
+  padding: 5pt 6pt 5.5pt;
+  background: #fff;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+}
+.flow .node b {
+  font-weight: 600;
+  font-size: 8.2pt;
+  line-height: 1.28;
+}
+.flow .node > span {
+  font-family: "Geist Mono", monospace;
+  font-size: 6.8pt;
+  line-height: 1.38;
+  color: var(--mute);
+  margin-top: 2pt;
+}
+.flow .node.em { background: var(--code-bg); border-color: var(--code-bg); color: #fff; }
+.flow .node.em > span { color: #9FB6DE; }
+.flow .node.decision { border-color: var(--red); background: #FDF3F4; }
+.flow .node.decision b::before {
+  content: "";
+  display: inline-block;
+  width: 4.2pt;
+  height: 4.2pt;
+  background: var(--red);
+  transform: rotate(45deg);
+  margin: 0 5pt 1pt 1pt;
+}
+.flow .arr { position: relative; display: flex; align-items: center; justify-content: center; }
+.flow .arr .lbl {
+  position: absolute;
+  font-family: "Geist Mono", monospace;
+  font-size: 6pt;
+  line-height: 1.25;
+  color: var(--mute);
+  text-align: center;
+}
+.flow .arr.h .line { position: relative; width: 100%; height: .8pt; background: #5D6673; margin: 0 1.2pt; }
+.flow .arr.h .line::after {
+  content: "";
+  position: absolute;
+  top: -2.3pt;
+  border-top: 2.7pt solid transparent;
+  border-bottom: 2.7pt solid transparent;
+}
+.flow .arr.h.ltr .line::after { right: -.5pt; border-left: 4.4pt solid #5D6673; }
+.flow .arr.h.rtl .line::after { left: -.5pt; border-right: 4.4pt solid #5D6673; }
+.flow .arr.h .lbl { bottom: calc(50% + 3pt); left: 0; right: 0; }
+.flow .arr.v { min-height: 8.5mm; }
+.flow .arr.v .line { position: relative; width: .8pt; height: 100%; background: #5D6673; margin: 1.2pt 0; }
+.flow .arr.v .line::after {
+  content: "";
+  position: absolute;
+  left: -2.3pt;
+  bottom: -.5pt;
+  border-left: 2.7pt solid transparent;
+  border-right: 2.7pt solid transparent;
+  border-top: 4.4pt solid #5D6673;
+}
+.flow .arr.v .lbl { right: calc(50% + 4pt); top: 50%; transform: translateY(-50%); text-align: right; white-space: nowrap; }
