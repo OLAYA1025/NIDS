@@ -55,9 +55,24 @@ Pendiente de que la revise frontend.
 | Dos clases de 401 | `unauthenticated` (falta la sesión) e `invalid_credentials` (login incorrecto). | El frontend debe ir al login solo con la primera. |
 | Crates añadidos | `sha2` y `getrandom`. | Huella y secreto de la sesión. |
 
+## Tarea 5: avisos en directo y cambio de estado (2026-12-11)
+
+| Tema | Decisión | Motivo |
+|---|---|---|
+| Alertas antiguas | Lo que ya está en el fichero al arrancar se guarda sin avisar. Solo se anuncia lo que llega después. | Arrancar no debe llenar el panel de avisos viejos. |
+| Contenido del aviso | `alert.created` y `alert.updated` llevan la alerta entera, con la misma forma que en la lista. | El panel no tiene que pedirla aparte. |
+| Flujos que llegan tarde | El aviso espera hasta unos 3 segundos a que estén los flujos de la alerta. | Vienen en otro fichero y dicen quién ataca. |
+| Cortes del canal | Los avisos perdidos no se repiten: al conectar hay que volver a pedir la lista. | Evita guardar una cola por navegador. |
+| Sesión y canal | Tenerlo abierto no renueva la sesión. Se comprueba cada 30 segundos y se corta si ya no vale. | Un panel olvidado no debe mantener la sesión para siempre. |
+| Cambio de estado | De cualquiera a cualquiera. Repetir el actual no deja rastro, salvo que lleve nota. | Permite corregir errores. |
+| Campos de más | `PATCH` y las notas rechazan con 400 los campos que no conocen. | Los datos del modelo no se pueden cambiar, y quien lo intente debe saberlo. |
+| Notas | De 1 a 2000 caracteres, sin espacios alrededor. | Un límite razonable para un comentario. |
+| Historial | `alert_event` tiene clave foránea a `alert`, y un disparador impide editar, borrar o vaciar la tabla. | Ni un error del backend puede reescribirlo. |
+| Parada del backend | Con Ctrl-C corta las conexiones sin esperar a que terminen. | Los canales en directo no terminan nunca. |
+| Crate añadido | `futures-util`. | Construir el canal de avisos. |
+
 ## Pendiente de decidir
 
 Se pregunta al empezar cada tarea:
 
-- **Tarea 5:** avisos SSE de datos antiguos.
 - **Tareas 6 y 7:** duplicados en DNS y concesiones, datos más viejos que la retención, totales por dispositivo, tráfico interno, IPv6, picos, dominios, router, historial de IPs, exportación, bases GeoIP y de fabricantes.
